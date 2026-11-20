@@ -16,6 +16,8 @@ BEGIN
     RAISE WARNING 'background jobs owned by a superuser will no longer run'
     USING DETAIL = pg_catalog.format('The owner of the database is not a superuser. Affected jobs: %s.', job_ids);
   END IF;
+END
+$$;
 
 -- Add the missing NOT NULL constraint, which also propagates it to the chunks.
 DO $$
