@@ -582,9 +582,8 @@ decompress_batches_for_insert(ChunkInsertState *cis, TupleTableSlot *slot)
  * updated.
  */
 static Expr *
-find_update_set_expr(ModifyTable *mt, AttrNumber target_attno)
+find_update_set_expr(ModifyTable *mt, List *update_colnos, AttrNumber target_attno)
 {
-	List *update_colnos = linitial(mt->updateColnosLists);
 	List *subplan_tlist = outerPlan(mt)->targetlist;
 	ListCell *col_cell = list_head(update_colnos);
 	ListCell *tl_cell;
@@ -621,11 +620,10 @@ find_update_set_expr(ModifyTable *mt, AttrNumber target_attno)
  * The column must be a segmentby column or have minmax sparse index.
  */
 static OpExpr *
-build_changed_key_filter(CompressionSettings *settings, Relation rel, Oid chunk_relid,
-						 AttrNumber attno, ModifyTable *mt, PlannerInfo *root)
+build_changed_key_filter(CompressionSettings *settings, Oid chunk_relid, AttrNumber chunk_attno,
+						 ModifyTable *mt, List *update_colnos, PlannerInfo *root)
 {
-	char *colname = get_attname(RelationGetRelid(rel), attno, false);
-	AttrNumber chunk_attno = get_attnum(chunk_relid, colname);
+	char *colname = get_attname(chunk_relid, chunk_attno, false);
 
 	if (!ts_array_is_member(settings->fd.segmentby, colname) &&
 		(compressed_column_metadata_attno(settings,
@@ -643,7 +641,7 @@ build_changed_key_filter(CompressionSettings *settings, Relation rel, Oid chunk_
 	}
 
 	/* The new value has to be derivable before the scan. */
-	Expr *setexpr = find_update_set_expr(mt, attno);
+	Expr *setexpr = find_update_set_expr(mt, update_colnos, chunk_attno);
 	if (setexpr == NULL)
 	{
 		return NULL;
@@ -709,7 +707,14 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 
 	ModifyTableState *mtstate =
 		linitial_node(ModifyTableState, castNode(CustomScanState, ht_state)->custom_ps);
-	ResultRelInfo *relinfo = mtstate->resultRelInfo;
+	Oid chunk_relid = chunk->fd.relid;
+
+	/* Indexes and column numbers can differ between chunks, so use this chunk's result relation. */
+	ResultRelInfo *relinfo = ExecLookupResultRelByOid(mtstate, chunk_relid, true, false);
+	Ensure(relinfo != NULL,
+		   "chunk \"%s\" is not a result relation of the UPDATE",
+		   get_rel_name(chunk_relid));
+	List *update_colnos = list_nth(mt->updateColnosLists, relinfo - mtstate->resultRelInfo);
 	Relation rel = relinfo->ri_RelationDesc;
 	Bitmapset *updated_columns = ExecGetUpdatedCols(relinfo, estate);
 
@@ -718,8 +723,7 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 		return false;
 	}
 
-	CompressionSettings *settings = ts_compression_settings_get(chunk->fd.relid);
-	Oid chunk_relid = chunk->fd.relid;
+	CompressionSettings *settings = ts_compression_settings_get(chunk_relid);
 	bool batches_decompressed = false;
 
 	/*
@@ -765,10 +769,11 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 			key_updated = true;
 			if (changed_col == NULL)
 			{
-				changed_col = get_attname(RelationGetRelid(rel), attno, false);
+				changed_col = get_attname(chunk_relid, attno, false);
 			}
 
-			OpExpr *filter = build_changed_key_filter(settings, rel, chunk_relid, attno, mt, &root);
+			OpExpr *filter =
+				build_changed_key_filter(settings, chunk_relid, attno, mt, update_colnos, &root);
 			if (filter != NULL)
 			{
 				predicates = lappend(predicates, filter);
@@ -783,6 +788,11 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 		Bitmapset *referenced = NULL;
 		pull_varattnos((Node *) RelationGetIndexExpressions(index_rel), 1, &referenced);
 		pull_varattnos((Node *) RelationGetIndexPredicate(index_rel), 1, &referenced);
+		/* A whole-row reference depends on every column. */
+		if (bms_is_member(0 - FirstLowInvalidHeapAttributeNumber, referenced))
+		{
+			referenced = bms_add_members(referenced, updated_columns);
+		}
 		bool expr_or_pred_updated = bms_overlap(referenced, updated_columns);
 
 		index_close(index_rel, AccessShareLock);
@@ -799,7 +809,7 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 			{
 				AttrNumber off = bms_next_member(bms_intersect(referenced, updated_columns), -1) +
 								 FirstLowInvalidHeapAttributeNumber;
-				changed_col = get_attname(RelationGetRelid(rel), off, false);
+				changed_col = get_attname(chunk_relid, off, false);
 			}
 			ereport(ERROR,
 					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
