@@ -952,16 +952,6 @@ ts_dimension_set_name(Dimension *dim, const char *newname)
 }
 
 int
-ts_dimension_set_chunk_interval(Dimension *dim, int64 chunk_interval)
-{
-	Assert(IS_OPEN_DIMENSION(dim));
-
-	dim->fd.interval_length = chunk_interval;
-
-	return dimension_scan_update(dim->fd.id, dimension_tuple_update, dim, RowExclusiveLock);
-}
-
-int
 ts_dimension_set_compress_interval(Dimension *dim, int64 compress_interval)
 {
 	if (!IS_OPEN_DIMENSION(dim))
