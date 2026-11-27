@@ -33,13 +33,17 @@ columnar_index_scan_begin(CustomScanState *node, EState *estate, int eflags)
 	List *output_map = linitial(cscan->custom_private);
 	int num_outputs = list_length(output_map);
 	state->num_outputs = num_outputs;
-	state->child_resnos = palloc(sizeof(AttrNumber) * num_outputs);
 
-	ListCell *lc;
-	int i = 0;
-	foreach (lc, output_map)
+	if (num_outputs > 0)
 	{
-		state->child_resnos[i++] = intVal(lfirst(lc));
+		state->child_resnos = palloc(sizeof(AttrNumber) * num_outputs);
+
+		ListCell *lc;
+		int i = 0;
+		foreach (lc, output_map)
+		{
+			state->child_resnos[i++] = intVal(lfirst(lc));
+		}
 	}
 
 	Assert(list_length(cscan->custom_plans) == 1);
@@ -51,14 +55,21 @@ columnar_index_scan_exec(CustomScanState *node)
 {
 	ColumnarIndexScanState *state = (ColumnarIndexScanState *) node;
 	PlanState *child_ps = linitial(node->custom_ps);
+	TupleTableSlot *child_slot = ExecProcNode(child_ps);
+	if (state->num_outputs == 0)
+	{
+		//node->ss.ps.ps_ResultTupleSlot = child_slot;
+		return child_slot;
+	}
+
 	TupleTableSlot *result_slot = node->ss.ps.ps_ResultTupleSlot;
 	ExecClearTuple(result_slot);
 
-	TupleTableSlot *child_slot = ExecProcNode(child_ps);
 	if (TupIsNull(child_slot))
 	{
 		return NULL;
 	}
+
 
 	/*
 	 * Copy values from the child slot to the output slot using the output_map.
