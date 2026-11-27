@@ -406,6 +406,26 @@ BEGIN
 END
 $BODY$;
 
+-- Wait until the given number of runs of the job have failed. This is a
+-- procedure that commits between checks, so it also sees new rows under
+-- serializable isolation.
+CREATE OR REPLACE PROCEDURE test.wait_for_job_failure(job INTEGER, failures INTEGER=1, spins INTEGER=:TEST_SPINWAIT_ITERS)
+LANGUAGE PLPGSQL AS
+$BODY$
+BEGIN
+    FOR i IN 1..spins
+    LOOP
+        IF (SELECT count(*) FROM _timescaledb_internal.bgw_job_stat_history
+            WHERE job_id = job AND succeeded IS FALSE) >= failures THEN
+            RETURN;
+        END IF;
+        PERFORM pg_sleep(0.1);
+        COMMIT;
+    END LOOP;
+    RAISE EXCEPTION 'job % did not fail before timeout', job;
+END
+$BODY$;
+
 CREATE OR REPLACE VIEW test.extension AS
 SELECT e.extname AS "Name",
        e.extversion AS "Version",
