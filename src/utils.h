@@ -392,6 +392,7 @@ extern TSDLLEXPORT char *ts_list_to_string(List *list, append_cell_func append);
 extern TSDLLEXPORT List *ts_find_aggrefs(Node *node);
 extern TSDLLEXPORT bool ts_is_time_bucket_function(Expr *node);
 extern TSDLLEXPORT bool ts_get_attnotnull(Oid relid, AttrNumber attno);
+extern TSDLLEXPORT void ts_check_relation_owner(Oid relid, bool allow_schema_owner);
 
 typedef struct TSSecurityContext
 {
