@@ -82,6 +82,7 @@
 #include "ts_catalog/catalog.h"
 #include "ts_catalog/continuous_agg.h"
 #include "ts_catalog/continuous_aggs_watermark.h"
+#include "utils.h"
 #include "with_clause/create_materialized_view_with_clause.h"
 
 static void create_cagg_catalog_entry(int32 matht_id, int32 rawht_id, const char *user_schema,
@@ -832,15 +833,20 @@ cagg_flip_realtime_view_definition(ContinuousAgg *agg, Hypertable *mat_ht)
 														   NameStr(agg->data.direct_view_name),
 														   AccessShareLock);
 	Query *direct_query = copyObject(get_view_query(direct_view_rel));
+	Oid direct_view_owner = direct_view_rel->rd_rel->relowner;
 	/* Keep lock until end of transaction. */
 	relation_close(direct_view_rel, NoLock);
 	RemoveRangeTableEntries(direct_query);
 
+	/* Evaluate the stored view expressions as the view owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(direct_view_owner, 0, &secctx);
 	ContinuousAggTimeBucketInfo timebucket_exprinfo =
 		cagg_validate_query(direct_query,
 							NameStr(agg->data.user_view_schema),
 							NameStr(agg->data.user_view_name),
 							false);
+	ts_security_context_exit(&secctx);
 
 	/* Flip */
 	agg->data.materialized_only = !agg->data.materialized_only;
