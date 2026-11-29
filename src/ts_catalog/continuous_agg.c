@@ -14,6 +14,7 @@
 #include <access/htup_details.h>
 #include <catalog/dependency.h>
 #include <catalog/namespace.h>
+#include <catalog/pg_class.h>
 #include <catalog/pg_rewrite.h>
 #include <catalog/pg_trigger.h>
 #include <commands/trigger.h>
@@ -696,6 +697,14 @@ ts_cagg_get_bucket_function_info(Oid view_oid)
 		FuncInfo *finfo = ts_func_cache_get_bucketing_func(fe->funcid);
 		if (finfo != NULL && finfo->allowed_in_cagg_definition)
 		{
+			/* Evaluate the bucket arguments as the view owner */
+			HeapTuple reltup = SearchSysCache1(RELOID, ObjectIdGetDatum(view_oid));
+			Ensure(HeapTupleIsValid(reltup), "cache lookup failed for relation %u", view_oid);
+			Oid owner = ((Form_pg_class) GETSTRUCT(reltup))->relowner;
+			ReleaseSysCache(reltup);
+
+			TSSecurityContext secctx;
+			ts_security_context_enter(owner, 0, &secctx);
 			ts_cagg_process_timebucket_parameters(fe,
 												  bf,
 												  false,
@@ -703,6 +712,7 @@ ts_cagg_get_bucket_function_info(Oid view_oid)
 												  InvalidAttrNumber,
 												  NULL,
 												  false);
+			ts_security_context_exit(&secctx);
 			break;
 		}
 	}
