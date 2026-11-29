@@ -17,6 +17,7 @@
 #include <catalog/pg_authid_d.h>
 #include <catalog/pg_cast.h>
 #include <catalog/pg_inherits.h>
+#include <catalog/pg_namespace.h>
 #include <catalog/pg_operator.h>
 #include <catalog/pg_type.h>
 #include <commands/event_trigger.h>
@@ -2026,6 +2027,34 @@ ts_relation_set_reloption(Relation rel, List *options, LOCKMODE lockmode)
 		relation_set_reloption_impl(toastrel, options, lockmode);
 		table_close(toastrel, NoLock);
 	}
+}
+
+/* Error out unless the current user owns the relation, or its schema if allowed. */
+TSDLLEXPORT void
+ts_check_relation_owner(Oid relid, bool allow_schema_owner)
+{
+	HeapTuple tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(relid));
+
+	if (!HeapTupleIsValid(tuple))
+	{
+		return;
+	}
+
+	Form_pg_class classform = (Form_pg_class) GETSTRUCT(tuple);
+	Oid owner = classform->relowner;
+	Oid nspid = classform->relnamespace;
+	char relkind = classform->relkind;
+	char *relname = pstrdup(NameStr(classform->relname));
+
+	ReleaseSysCache(tuple);
+
+	if (has_privs_of_role(GetUserId(), owner) ||
+		(allow_schema_owner && object_ownercheck(NamespaceRelationId, nspid, GetUserId())))
+	{
+		return;
+	}
+
+	aclcheck_error(ACLCHECK_NOT_OWNER, get_relkind_objtype(relkind), relname);
 }
 
 /* this function fills in a jsonb with the non-null fields of

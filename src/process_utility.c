@@ -1761,6 +1761,14 @@ process_drop_chunk(ProcessUtilityArgs *args, DropStmt *stmt)
 							 "instead.")));
 		}
 
+		/* Chunks are tables or foreign tables, leave other relations to PG */
+		char relkind = get_rel_relkind(relid);
+		if (relkind != RELKIND_RELATION && relkind != RELKIND_FOREIGN_TABLE)
+		{
+			continue;
+		}
+
+		ts_check_relation_owner(relid, true);
 		chunk = ts_chunk_get_by_relid_locked(relid, AccessExclusiveLock, &slice_lock, false);
 
 		if (chunk)
@@ -1816,6 +1824,10 @@ process_drop_hypertable(ProcessUtilityArgs *args, DropStmt *stmt)
 
 			if (ht)
 			{
+				/* Check ownership and lock the hypertable before dropping chunks */
+				ts_check_relation_owner(relid, true);
+				LockRelationOid(relid, AccessExclusiveLock);
+
 				/*
 				 *  We need to drop hypertable chunks before the hypertable to avoid the need
 				 *  to CASCADE such drops;
