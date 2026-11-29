@@ -951,22 +951,18 @@ ts_fk_referenced_check(PG_FUNCTION_ARGS)
 	for (int i = 0; i < numfks; i++)
 	{
 		char *pkattname = get_attname(pk_relid, confkey[i], false);
-		HeapTuple optup = SearchSysCache1(OPEROID, ObjectIdGetDatum(conpfeqop[i]));
-		if (!HeapTupleIsValid(optup))
-		{
-			elog(ERROR, "cache lookup failed for operator %u", conpfeqop[i]);
-		}
-		Form_pg_operator opform = (Form_pg_operator) GETSTRUCT(optup);
-		char *opnsp = get_namespace_name(opform->oprnamespace);
+		Oid pkatttype = get_atttype(pk_relid, confkey[i]);
+		char paramname[16];
 
-		appendStringInfo(&querybuf,
-						 " %s %s OPERATOR(%s.%s) $%d",
-						 querysep,
-						 quote_identifier(pkattname),
-						 quote_identifier(opnsp),
-						 NameStr(opform->oprname),
-						 i + 1);
-		ReleaseSysCache(optup);
+		snprintf(paramname, sizeof(paramname), "$%d", i + 1);
+		appendStringInfo(&querybuf, " %s ", querysep);
+		/* Casts operands to the operator's input types so the parser picks conpfeqop. */
+		generate_operator_clause(&querybuf,
+								 quote_identifier(pkattname),
+								 pkatttype,
+								 conpfeqop[i],
+								 paramname,
+								 argtypes[i]);
 		querysep = "AND";
 	}
 
