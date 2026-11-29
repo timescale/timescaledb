@@ -1,0 +1,1 @@
+Fixes: #11224 Fix chunk indexes on tables with reordered columns

@@ -3627,7 +3627,7 @@ typedef struct HypertableIndexOptions
 	 * transaction for all the chunks
 	 */
 	bool multitransaction;
-	int n_ht_atts;
+	TupleDesc ht_desc;
 
 	/* Concurrency testing options. */
 #ifdef DEBUG
@@ -3682,7 +3682,8 @@ process_index_chunk(Hypertable *ht, Oid chunk_relid, void *arg)
 	hypertable_index_rel = index_open(info->obj.objectId, AccessShareLock);
 	indexinfo = BuildIndexInfo(hypertable_index_rel);
 
-	if (chunk_index_columns_changed(info->extended_options.n_ht_atts, RelationGetDescr(chunk_rel)))
+	if (chunk_index_need_attnos_adjustment(info->extended_options.ht_desc,
+										   RelationGetDescr(chunk_rel)))
 	{
 		ts_adjust_indexinfo_attnos(indexinfo, info->main_table_relid, chunk_rel);
 	}
@@ -3768,8 +3769,8 @@ process_index_chunk_multitransaction(int32 hypertable_id, Oid chunk_relid, void 
 	{
 		hypertable_index_rel = index_open(info->obj.objectId, AccessShareLock);
 		indexinfo = BuildIndexInfo(hypertable_index_rel);
-		if (chunk_index_columns_changed(info->extended_options.n_ht_atts,
-										RelationGetDescr(chunk_rel)))
+		if (chunk_index_need_attnos_adjustment(info->extended_options.ht_desc,
+											   RelationGetDescr(chunk_rel)))
 		{
 			ts_adjust_indexinfo_attnos(indexinfo, info->main_table_relid, chunk_rel);
 		}
@@ -3848,7 +3849,6 @@ process_index_start(ProcessUtilityArgs *args)
 	};
 	ObjectAddress root_table_index;
 	Relation main_table_relation;
-	TupleDesc main_table_desc;
 	Relation main_table_index_relation;
 	LockRelId main_table_index_lock_relid;
 	ContinuousAgg *cagg = NULL;
@@ -4024,12 +4024,11 @@ process_index_start(ProcessUtilityArgs *args)
 	info.obj.objectId = root_table_index.objectId;
 	/* collect information required for per chunk index creation */
 	main_table_relation = table_open(ht->main_table_relid, AccessShareLock);
-	main_table_desc = RelationGetDescr(main_table_relation);
+	info.extended_options.ht_desc = CreateTupleDescCopy(RelationGetDescr(main_table_relation));
 
 	main_table_index_relation = index_open(info.obj.objectId, AccessShareLock);
 	main_table_index_lock_relid = main_table_index_relation->rd_lockInfo.lockRelId;
 
-	info.extended_options.n_ht_atts = main_table_desc->natts;
 	info.main_table_relid = ht->main_table_relid;
 
 	index_close(main_table_index_relation, NoLock);
