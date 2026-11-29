@@ -466,3 +466,22 @@ CALL attach_chunk('ht','chunk_t', '{"time":[2500,1500]}');
 
 drop table ht cascade;
 drop table chunk_t cascade;
+
+-- Attach a chunk table whose columns are in a different order than the hypertable
+CREATE TABLE ht_reorder(time timestamptz NOT NULL, device text NOT NULL, value bigint, UNIQUE (device, time));
+SELECT table_name FROM create_hypertable('ht_reorder', 'time');
+CREATE INDEX ht_reorder_expr_idx ON ht_reorder (lower(device)) WHERE value > 0;
+CREATE TABLE chunk_reorder(time timestamptz NOT NULL, value bigint, device text NOT NULL);
+INSERT INTO chunk_reorder VALUES ('2025-01-01 00:00+00', 1, 'a'), ('2025-01-01 00:01+00', 2, 'b');
+CALL attach_chunk('ht_reorder', 'chunk_reorder', '{"time": ["2025-01-01 00:00+00", "2025-01-02 00:00+00"]}');
+CREATE INDEX ht_reorder_value_idx ON ht_reorder (value);
+CREATE INDEX ht_reorder_device_idx ON ht_reorder (device) WITH (timescaledb.transaction_per_chunk);
+SELECT indexrelid::regclass, pg_get_indexdef(indexrelid) FROM pg_index WHERE indrelid = 'chunk_reorder'::regclass ORDER BY 1;
+\set ON_ERROR_STOP 0
+INSERT INTO ht_reorder VALUES ('2025-01-01 00:00+00', 'a', 3);
+\set ON_ERROR_STOP 1
+SET enable_seqscan TO off;
+SELECT device, value FROM ht_reorder WHERE device = 'b';
+SELECT device, value FROM ht_reorder WHERE lower(device) = 'a' AND value > 0;
+RESET enable_seqscan;
+DROP TABLE ht_reorder;
