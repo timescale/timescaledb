@@ -138,3 +138,30 @@ CLUSTER cluster_alter using idstuff;
 ALTER TABLE cluster_alter ALTER COLUMN id TYPE int USING id::int;
 CLUSTER cluster_alter;
 CLUSTER cluster_alter using idstuff;
+-- index functions run as the table owner when CLUSTER is run by a superuser
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE FUNCTION cluster_owner_func(int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS
+$$ BEGIN RAISE NOTICE 'cluster_owner_func run as %', current_user; RETURN $1; END $$;
+CREATE TABLE cluster_owner(time timestamptz NOT NULL, location int);
+SELECT table_name FROM create_hypertable('cluster_owner', 'time');
+  table_name   
+---------------
+ cluster_owner
+
+INSERT INTO cluster_owner VALUES ('2020-01-01', 1);
+CREATE INDEX cluster_owner_idx ON cluster_owner((location + cluster_owner_func(0)));
+NOTICE:  cluster_owner_func run as default_perm_user
+NOTICE:  cluster_owner_func run as default_perm_user
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CLUSTER cluster_owner USING cluster_owner_idx;
+NOTICE:  cluster_owner_func run as default_perm_user
+\c :TEST_DBNAME :ROLE_SUPERUSER
+SELECT _timescaledb_functions.index_matches('cluster_owner_idx'::regclass, indexrelid)
+FROM pg_index i JOIN pg_inherits inh ON i.indrelid = inh.inhrelid
+WHERE inh.inhparent = 'cluster_owner'::regclass ORDER BY 1;
+NOTICE:  cluster_owner_func run as default_perm_user
+ index_matches 
+---------------
+ f
+ t
+
