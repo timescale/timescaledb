@@ -1160,7 +1160,9 @@ copyfrom(CopyChunkState *ccstate, ParseState *pstate, Hypertable *ht, MemoryCont
 		}
 
 		/* Calculate the tuple's point in the N-dimensional hyperspace */
-		point = ts_hyperspace_calculate_point(ht->space, myslot);
+		point = ts_hyperspace_calculate_point(ht->space,
+											  ts_chunk_tuple_routing_hypertable_slot(ccstate->ctr,
+																					 myslot));
 
 		/* Find or create the insert state matching the point */
 		cis = ts_chunk_tuple_routing_find_chunk(ccstate->ctr, point);
@@ -1173,11 +1175,7 @@ copyfrom(CopyChunkState *ccstate, ParseState *pstate, Hypertable *ht, MemoryCont
 
 		Assert(cis != NULL);
 
-		ts_chunk_tuple_routing_decompress_for_insert(cis,
-													 ccstate->ctr->root_rri,
-													 myslot,
-													 ccstate->ctr->estate,
-													 false);
+		ts_chunk_tuple_routing_decompress_for_insert(ccstate->ctr, cis, myslot, false);
 
 		/* Triggers and stuff need to be invoked in query context. */
 		MemoryContextSwitchTo(oldcontext);
