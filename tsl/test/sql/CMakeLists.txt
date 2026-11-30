@@ -8,6 +8,7 @@ set(TEST_FILES
     bgw_policy.sql
     bgw_security.sql
     cagg_add_column.sql
+    cagg_catalog_check.sql
     cagg_ddl.sql
     cagg_direct_compress.sql
     cagg_errors.sql
@@ -61,6 +62,7 @@ set(TEST_FILES
     compression_nulls_and_defaults.sql
     compression_policy.sql
     compression_qualpushdown.sql
+    compression_scan_uncompressed.sql
     compression_sequence_num_removal.sql
     compression_settings.sql
     compression_sorted_merge.sql
@@ -153,6 +155,7 @@ if(CMAKE_BUILD_TYPE MATCHES Debug)
     APPEND
     TEST_FILES
     bgw_custom.sql
+    bgw_tss_callbacks.sql
     bgw_db_scheduler.sql
     bgw_job_stat_history.sql
     bgw_job_stat_history_errors.sql
@@ -269,6 +272,7 @@ set(SOLO_TESTS
     # This interferes with other tests since it reloads the config to increase
     # log level.
     bgw_custom
+    bgw_tss_callbacks
     bgw_scheduler_control
     bgw_scheduler_restart
     bgw_db_scheduler

@@ -109,10 +109,6 @@ static const TableInfoDef catalog_table_names[_MAX_CATALOG_TABLES + 1] = {
 		.schema_name = CATALOG_SCHEMA_NAME,
 		.table_name = COMPRESSION_CHUNK_SIZE_TABLE_NAME,
 	},
-	[CONTINUOUS_AGGS_BUCKET_FUNCTION] = {
-		.schema_name = CATALOG_SCHEMA_NAME,
-		.table_name = CONTINUOUS_AGGS_BUCKET_FUNCTION_TABLE_NAME,
-	},
 	[CONTINUOUS_AGGS_WATERMARK] = {
 		.schema_name = CATALOG_SCHEMA_NAME,
 		.table_name = CONTINUOUS_AGGS_WATERMARK_TABLE_NAME,
@@ -281,12 +277,6 @@ static const TableIndexDef catalog_table_index_definitions[_MAX_CATALOG_TABLES] 
 			[COMPRESSION_CHUNK_SIZE_PKEY] = "compression_chunk_size_pkey",
 		},
 	},
-	[CONTINUOUS_AGGS_BUCKET_FUNCTION] = {
-		.length = _MAX_CONTINUOUS_AGGS_BUCKET_FUNCTION_INDEX,
-		.names = (char *[]) {
-			[CONTINUOUS_AGGS_BUCKET_FUNCTION_PKEY_IDX] = "continuous_aggs_bucket_function_pkey",
-		},
-	}
 };
 
 static const char *catalog_table_serial_id_names[_MAX_CATALOG_TABLES] = {
@@ -640,43 +630,6 @@ ts_catalog_get_cache_proxy_id(Catalog *catalog, CacheType type)
 	}
 
 	return catalog->caches[type].inval_proxy_id;
-}
-
-/*
- * Become the user that owns the catalog schema.
- *
- * This might be necessary for users that do operations that require changes to
- * the catalog.
- *
- * The caller should pass a CatalogSecurityContext where the current security
- * context will be saved. The original security context can later be restored
- * with ts_catalog_restore_user().
- */
-TSDLLEXPORT bool
-ts_catalog_database_info_become_owner(CatalogDatabaseInfo *database_info,
-									  CatalogSecurityContext *sec_ctx)
-{
-	GetUserIdAndSecContext(&sec_ctx->saved_uid, &sec_ctx->saved_security_context);
-
-	if (sec_ctx->saved_uid != database_info->owner_uid)
-	{
-		SetUserIdAndSecContext(database_info->owner_uid,
-							   sec_ctx->saved_security_context | SECURITY_LOCAL_USERID_CHANGE);
-		return true;
-	}
-
-	return false;
-}
-
-/*
- * Restore the security context of the original user after becoming the catalog
- * owner. The user should pass the original CatalogSecurityContext that was used
- * with ts_catalog_database_info_become_owner().
- */
-TSDLLEXPORT void
-ts_catalog_restore_user(CatalogSecurityContext *sec_ctx)
-{
-	SetUserIdAndSecContext(sec_ctx->saved_uid, sec_ctx->saved_security_context);
 }
 
 /*

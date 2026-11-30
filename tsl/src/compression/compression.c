@@ -163,7 +163,7 @@ static void row_compressor_process_ordered_slot(RowCompressor *row_compressor, T
 static void row_compressor_update_group(RowCompressor *row_compressor, TupleTableSlot *row);
 static bool row_compressor_new_row_is_in_new_group(RowCompressor *row_compressor,
 												   TupleTableSlot *row);
-static void create_per_compressed_column(RowDecompressor *decompressor, bool internal_error);
+static void create_per_compressed_column(RowDecompressor *decompressor);
 static int batch_row_count(RowDecompressor *decompressor);
 static void row_compressor_append_row(RowCompressor *row_compressor, TupleTableSlot *row);
 static void row_compressor_flush(RowCompressor *row_compressor, BulkWriter *writer,
@@ -907,9 +907,10 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 			{
 				if (compressed_column_attr->atttypid != compressed_data_type_oid)
 				{
-					elog(ERROR,
-						 "expected column '%s' to be a compressed data type",
-						 NameStr(attr->attname));
+					ereport(ERROR,
+							(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+							 errmsg("expected column '%s' to be a compressed data type",
+									NameStr(attr->attname))));
 				}
 
 				AttrNumber segment_min_attr_number =
@@ -1003,9 +1004,11 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 			{
 				if (attr->atttypid != compressed_column_attr->atttypid)
 				{
-					elog(ERROR,
-						 "expected segment by column \"%s\" to be same type as uncompressed column",
-						 NameStr(attr->attname));
+					ereport(ERROR,
+							(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+							 errmsg("expected segment by column \"%s\" to be same type as "
+									"uncompressed column",
+									NameStr(attr->attname))));
 				}
 				int16 index = ts_array_position(settings->fd.segmentby, NameStr(attr->attname));
 				*column = (PerColumn){
@@ -2072,9 +2075,8 @@ bulk_writer_close(BulkWriter *writer)
  ** decompress_chunk **
  **********************/
 
-static inline RowDecompressor
-build_decompressor_common(const TupleDesc in_desc, const TupleDesc out_desc, Oid in_oid,
-						  Oid out_oid, bool internal_error)
+RowDecompressor
+build_decompressor(const TupleDesc in_desc, const TupleDesc out_desc, Oid in_oid, Oid out_oid)
 {
 	MemoryContext row_decompressor_context = AllocSetContextCreate(CurrentMemoryContext,
 																   "row decompressor context",
@@ -2111,7 +2113,7 @@ build_decompressor_common(const TupleDesc in_desc, const TupleDesc out_desc, Oid
 		.attrmap = attrmap,
 	};
 
-	create_per_compressed_column(&decompressor, internal_error);
+	create_per_compressed_column(&decompressor);
 
 	/*
 	 * We need to make sure decompressed_is_nulls is in a defined state. While this
@@ -2131,12 +2133,6 @@ build_decompressor_common(const TupleDesc in_desc, const TupleDesc out_desc, Oid
 
 	MemoryContextSwitchTo(old_context);
 	return decompressor;
-}
-
-RowDecompressor
-build_decompressor(const TupleDesc in_desc, const TupleDesc out_desc, Oid in_oid, Oid out_oid)
-{
-	return build_decompressor_common(in_desc, out_desc, in_oid, out_oid, true);
 }
 
 void
@@ -2159,10 +2155,10 @@ row_decompressor_reset(RowDecompressor *decompressor)
 		CompressedColumnValues *column_values = &decompressor->column_values[i];
 		column_values->decompression_type = DT_Invalid;
 		column_values->arrow = NULL;
-		column_values->by_ref_storage = NULL;
+		column_values->by_ref_output_storage = NULL;
 		for (int j = 0; j < 4; j++)
 		{
-			column_values->buffers[j] = NULL;
+			column_values->storage.buffers[j] = NULL;
 		}
 	}
 	decompressor->batches_decompressed = 0;
@@ -2268,7 +2264,7 @@ decompress_chunk(Oid in_table, Oid out_table)
 }
 
 static void
-create_per_compressed_column(RowDecompressor *decompressor, bool internal_error)
+create_per_compressed_column(RowDecompressor *decompressor)
 {
 	Oid compressed_data_type_oid = ts_custom_type_cache_get(CUSTOM_TYPE_COMPRESSED_DATA)->type_oid;
 	Assert(OidIsValid(compressed_data_type_oid));
@@ -2310,8 +2306,7 @@ create_per_compressed_column(RowDecompressor *decompressor, bool internal_error)
 		if (bms_is_member(decompressed_column_offset, mapped))
 		{
 			ereport(ERROR,
-					(errcode(internal_error ? ERRCODE_INTERNAL_ERROR :
-											  ERRCODE_INVALID_PARAMETER_VALUE),
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 					 errmsg("more than one compressed column maps to decompressed column \"%s\"",
 							col_name)));
 		}
@@ -2328,8 +2323,7 @@ create_per_compressed_column(RowDecompressor *decompressor, bool internal_error)
 		if (!is_compressed && compressed_attr->atttypid != decompressed_type)
 		{
 			ereport(ERROR,
-					(errcode(internal_error ? ERRCODE_INTERNAL_ERROR :
-											  ERRCODE_INVALID_PARAMETER_VALUE),
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 					 errmsg("compressed table type '%s' does not match decompressed "
 							"table type '%s' for segment-by column \"%s\"",
 							format_type_be(compressed_attr->atttypid),
@@ -2390,22 +2384,27 @@ init_column(RowDecompressor *decompressor, int input_column, bool use_bulk)
 		return;
 	}
 
-	/* because we filter out cases of existing bulk decompressed data
-	 * we can safely assume, that buffers[1] is only non-NULL when we
-	 * have an invalidated iterator and we need to re-initialize it.
+	/*
+	 * Detoast the compressed column if needed.
 	 *
-	 * this saves us from having to detoast the compressed data again
-	 * when we need to re-initialize the iterator. */
-	const CompressedDataHeader *header = column_values->buffers[1];
-	if (header == NULL)
+	 * If we have iterator columns, the iterator might need to be initialized
+	 * twice: first time when we're checking if the batch passes the filters for
+	 * decompression, and second time when we're actually decompressing it. We
+	 * want to avoid detoasting the compressed value twice in this case, so save
+	 * it in the decompressor as well.
+	 */
+	Datum compressed_datum = decompressor->compressed_datums[input_column];
+	if (VARATT_IS_EXTENDED(DatumGetPointer(compressed_datum)))
 	{
-		Datum compressed_datum = PointerGetDatum(
-			detoaster_detoast_attr_copy((struct varlena *) DatumGetPointer(
-											decompressor->compressed_datums[input_column]),
+		compressed_datum = PointerGetDatum(
+			detoaster_detoast_attr_copy((struct varlena *) DatumGetPointer(compressed_datum),
 										&decompressor->detoaster,
-										CurrentMemoryContext));
-		header = get_compressed_data_header(compressed_datum);
+										decompressor->per_compressed_row_ctx));
+		decompressor->compressed_datums[input_column] = compressed_datum;
+		Assert(!VARATT_IS_EXTENDED(DatumGetPointer(compressed_datum)));
 	}
+
+	const CompressedDataHeader *header = (const CompressedDataHeader *) compressed_datum;
 
 	/* Special compression block with the NULL compression algorithm, tells
 	 * that all values in the compressed block are NULLs. */
@@ -2426,12 +2425,9 @@ init_column(RowDecompressor *decompressor, int input_column, bool use_bulk)
 	if (decompress_all == NULL)
 	{
 		column_values->decompression_type = DT_Iterator;
-		column_values->buffers[0] =
+		column_values->storage.iterator =
 			definitions[header->compression_algorithm]
 				.iterator_init_forward(PointerGetDatum(header), column_info->decompressed_type);
-		/* the compressed data is kept in buffers[1] so we can re-initialize
-		 * the iterator if we need to decompress the column again in the same batch */
-		column_values->buffers[1] = header;
 		return;
 	}
 
@@ -2504,7 +2500,7 @@ row_decompressor_init_batch(RowDecompressor *decompressor, AttrNumber *attnos, i
 		if (column_values->decompression_type == DT_Iterator)
 		{
 			column_values->decompression_type = DT_Invalid;
-			column_values->buffers[0] = NULL;
+			column_values->storage.iterator = NULL;
 		}
 
 		/* Only initialize required columns if specified. */
@@ -2644,7 +2640,7 @@ decompress_batch(RowDecompressor *decompressor, AttrNumber *attnos, int num_attn
 		{
 			continue;
 		}
-		DecompressionIterator *iterator = (DecompressionIterator *) column_values->buffers[0];
+		DecompressionIterator *iterator = (DecompressionIterator *) column_values->storage.iterator;
 		const DecompressResult value = iterator->try_next(iterator);
 		CheckCompressedData(value.is_done);
 	}
@@ -2975,7 +2971,7 @@ tsl_decompress_batch(PG_FUNCTION_ARGS)
 
 		decompress_ctx = palloc0(sizeof(DecompressBatchSRFContext));
 		decompress_ctx->decompressor =
-			build_decompressor_common(in_desc, out_desc, InvalidOid, InvalidOid, false);
+			build_decompressor(in_desc, out_desc, InvalidOid, InvalidOid);
 
 		HeapTupleData compressed_tuple;
 		compressed_tuple.t_len = HeapTupleHeaderGetDatumLength(td);

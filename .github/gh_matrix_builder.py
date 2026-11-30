@@ -45,6 +45,12 @@ m = {
     "include": [],
 }
 
+# Some check are advisory and don't influence the summary, we run them in a
+# separate job so that the summary doesn't have to wait for them.
+m_advisory = {
+    "include": [],
+}
+
 # Ignored tests that are known to be flaky or have known issues.
 default_ignored_tests = {
     "bgw_db_scheduler",
@@ -67,6 +73,8 @@ flaky_exclude_tests = {
     # easily interferes with other tests.
     "bgw_scheduler_restart",
 }
+
+valgrind_exclude_tests = flaky_exclude_tests | default_ignored_tests
 
 
 # helper functions to generate matrix entries
@@ -197,16 +205,7 @@ m["include"].append(build_debug_config({"pg": PG17_LATEST}))
 
 m["include"].append(build_debug_config({"pg": PG18_LATEST, "coverage": True}))
 
-# test building against PG19
-m["include"].append(
-    build_debug_config(
-        {
-            "pg": PG19_LATEST,
-            "tsdb_build_args": "-DWARNINGS_AS_ERRORS=ON -DEXPERIMENTAL=ON",
-            "pginstallcheck": True,
-        }
-    )
-)
+m["include"].append(build_debug_config({"pg": PG19_LATEST}))
 
 # Also test on ARM. The custom arm64 runner is only available in the
 # timescale/timescaledb repository.
@@ -357,7 +356,7 @@ elif len(sys.argv) > 2:
         )
         sys.exit(1)
     tests = set()
-    test_count = 1
+    test_count = 0
     for f in output.decode().split("\n"):
         print(f)
         if not f:
@@ -394,7 +393,7 @@ elif len(sys.argv) > 2:
         if to_run:
             random.shuffle(to_run)
             installcheck_args = f'TESTS="{" ".join(to_run)}"'
-            m["include"].append(
+            m_advisory["include"].append(
                 build_debug_config(
                     {
                         "coverage": False,
@@ -406,6 +405,33 @@ elif len(sys.argv) > 2:
                 )
             )
 
-# generate command to set github action variable
+        valgrind_tests = [t for t in tests if t not in valgrind_exclude_tests]
+        if valgrind_tests:
+            random.shuffle(valgrind_tests)
+            m_advisory["include"].append(
+                build_debug_config(
+                    {
+                        "coverage": False,
+                        "installcheck_args": f'TESTS="{" ".join(valgrind_tests)}"',
+                        "name": "Valgrind Changed Tests Debug",
+                        "pg": PG18_LATEST,
+                        "pginstallcheck": False,
+                        "valgrind": True,
+                        "extra_packages": "clang llvm llvm-dev valgrind",
+                        "tsdb_build_args": "-DWARNINGS_AS_ERRORS=ON -DTEST_TIMEOUT=600",
+                        "pg_extra_args": (
+                            "--enable-debug --enable-cassert "
+                            "--with-llvm LLVM_CONFIG=llvm-config "
+                            'CFLAGS="-gdwarf-4 -Og -DUSE_VALGRIND"'
+                        ),
+                    }
+                )
+            )
+
+# generate commands to set github action variables
 with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
     print(str.format("matrix={0}", json.dumps(m, default=list)), file=output)
+    print(
+        str.format("matrix_advisory={0}", json.dumps(m_advisory, default=list)),
+        file=output,
+    )

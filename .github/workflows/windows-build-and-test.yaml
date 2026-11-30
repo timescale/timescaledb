@@ -106,7 +106,6 @@ jobs:
         compress_sort_transform
         compression_algos
         compression_uuid
-        direct_compress_copy
         merge_append_partially_compressed
         metadata
         telemetry
@@ -144,6 +143,30 @@ jobs:
         } else {
             Write-Host "No registered PostgreSQL installation found. Skipping uninstall step."
         }
+
+    - name: Reserve PostgreSQL port
+      if: matrix.installcheck
+      shell: powershell
+      run: |
+        # Hyper-V/WSL reserve blocks of TCP ports from the dynamic range at boot
+        # and when WSL starts. If PGPORT lands inside one of them, postgres fails
+        # with 'could not bind IPv4 address "0.0.0.0": Permission denied'.
+        # Reserve the port for ourselves before WSL is set up so it cannot be
+        # claimed, and fail early with the ranges if it is already taken.
+        $port = [int]$env:PGPORT
+        $ranges = netsh interface ipv4 show excludedportrange protocol=tcp
+        $blocked = $ranges | Select-String '^\s*(\d+)\s+(\d+)' | Where-Object {
+            $start = [int]$_.Matches[0].Groups[1].Value
+            $end = [int]$_.Matches[0].Groups[2].Value
+            $port -ge $start -and $port -le $end
+        }
+        if ($blocked) {
+            Write-Host "Port $port is inside an excluded port range on this runner:"
+            $ranges
+            exit 1
+        }
+        netsh interface ipv4 add excludedportrange protocol=tcp startport=$port numberofports=1
+        netsh interface ipv4 show excludedportrange protocol=tcp
 
     - name: Setup WSL
       if: matrix.installcheck
@@ -277,7 +300,7 @@ jobs:
         echo "Data directory:"
         C:\Progra~1/PostgreSQL/${{ matrix.versions.pg }}/bin/psql -U postgres -d postgres -c 'SHOW data_directory;'
 
-        New-NetFirewallRule -DisplayName "Allow PG from WSL" -Direction Inbound -LocalPort 55432 -Protocol TCP -Action Allow
+        New-NetFirewallRule -DisplayName "Allow PG from WSL" -Direction Inbound -LocalPort ${{ env.PGPORT }} -Protocol TCP -Action Allow
 
     - name: Install postgres for test runner
       if: matrix.installcheck
