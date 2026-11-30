@@ -3054,9 +3054,11 @@ CALL test_altered_cs('ALTER COLUMN regress-test-bloom_t TYPE int USING NULL');
 NOTICE:  recompress: column regress-test-bloom_t of columnstore table has type integer but _timescaledb_internal.bloom1 was expected
 NOTICE:  direct compress: column regress-test-bloom_t of columnstore table has type integer but _timescaledb_internal.bloom1 was expected
 CALL test_altered_cs('ALTER COLUMN device TYPE text');
+NOTICE:  in-memory recompression is disabled due to no compressed chunk index, performing decompress/compress on chunk "_timescaledb_internal._hyper_36_141_chunk"
 NOTICE:  recompress: compressed table type 'text' does not match decompressed table type 'integer' for segment-by column "device"
 NOTICE:  direct compress: column "device" of columnstore table has type text but integer was expected
 CALL test_altered_cs('ALTER COLUMN device TYPE bigint');
+NOTICE:  in-memory recompression is disabled due to no compressed chunk index, performing decompress/compress on chunk "_timescaledb_internal._hyper_36_142_chunk"
 NOTICE:  recompress: compressed table type 'bigint' does not match decompressed table type 'integer' for segment-by column "device"
 NOTICE:  direct compress: column "device" of columnstore table has type bigint but integer was expected
 CALL test_altered_cs('ALTER COLUMN v TYPE bytea USING NULL');
