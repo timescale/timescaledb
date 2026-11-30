@@ -1723,3 +1723,74 @@ SELECT * FROM i9314 ORDER BY time;
 
 RESET timescaledb.debug_require_batch_sorted_merge;
 RESET timescaledb.enable_direct_compress_insert;
+-- Direct INSERT, COPY and MERGE into a chunk with a different column layout than the hypertable
+RESET timescaledb.enable_direct_compress_copy;
+CREATE TABLE chunk_layout(junk int, time timestamptz NOT NULL, dev text NOT NULL, val int);
+SELECT table_name FROM create_hypertable('chunk_layout', 'time', chunk_time_interval => interval '1 day');
+  table_name  
+--------------
+ chunk_layout
+
+SELECT * FROM add_dimension('chunk_layout', by_hash('dev', 2));
+ dimension_id | created 
+--------------+---------
+           27 | t
+
+ALTER TABLE chunk_layout DROP COLUMN junk;
+INSERT INTO chunk_layout VALUES ('2025-01-01 00:00+00', 'a', 1);
+SELECT show_chunks('chunk_layout') AS "CHUNK" \gset
+INSERT INTO :CHUNK VALUES ('2025-01-01 01:00+00', 'a', 2);
+MERGE INTO :CHUNK c USING (VALUES ('2025-01-01 02:00+00'::timestamptz, 'a', 3)) v(time, dev, val)
+ON c.time = v.time AND c.dev = v.dev
+WHEN NOT MATCHED THEN INSERT VALUES (v.time, v.dev, v.val);
+COPY :CHUNK FROM STDIN;
+\set ON_ERROR_STOP 0
+INSERT INTO :CHUNK VALUES ('2025-01-05 00:00+00', 'a', 5);
+ERROR:  new row for relation "_hyper_26_54_chunk" violates chunk constraint
+INSERT INTO :CHUNK VALUES ('2025-01-01 04:00+00', 'd', 5);
+ERROR:  new row for relation "_hyper_26_54_chunk" violates chunk constraint
+MERGE INTO :CHUNK c USING (VALUES ('2025-01-05 00:00+00'::timestamptz, 'a', 5)) v(time, dev, val)
+ON c.time = v.time AND c.dev = v.dev
+WHEN NOT MATCHED THEN INSERT VALUES (v.time, v.dev, v.val);
+ERROR:  new row for relation "_hyper_26_54_chunk" violates chunk constraint
+COPY :CHUNK FROM STDIN;
+ERROR:  new row for relation "_hyper_26_54_chunk" violates chunk constraint
+CONTEXT:  COPY _hyper_26_54_chunk, line 1: "2025-01-05 00:00+00	a	5"
+COPY :CHUNK FROM STDIN;
+ERROR:  new row for relation "_hyper_26_54_chunk" violates chunk constraint
+CONTEXT:  COPY _hyper_26_54_chunk, line 1: "2025-01-01 04:00+00	d	5"
+\set ON_ERROR_STOP 1
+SELECT * FROM chunk_layout ORDER BY time;
+             time             | dev | val 
+------------------------------+-----+-----
+ Tue Dec 31 16:00:00 2024 PST | a   |   1
+ Tue Dec 31 17:00:00 2024 PST | a   |   2
+ Tue Dec 31 18:00:00 2024 PST | a   |   3
+ Tue Dec 31 19:00:00 2024 PST | a   |   4
+
+-- Direct INSERT into a compressed chunk with a unique index and a different column layout
+CREATE UNIQUE INDEX ON chunk_layout(time, dev);
+ALTER TABLE chunk_layout SET (timescaledb.compress, timescaledb.compress_segmentby = 'dev', timescaledb.compress_orderby = 'time');
+SELECT count(compress_chunk(c)) FROM show_chunks('chunk_layout') c;
+ count 
+-------
+     1
+
+\set ON_ERROR_STOP 0
+INSERT INTO :CHUNK VALUES ('2025-01-01 01:00+00', 'a', 6);
+ERROR:  duplicate key value violates unique constraint "_hyper_26_54_chunk_chunk_layout_time_dev_idx"
+COPY :CHUNK FROM STDIN;
+ERROR:  duplicate key value violates unique constraint "_hyper_26_54_chunk_chunk_layout_time_dev_idx"
+CONTEXT:  COPY _hyper_26_54_chunk, line 1: "2025-01-01 02:00+00	a	6"
+\set ON_ERROR_STOP 1
+INSERT INTO :CHUNK VALUES ('2025-01-01 01:00+00', 'a', 6) ON CONFLICT DO NOTHING;
+INSERT INTO :CHUNK VALUES ('2025-01-01 05:00+00', 'a', 6);
+SELECT * FROM chunk_layout ORDER BY time;
+             time             | dev | val 
+------------------------------+-----+-----
+ Tue Dec 31 16:00:00 2024 PST | a   |   1
+ Tue Dec 31 17:00:00 2024 PST | a   |   2
+ Tue Dec 31 18:00:00 2024 PST | a   |   3
+ Tue Dec 31 19:00:00 2024 PST | a   |   4
+ Tue Dec 31 21:00:00 2024 PST | a   |   6
+
