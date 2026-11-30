@@ -240,3 +240,38 @@ SELECT _timescaledb_functions.create_compressed_chunk(
 DROP TABLE ownerchk;
 \c :TEST_DBNAME :ROLE_SUPERUSER
 DROP TABLE not_my_table;
+
+-- Scans of a compressed chunk check the column types of the compressed relation
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+SET max_parallel_workers_per_gather = 0;
+CREATE TABLE coltype(time timestamptz NOT NULL, device text, value float)
+    WITH (tsdb.hypertable, tsdb.segmentby = 'device', tsdb.orderby = 'time');
+INSERT INTO coltype VALUES ('2025-01-01 00:00:00+00', 'dev1', 1.0), ('2025-01-01 01:00:00+00', 'dev1', 2.0);
+SELECT count(compress_chunk(ch)) FROM show_chunks('coltype') ch;
+SELECT s.compress_relid AS "COLTYPE_COMPRESSED" FROM show_chunks('coltype') ch
+JOIN _timescaledb_catalog.compression_settings s ON s.relid = ch \gset
+SELECT * FROM coltype ORDER BY time;
+SELECT min(time), max(time), count(*) FROM coltype;
+EXPLAIN (costs off) SELECT min(time), max(time), count(*) FROM coltype;
+\set ON_ERROR_STOP 0
+-- compressed data column with a by-value, fixed-length by-reference and varlena type
+ALTER TABLE :COLTYPE_COMPRESSED ALTER COLUMN value TYPE int8 USING 12345;
+SELECT * FROM coltype;
+ALTER TABLE :COLTYPE_COMPRESSED ALTER COLUMN value TYPE interval USING '1 day';
+SELECT * FROM coltype;
+ALTER TABLE :COLTYPE_COMPRESSED ALTER COLUMN value TYPE text USING 'abc';
+SELECT * FROM coltype;
+SELECT count(*) FROM coltype WHERE value > 0;
+-- segmentby column with a by-value type
+ALTER TABLE :COLTYPE_COMPRESSED ALTER COLUMN device TYPE int8 USING 12345;
+SELECT device FROM coltype;
+-- count column with a by-value type
+ALTER TABLE :COLTYPE_COMPRESSED ALTER COLUMN _ts_meta_count TYPE int8;
+SELECT time FROM coltype;
+SELECT count(*) FROM coltype;
+-- min/max metadata column with a varlena type
+ALTER TABLE :COLTYPE_COMPRESSED ALTER COLUMN _ts_meta_count TYPE int4;
+ALTER TABLE :COLTYPE_COMPRESSED ALTER COLUMN _ts_meta_min_1 TYPE text USING 'abc';
+SELECT min(time), max(time), count(*) FROM coltype;
+\set ON_ERROR_STOP 1
+DROP TABLE coltype;
