@@ -1,0 +1,1 @@
+Fixes: #11281 Fix crash and wrong results in ordered append with system column joins or column aliases
