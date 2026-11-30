@@ -857,10 +857,18 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 			foreach (name_cell, column_names)
 			{
 				const char *col_name = (const char *) lfirst(name_cell);
-				AttrNumber attnum = get_attnum(settings->fd.relid, col_name);
-				Ensure(AttributeNumberIsValid(attnum), "could not find column '%s'", col_name);
-				attnums[col_idx] = attnum;
-				type_oids[col_idx] = get_atttype(settings->fd.relid, attnum);
+				/* Look up in the input chunk, which can differ from settings->fd.relid */
+				Form_pg_attribute in_attr = NULL;
+				for (int i = 0; i < in_desc->natts && in_attr == NULL; i++)
+				{
+					if (strcmp(NameStr(TupleDescAttr(in_desc, i)->attname), col_name) == 0)
+					{
+						in_attr = TupleDescAttr(in_desc, i);
+					}
+				}
+				Ensure(in_attr != NULL, "could not find column '%s'", col_name);
+				attnums[col_idx] = in_attr->attnum;
+				type_oids[col_idx] = in_attr->atttypid;
 				col_idx++;
 			}
 
@@ -896,6 +904,9 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 			PerColumn *column = &columns[AttrNumberGetAttrOffset(attr->attnum)];
 			AttrNumber compressed_colnum =
 				get_attnum(settings->fd.compress_relid, NameStr(attr->attname));
+			Ensure(AttributeNumberIsValid(compressed_colnum),
+				   "could not find compressed column for \"%s\"",
+				   NameStr(attr->attname));
 			Form_pg_attribute compressed_column_attr =
 				TupleDescAttr(out_desc, AttrNumberGetAttrOffset(compressed_colnum));
 			map[AttrNumberGetAttrOffset(attr->attnum)] = AttrNumberGetAttrOffset(compressed_colnum);
@@ -914,17 +925,15 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 				}
 
 				AttrNumber segment_min_attr_number =
-					compressed_column_metadata_attno(settings,
-													 settings->fd.relid,
-													 attr->attnum,
-													 settings->fd.compress_relid,
-													 "min");
+					compressed_column_metadata_attno_by_name(settings,
+															 NameStr(attr->attname),
+															 settings->fd.compress_relid,
+															 "min");
 				AttrNumber segment_max_attr_number =
-					compressed_column_metadata_attno(settings,
-													 settings->fd.relid,
-													 attr->attnum,
-													 settings->fd.compress_relid,
-													 "max");
+					compressed_column_metadata_attno_by_name(settings,
+															 NameStr(attr->attname),
+															 settings->fd.compress_relid,
+															 "max");
 				int16 segment_min_attr_offset = segment_min_attr_number - 1;
 				int16 segment_max_attr_offset = segment_max_attr_number - 1;
 
@@ -947,11 +956,10 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 				}
 
 				const AttrNumber bloom_attr_number =
-					compressed_column_metadata_attno(settings,
-													 settings->fd.relid,
-													 attr->attnum,
-													 settings->fd.compress_relid,
-													 bloom1_column_prefix);
+					compressed_column_metadata_attno_by_name(settings,
+															 NameStr(attr->attname),
+															 settings->fd.compress_relid,
+															 bloom1_column_prefix);
 				if (AttributeNumberIsValid(bloom_attr_number))
 				{
 					Oid type_oid = attr->atttypid;
@@ -966,17 +974,15 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 				}
 
 				const AttrNumber first_attr_number =
-					compressed_column_metadata_attno(settings,
-													 settings->fd.relid,
-													 attr->attnum,
-													 settings->fd.compress_relid,
-													 "first");
+					compressed_column_metadata_attno_by_name(settings,
+															 NameStr(attr->attname),
+															 settings->fd.compress_relid,
+															 "first");
 				const AttrNumber last_attr_number =
-					compressed_column_metadata_attno(settings,
-													 settings->fd.relid,
-													 attr->attnum,
-													 settings->fd.compress_relid,
-													 "last");
+					compressed_column_metadata_attno_by_name(settings,
+															 NameStr(attr->attname),
+															 settings->fd.compress_relid,
+															 "last");
 				bool has_firstlast_metadata = false;
 				if (AttributeNumberIsValid(first_attr_number) &&
 					AttributeNumberIsValid(last_attr_number))
