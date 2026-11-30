@@ -404,12 +404,14 @@ compress_chunk_populate_recompress_ctx(CompressionSettings *settings,
 										  position,
 										  &first_attno,
 										  &last_attno);
-		if (index_rel->rd_index->indkey.values[base] == first_attno)
+		AttrNumber key1 = index_rel->rd_index->indkey.values[base];
+		AttrNumber key2 = index_rel->rd_index->indkey.values[base + 1];
+		if (key1 == first_attno && key2 == last_attno)
 		{
 			recompress_ctx->orderby_first_index_attno[i] = AttrOffsetGetAttrNumber(base);
 			recompress_ctx->orderby_last_index_attno[i] = AttrOffsetGetAttrNumber(base) + 1;
 		}
-		else
+		else if (key1 == last_attno && key2 == first_attno)
 		{
 			recompress_ctx->orderby_last_index_attno[i] = AttrOffsetGetAttrNumber(base);
 			recompress_ctx->orderby_first_index_attno[i] = AttrOffsetGetAttrNumber(base) + 1;
@@ -555,6 +557,14 @@ recompress_chunk_segmentwise_impl(Chunk *uncompressed_chunk,
 
 	BulkWriter writer = bulk_writer_build(compressed_chunk_rel, 0);
 	Oid index_oid = get_compressed_chunk_index(writer.indexstate, settings);
+	if (!OidIsValid(index_oid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("could not find index on compressed chunk \"%s.%s\" for recompression",
+						ts_chunk_get_schema_name(uncompressed_chunk),
+						ts_chunk_get_table_name(uncompressed_chunk))));
+	}
 
 	/* For chunks with no segmentby settings, we can still do segmentwise recompression
 	 * The entire chunk is treated as a single segment
@@ -1492,12 +1502,18 @@ compact_chunk_impl(Chunk *uncompressed_chunk, int max_batches)
 											   index_rel,
 											   true);
 
-	/* Every orderby column is firstlast here (checked above), so all first/last
-	 * metadata attnos must have been resolved from the index. */
+	/* The index must hold the first/last metadata of every orderby column. */
 	for (int i = 0; i < recompress_ctx->num_orderby; i++)
 	{
-		Assert(AttributeNumberIsValid(recompress_ctx->orderby_first_index_attno[i]));
-		Assert(AttributeNumberIsValid(recompress_ctx->orderby_last_index_attno[i]));
+		if (!AttributeNumberIsValid(recompress_ctx->orderby_first_index_attno[i]) ||
+			!AttributeNumberIsValid(recompress_ctx->orderby_last_index_attno[i]))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("could not find index on compressed chunk \"%s.%s\" for compaction",
+							ts_chunk_get_schema_name(uncompressed_chunk),
+							ts_chunk_get_table_name(uncompressed_chunk))));
+		}
 	}
 
 	Snapshot snapshot = RegisterSnapshot(GetTransactionSnapshot());
@@ -2121,9 +2137,10 @@ create_segmentby_scankeys(CompressionSettings *settings, Relation index_rel,
 		Assert(strcmp(NameStr(*attname),
 					  ts_array_get_element_text(settings->fd.segmentby, i + 1)) == 0);
 
+		/* The opclass input type, as the index may store another key type. */
 		init_scankey(&index_scankeys[i],
 					 idx_attnum,
-					 attnumTypeId(index_rel, idx_attnum),
+					 index_rel->rd_opcintype[i],
 					 attnumCollationId(index_rel, idx_attnum),
 					 BTEqualStrategyNumber);
 	}

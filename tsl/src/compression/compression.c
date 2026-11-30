@@ -16,6 +16,8 @@
 #include <catalog/heap.h>
 #include <catalog/indexing.h>
 #include <catalog/pg_am.h>
+#include <catalog/pg_index.h>
+#include <catalog/pg_opclass.h>
 #include <common/base64.h>
 #include <funcapi.h>
 #include <libpq/pqformat.h>
@@ -773,48 +775,196 @@ compress_chunk_populate_sort_info_for_column(const CompressionSettings *settings
 	ReleaseSysCache(tp);
 }
 
+/* Return the type an index stores for a key column: the opclass key type, or the column type. */
+static Oid
+index_key_column_storage_type(Relation index_relation, int keyno, Oid column_typid)
+{
+	Oid opclass = get_index_column_opclass(RelationGetRelid(index_relation), keyno + 1);
+	HeapTuple tp = SearchSysCache1(CLAOID, ObjectIdGetDatum(opclass));
+	Oid keytype;
+
+	if (!HeapTupleIsValid(tp))
+	{
+		elog(ERROR, "cache lookup failed for opclass %u", opclass);
+	}
+	keytype = ((Form_pg_opclass) GETSTRUCT(tp))->opckeytype;
+	ReleaseSysCache(tp);
+
+	return OidIsValid(keytype) ? keytype : column_typid;
+}
+
+/* Check that an index key column is a plain column of the expected type and btree ordering. */
+static bool
+index_key_column_matches(Relation index_relation, int keyno, AttrNumber expected_attno,
+						 Oid expected_typid, Oid expected_collid, int16 expected_indoption)
+{
+	Oid indrelid = index_relation->rd_index->indrelid;
+
+	if (expected_attno == InvalidAttrNumber ||
+		index_relation->rd_index->indkey.values[keyno] != expected_attno)
+	{
+		return false;
+	}
+
+	if (get_atttype(indrelid, expected_attno) != expected_typid ||
+		index_relation->rd_indcollation[keyno] != expected_collid ||
+		index_relation->rd_indoption[keyno] != expected_indoption)
+	{
+		return false;
+	}
+
+	TypeCacheEntry *tce = lookup_type_cache(expected_typid, TYPECACHE_BTREE_OPFAMILY);
+	if (!OidIsValid(tce->btree_opf) || index_relation->rd_opfamily[keyno] != tce->btree_opf)
+	{
+		return false;
+	}
+
+	return TupleDescAttr(RelationGetDescr(index_relation), keyno)->atttypid ==
+		   index_key_column_storage_type(index_relation, keyno, expected_typid);
+}
+
+/* Check that index key columns keyno and keyno + 1 are the given column pair in either order. */
+static bool
+index_key_pair_matches(Relation index_relation, int keyno, AttrNumber attno1, AttrNumber attno2,
+					   Oid expected_typid, Oid expected_collid, int16 expected_indoption)
+{
+	return (index_key_column_matches(index_relation,
+									 keyno,
+									 attno1,
+									 expected_typid,
+									 expected_collid,
+									 expected_indoption) &&
+			index_key_column_matches(index_relation,
+									 keyno + 1,
+									 attno2,
+									 expected_typid,
+									 expected_collid,
+									 expected_indoption)) ||
+		   (index_key_column_matches(index_relation,
+									 keyno,
+									 attno2,
+									 expected_typid,
+									 expected_collid,
+									 expected_indoption) &&
+			index_key_column_matches(index_relation,
+									 keyno + 1,
+									 attno1,
+									 expected_typid,
+									 expected_collid,
+									 expected_indoption));
+}
+
 /*
- * Find segment by index on compressed chunk needed when doing index scans
- * over compressed data
+ * Check that the index has the layout of the default compressed chunk index:
+ * a valid, plain btree index on the segmentby columns followed by a metadata
+ * pair for each orderby column.
+ */
+static bool
+compressed_chunk_index_matches(Relation index_relation, IndexInfo *index_info,
+							   const CompressionSettings *settings)
+{
+	Form_pg_index index = index_relation->rd_index;
+	Oid compressed_relid = index->indrelid;
+	int num_segmentby_columns = ts_array_length(settings->fd.segmentby);
+	int num_orderby_columns = ts_array_length(settings->fd.orderby);
+
+	if (index_relation->rd_rel->relam != BTREE_AM_OID || !index->indisvalid || !index->indisready ||
+		!index->indislive || index_info->ii_Expressions != NIL || index_info->ii_Predicate != NIL ||
+		index_info->ii_NumIndexKeyAttrs != num_segmentby_columns + (num_orderby_columns * 2))
+	{
+		return false;
+	}
+
+	for (int i = 0; i < num_segmentby_columns; i++)
+	{
+		const char *attname = ts_array_get_element_text(settings->fd.segmentby, i + 1);
+		AttrNumber attno = get_attnum(compressed_relid, attname);
+		Oid typid;
+		int32 typmod;
+		Oid collid;
+
+		get_atttypetypmodcoll(settings->fd.relid,
+							  get_attnum(settings->fd.relid, attname),
+							  &typid,
+							  &typmod,
+							  &collid);
+		if (!index_key_column_matches(index_relation, i, attno, typid, collid, 0))
+		{
+			return false;
+		}
+	}
+
+	for (int i = 0; i < num_orderby_columns; i++)
+	{
+		int keyno = num_segmentby_columns + i * 2;
+		const char *attname = ts_array_get_element_text(settings->fd.orderby, i + 1);
+		const char *attnames[1] = { attname };
+		Oid typid;
+		int32 typmod;
+		Oid collid;
+		int16 indoption = 0;
+
+		get_atttypetypmodcoll(settings->fd.relid,
+							  get_attnum(settings->fd.relid, attname),
+							  &typid,
+							  &typmod,
+							  &collid);
+		if (ts_array_get_element_bool(settings->fd.orderby_desc, i + 1))
+		{
+			indoption |= INDOPTION_DESC;
+		}
+		if (ts_array_get_element_bool(settings->fd.orderby_nullsfirst, i + 1))
+		{
+			indoption |= INDOPTION_NULLS_FIRST;
+		}
+
+		AttrNumber min_attno = get_attnum(compressed_relid, column_segment_min_name(i + 1));
+		AttrNumber max_attno = get_attnum(compressed_relid, column_segment_max_name(i + 1));
+		AttrNumber first_attno =
+			get_attnum(compressed_relid, compressed_column_metadata_name_v2("first", attnames, 1));
+		AttrNumber last_attno =
+			get_attnum(compressed_relid, compressed_column_metadata_name_v2("last", attnames, 1));
+
+		/* Either the min/max or the first/last metadata pair, in either order. */
+		if (!index_key_pair_matches(index_relation,
+									keyno,
+									min_attno,
+									max_attno,
+									typid,
+									collid,
+									indoption) &&
+			!index_key_pair_matches(index_relation,
+									keyno,
+									first_attno,
+									last_attno,
+									typid,
+									collid,
+									indoption))
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/*
+ * Find the segmentby index on the compressed chunk needed when doing index
+ * scans over compressed data. Only an index with the exact layout of the
+ * default compressed chunk index qualifies.
  */
 Oid
 get_compressed_chunk_index(ResultRelInfo *resultRelInfo, const CompressionSettings *settings)
 {
-	int num_segmentby_columns = ts_array_length(settings->fd.segmentby);
-	int num_orderby_columns = ts_array_length(settings->fd.orderby);
-
 	for (int i = 0; i < resultRelInfo->ri_NumIndices; i++)
 	{
-		bool matches = true;
 		Relation index_relation = resultRelInfo->ri_IndexRelationDescs[i];
 		IndexInfo *index_info = resultRelInfo->ri_IndexRelationInfo[i];
 
-		/* The index must include all segment by columns and at least two metadata columns.
-		 * Default index we build includes all segmentby columns and metadata columns (min and max,
-		 * in that order) for all orderby columns.*/
-		if (index_info->ii_NumIndexKeyAttrs != num_segmentby_columns + (num_orderby_columns * 2))
+		if (compressed_chunk_index_matches(index_relation, index_info, settings))
 		{
-			continue;
+			return RelationGetRelid(index_relation);
 		}
-
-		for (int j = 0; j < num_segmentby_columns - 1; j++)
-		{
-			AttrNumber attno = index_relation->rd_index->indkey.values[j];
-			const char *attname = get_attname(index_relation->rd_index->indrelid, attno, false);
-
-			if (!ts_array_is_member(settings->fd.segmentby, attname))
-			{
-				matches = false;
-				break;
-			}
-		}
-
-		if (!matches)
-		{
-			continue;
-		}
-
-		return RelationGetRelid(index_relation);
 	}
 
 	return InvalidOid;
