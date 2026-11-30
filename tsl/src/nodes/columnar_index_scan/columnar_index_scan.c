@@ -897,8 +897,6 @@ columnar_index_scan_plan_create(Agg *agg, CustomScan *columnar_scan, List *rtabl
 
 	/* Set ColumnarIndexScan as the Agg's child */
 	agg->plan.lefttree = (Plan *) columnar_index_scan;
-	fprintf(stderr, "usual agg:\n");
-	my_print(agg);
 
 	// return (Plan *) agg;
 	/* Shenanigans begin */
@@ -1033,8 +1031,6 @@ columnar_index_scan_plan_create(Agg *agg, CustomScan *columnar_scan, List *rtabl
 	 * from sort as if it were a virtual tuple.
 	 */
 
-	fprintf(stderr, "resulting agg:\n");
-	my_print(agg);
 
 	return (Plan *) agg;
 }
