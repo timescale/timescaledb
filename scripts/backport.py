@@ -491,7 +491,21 @@ for index, pr_info in enumerate(
         )
         # Use merge and no force-push, so that the simultaneous changes made by
         # other users are not accidentally overwritten.
-        git_check(f"merge --quiet --no-edit {source_remote}/{backport_target}")
+        if (
+            git_returncode(f"merge --quiet --no-edit {source_remote}/{backport_target}")
+            != 0
+        ):
+            details = (
+                f"Please resolve the conflicts in that PR manually, to backport the PR to `{backport_branch}`."
+                f"\n\n### Git status\n\n```\n{git_output('status')}\n```"
+            )
+            git_check("merge --abort")
+            report_backport_not_done(
+                original_pr,
+                "merge of the target branch into the backport branch failed",
+                details,
+            )
+            continue
         git_check(f"push {source_remote} @:{backport_branch}")
         continue
 
