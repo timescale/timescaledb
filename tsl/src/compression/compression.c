@@ -820,6 +820,31 @@ get_compressed_chunk_index(ResultRelInfo *resultRelInfo, const CompressionSettin
 	return InvalidOid;
 }
 
+/* Check that the columnstore table has a column with the type the compressor writes. */
+static void
+check_compressed_column(const TupleDesc out_desc, AttrNumber attno, const char *name,
+						Oid expected_type)
+{
+	if (!AttributeNumberIsValid(attno) || attno > out_desc->natts ||
+		TupleDescAttr(out_desc, AttrNumberGetAttrOffset(attno))->attisdropped)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_COLUMN),
+				 errmsg("missing column \"%s\" in columnstore table", name)));
+	}
+
+	Form_pg_attribute attr = TupleDescAttr(out_desc, AttrNumberGetAttrOffset(attno));
+	if (attr->atttypid != expected_type)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("column \"%s\" of columnstore table has type %s but %s was expected",
+						NameStr(attr->attname),
+						format_type_be(attr->atttypid),
+						format_type_be(expected_type))));
+	}
+}
+
 static void
 build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 				 const TupleDesc out_desc, PerColumn **pcolumns, int16 **pmap,
@@ -871,6 +896,10 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 			{
 				continue;
 			}
+			check_compressed_column(out_desc,
+									bloom_attr_number,
+									bloom_col_name,
+									ts_custom_type_cache_get(CUSTOM_TYPE_BLOOM1)->type_oid);
 
 			int bloom_attr_offset = AttrNumberGetAttrOffset(bloom_attr_number);
 			metadata_builders = lappend(metadata_builders,
@@ -896,23 +925,17 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 			PerColumn *column = &columns[AttrNumberGetAttrOffset(attr->attnum)];
 			AttrNumber compressed_colnum =
 				get_attnum(settings->fd.compress_relid, NameStr(attr->attname));
-			Form_pg_attribute compressed_column_attr =
-				TupleDescAttr(out_desc, AttrNumberGetAttrOffset(compressed_colnum));
-			map[AttrNumberGetAttrOffset(attr->attnum)] = AttrNumberGetAttrOffset(compressed_colnum);
-
 			bool is_segmentby = ts_array_is_member(settings->fd.segmentby, NameStr(attr->attname));
 			bool is_orderby = ts_array_is_member(settings->fd.orderby, NameStr(attr->attname));
 
+			check_compressed_column(out_desc,
+									compressed_colnum,
+									NameStr(attr->attname),
+									is_segmentby ? attr->atttypid : compressed_data_type_oid);
+			map[AttrNumberGetAttrOffset(attr->attnum)] = AttrNumberGetAttrOffset(compressed_colnum);
+
 			if (!is_segmentby)
 			{
-				if (compressed_column_attr->atttypid != compressed_data_type_oid)
-				{
-					ereport(ERROR,
-							(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-							 errmsg("expected column '%s' to be a compressed data type",
-									NameStr(attr->attname))));
-				}
-
 				AttrNumber segment_min_attr_number =
 					compressed_column_metadata_attno(settings,
 													 settings->fd.relid,
@@ -937,6 +960,14 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 						   "could not find the min metadata column");
 					Ensure(segment_max_attr_number != InvalidAttrNumber,
 						   "could not find the min metadata column");
+					check_compressed_column(out_desc,
+											segment_min_attr_number,
+											"min",
+											attr->atttypid);
+					check_compressed_column(out_desc,
+											segment_max_attr_number,
+											"max",
+											attr->atttypid);
 					metadata_builders =
 						lappend(metadata_builders,
 								batch_metadata_builder_minmax_create(attr->atttypid,
@@ -954,6 +985,10 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 													 bloom1_column_prefix);
 				if (AttributeNumberIsValid(bloom_attr_number))
 				{
+					check_compressed_column(out_desc,
+											bloom_attr_number,
+											bloom1_column_prefix,
+											ts_custom_type_cache_get(CUSTOM_TYPE_BLOOM1)->type_oid);
 					Oid type_oid = attr->atttypid;
 					AttrNumber attnum = attr->attnum;
 					const int bloom_attr_offset = AttrNumberGetAttrOffset(bloom_attr_number);
@@ -982,6 +1017,8 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 					AttributeNumberIsValid(last_attr_number))
 				{
 					has_firstlast_metadata = true;
+					check_compressed_column(out_desc, first_attr_number, "first", attr->atttypid);
+					check_compressed_column(out_desc, last_attr_number, "last", attr->atttypid);
 					const int16 first_attr_offset = AttrNumberGetAttrOffset(first_attr_number);
 					const int16 last_attr_offset = AttrNumberGetAttrOffset(last_attr_number);
 					metadata_builders =
@@ -1002,14 +1039,6 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 			}
 			else
 			{
-				if (attr->atttypid != compressed_column_attr->atttypid)
-				{
-					ereport(ERROR,
-							(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-							 errmsg("expected segment by column \"%s\" to be same type as "
-									"uncompressed column",
-									NameStr(attr->attname))));
-				}
 				int16 index = ts_array_position(settings->fd.segmentby, NameStr(attr->attname));
 				*column = (PerColumn){
 					.segment_info = segment_info_new(attr),
@@ -1341,12 +1370,10 @@ row_compressor_init(RowCompressor *row_compressor, const CompressionSettings *se
 	AttrNumber count_metadata_column_num =
 		get_attnum(settings->fd.compress_relid, COMPRESSION_COLUMN_METADATA_COUNT_NAME);
 
-	if (count_metadata_column_num == InvalidAttrNumber)
-	{
-		elog(ERROR,
-			 "missing metadata column '%s' in columnstore table",
-			 COMPRESSION_COLUMN_METADATA_COUNT_NAME);
-	}
+	check_compressed_column(compressed_tupdesc,
+							count_metadata_column_num,
+							COMPRESSION_COLUMN_METADATA_COUNT_NAME,
+							INT4OID);
 
 	MemoryContext row_compressor_context = AllocSetContextCreate(CurrentMemoryContext,
 																 "row compressor context",
@@ -2093,7 +2120,10 @@ build_decompressor(const TupleDesc in_desc, const TupleDesc out_desc, Oid in_oid
 	AttrNumber count_meta_attnum = InvalidAttrNumber;
 	AttrMap *attrmap = build_decompress_attrmap(out_desc, in_desc, &count_meta_attnum);
 
-	Assert(AttributeNumberIsValid(count_meta_attnum));
+	check_compressed_column(in_desc,
+							count_meta_attnum,
+							COMPRESSION_COLUMN_METADATA_COUNT_NAME,
+							INT4OID);
 
 	/*
 	 * Use a value that is lower than the typical target batch size, so that we

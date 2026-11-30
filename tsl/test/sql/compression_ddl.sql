@@ -1494,3 +1494,63 @@ SELECT compress_chunk(c, recompress => true) FROM show_chunks('t_addcol') c;
 
 drop table t_addcol cascade;
 drop FUNCTION test_has_proper_errcode cascade;
+
+-- Compression rejects a columnstore table whose columns were changed by the owner
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE altered_cs(time timestamptz NOT NULL, device int, v int, t text, u text)
+WITH (tsdb.hypertable, tsdb.segmentby='device', tsdb.orderby='time',
+      tsdb.index='minmax(v), firstlast(u), bloom(t)');
+CREATE PROCEDURE test_altered_cs(alter_cmd text) LANGUAGE plpgsql AS $$
+DECLARE
+    chunk regclass;
+    comp regclass;
+    bloom name;
+BEGIN
+    TRUNCATE altered_cs;
+    INSERT INTO altered_cs VALUES ('2025-01-01 00:00+00', 1, 1, 'a', 'a');
+    SELECT c INTO chunk FROM show_chunks('altered_cs') c;
+    PERFORM compress_chunk(chunk);
+    SELECT compress_relid INTO comp FROM _timescaledb_catalog.compression_settings WHERE relid = chunk;
+    -- the bloom column prefix depends on the platform
+    SELECT attname INTO bloom FROM pg_attribute WHERE attrelid = comp AND attname LIKE '\_ts\_meta\_v2\_bloom%\_t';
+    IF bloom IS NOT NULL THEN
+        alter_cmd := pg_catalog.replace(alter_cmd, '_ts_meta_v2_bloomh_t', pg_catalog.quote_ident(bloom));
+    END IF;
+    EXECUTE pg_catalog.format('ALTER TABLE %s %s', comp, alter_cmd);
+    INSERT INTO altered_cs VALUES ('2025-01-01 00:01+00', 1, 2, 'b', 'b');
+    BEGIN
+        PERFORM compress_chunk(chunk);
+        RAISE NOTICE 'recompress: ok';
+    EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'recompress: %', SQLERRM;
+    END;
+    SET LOCAL timescaledb.enable_direct_compress_insert = true;
+    BEGIN
+        INSERT INTO altered_cs
+        SELECT '2025-01-01 00:02+00'::timestamptz + i * interval '1 second', 1, i, 'c', 'c'
+        FROM generate_series(1, 10) i;
+        RAISE NOTICE 'direct compress: ok';
+    EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'direct compress: %', SQLERRM;
+    END;
+END
+$$;
+CALL test_altered_cs('ALTER COLUMN _ts_meta_count TYPE bigint');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_count TYPE text');
+CALL test_altered_cs('DROP COLUMN _ts_meta_count');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_min_1 TYPE text');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_max_1 TYPE bigint USING NULL');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_min_v TYPE text');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_max_v TYPE bigint');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_first_u TYPE int USING NULL');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_last_u TYPE name');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_bloomh_t TYPE bytea USING NULL');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_bloomh_t TYPE int USING NULL');
+CALL test_altered_cs('ALTER COLUMN device TYPE text');
+CALL test_altered_cs('ALTER COLUMN device TYPE bigint');
+CALL test_altered_cs('ALTER COLUMN v TYPE bytea USING NULL');
+CALL test_altered_cs('DROP COLUMN v');
+CALL test_altered_cs('DROP COLUMN device');
+SELECT count(*) FROM altered_cs;
+DROP TABLE altered_cs;
+DROP PROCEDURE test_altered_cs;

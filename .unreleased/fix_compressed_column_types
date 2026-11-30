@@ -1,0 +1,1 @@
+Fixes: #11237 Check the column types of the columnstore table before compressing into it
