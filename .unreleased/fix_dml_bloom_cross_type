@@ -1,0 +1,1 @@
+Fixes: #11255 Fix crash and wrong rows in UPDATE/DELETE on compressed chunks with bloom filters and cross-type comparisons
