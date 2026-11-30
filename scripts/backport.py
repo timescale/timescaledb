@@ -7,7 +7,7 @@ import string
 import subprocess
 import sys
 
-from github import Github  # This is PyGithub.
+from github import Auth, Github  # This is PyGithub.
 import requests
 
 # Limit our history search and fetch depth to this value, not to get stuck in
@@ -129,7 +129,7 @@ def git_returncode(command):
 
 
 # The token has to have the "access public repositories" permission, or else creating a PR returns 404.
-github = Github(os.environ.get("ORG_AUTOMATION_TOKEN"))
+github = Github(auth=Auth.Token(os.environ.get("ORG_AUTOMATION_TOKEN")))
 
 source_remote = "origin"
 source_repo_name = os.environ.get("GITHUB_REPOSITORY")  # This is set in GitHub Actions.
