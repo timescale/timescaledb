@@ -265,3 +265,20 @@ SELECT count(*) FROM show_chunks('add_dim_new');
 SELECT c.relid, count(ds.id) AS slices FROM _timescaledb_catalog.chunk c JOIN _timescaledb_catalog.dimension_slice ds ON ds.chunk_id = c.id WHERE c.relid IN (SELECT show_chunks('add_dim_new')) GROUP BY 1 ORDER BY 1;
 DROP TABLE add_dim_new;
 DROP FUNCTION add_dim_new_fn(int);
+
+-- SELECT fails cleanly when planning adds a dimension to the queried hypertable
+CREATE TABLE add_dim_plan(time timestamptz NOT NULL, device int, val int);
+SELECT create_hypertable('add_dim_plan', 'time', chunk_time_interval => interval '1 day');
+INSERT INTO add_dim_plan VALUES ('2024-01-01 00:00+00', 1, 1), ('2024-01-02 00:00+00', 1, 1);
+CREATE FUNCTION add_dim_plan_fn() RETURNS timestamptz LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+    PERFORM add_dimension('add_dim_plan', 'device', 2);
+    RETURN '2024-01-10 00:00+00';
+END
+$$;
+\set ON_ERROR_STOP 0
+SELECT count(*) FROM add_dim_plan WHERE time < add_dim_plan_fn();
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM add_dim_plan;
+DROP TABLE add_dim_plan;
+DROP FUNCTION add_dim_plan_fn();
