@@ -19,6 +19,7 @@ setup
                join pg_inherits inh
                on (cl.oid = inh.inhrelid)
                where inh.inhparent = hypertable
+               order by cl.oid
                limit 2
         )
         select array_agg(ch.oid) into chunks_arr
