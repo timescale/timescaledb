@@ -10,9 +10,10 @@ CREATE OR REPLACE FUNCTION _timescaledb_functions.relation_validate(_relid oid, 
 RETURNS oid LANGUAGE plpgsql AS $$
 DECLARE
   _relkind "char";
+  _relpersistence "char";
   _owner oid;
 BEGIN
-  SELECT c.relkind, c.relowner INTO _relkind, _owner FROM pg_catalog.pg_class c WHERE c.oid = _relid;
+  SELECT c.relkind, c.relpersistence, c.relowner INTO _relkind, _relpersistence, _owner FROM pg_catalog.pg_class c WHERE c.oid = _relid;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION '% with OID % does not exist', _label, _relid USING ERRCODE = 'TS601';
@@ -24,6 +25,10 @@ BEGIN
 
   IF _relkind <> ALL(_relkinds) THEN
     RAISE EXCEPTION '% "%" is not a %', _label, _relid::regclass, CASE WHEN 'v' = ANY(_relkinds) THEN 'view' ELSE 'table' END USING ERRCODE = 'TS601';
+  END IF;
+
+  IF _relpersistence = 't' THEN
+    RAISE EXCEPTION '% "%" is a temporary relation', _label, _relid::regclass USING ERRCODE = 'TS601';
   END IF;
 
   RETURN _owner;

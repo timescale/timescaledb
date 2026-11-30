@@ -1013,6 +1013,12 @@ ts_continuous_agg_find_by_view_name(const char *schema, const char *name,
 	ca = palloc0(sizeof(ContinuousAgg));
 	continuous_agg_init(ca, &fd);
 
+	/* A relation that took over the user view name is not the continuous aggregate. */
+	if (OidIsValid(ca->relid) && get_rel_relkind(ca->relid) != RELKIND_VIEW)
+	{
+		return NULL;
+	}
+
 	return ca;
 }
 
