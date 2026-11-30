@@ -900,8 +900,7 @@ columnar_index_scan_plan_create(Agg *agg, CustomScan *columnar_scan, List *rtabl
 	fprintf(stderr, "usual agg:\n");
 	my_print(agg);
 
-
-	//return (Plan *) agg;
+	// return (Plan *) agg;
 	/* Shenanigans begin */
 
 	int *old_resno_to_new_resno = palloc0(sizeof(*old_resno_to_new_resno) *
@@ -1026,8 +1025,8 @@ columnar_index_scan_plan_create(Agg *agg, CustomScan *columnar_scan, List *rtabl
 	// agg->plan.lefttree = compressed_subplan;
 
 	/* another option: separate no-op plan node */
-	columnar_index_scan->custom_private=list_make1(NIL);
-	
+	columnar_index_scan->custom_private = list_make1(NIL);
+
 	/*
 	 * FIXME: it has wrong tuple type! expression for advancing the aggregates
 	 * is compiled incorrectly. can't just return the underlying minimal tuple

@@ -58,7 +58,7 @@ columnar_index_scan_exec(CustomScanState *node)
 	TupleTableSlot *child_slot = ExecProcNode(child_ps);
 	if (state->num_outputs == 0)
 	{
-		//node->ss.ps.ps_ResultTupleSlot = child_slot;
+		// node->ss.ps.ps_ResultTupleSlot = child_slot;
 		return child_slot;
 	}
 
@@ -69,7 +69,6 @@ columnar_index_scan_exec(CustomScanState *node)
 	{
 		return NULL;
 	}
-
 
 	/*
 	 * Copy values from the child slot to the output slot using the output_map.
@@ -126,5 +125,11 @@ columnar_index_scan_state_create(CustomScan *cscan)
 	ColumnarIndexScanState *state =
 		(ColumnarIndexScanState *) newNode(sizeof(ColumnarIndexScanState), T_CustomScanState);
 	state->custom.methods = &exec_methods;
+
+	if (IsA(linitial(cscan->custom_plans), Sort))
+	{
+		state->custom.slotOps = &TTSOpsMinimalTuple;
+	}
+
 	return (Node *) state;
 }
