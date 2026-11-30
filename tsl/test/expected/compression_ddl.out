@@ -2975,7 +2975,104 @@ SELECT test_has_proper_errcode(format('SELECT compress_chunk(c, recompress => tr
  t
 
 SELECT compress_chunk(c, recompress => true) FROM show_chunks('t_addcol') c;
-ERROR:  expected column '_ts_meta_count' to be a compressed data type
+ERROR:  column "_ts_meta_count" of columnstore table has type integer but _timescaledb_internal.compressed_data was expected
 \set ON_ERROR_STOP 1
 drop table t_addcol cascade;
 drop FUNCTION test_has_proper_errcode cascade;
+-- Compression rejects a columnstore table whose columns were changed by the owner
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE altered_cs(time timestamptz NOT NULL, device int, v int, t text, u text)
+WITH (tsdb.hypertable, tsdb.segmentby='device', tsdb.orderby='time',
+      tsdb.index='minmax(v), firstlast(u), bloom(t)');
+NOTICE:  using column "time" as partitioning column
+CREATE PROCEDURE test_altered_cs(alter_cmd text) LANGUAGE plpgsql AS $$
+DECLARE
+    chunk regclass;
+    comp regclass;
+    bloom name;
+BEGIN
+    TRUNCATE altered_cs;
+    INSERT INTO altered_cs VALUES ('2025-01-01 00:00+00', 1, 1, 'a', 'a');
+    SELECT c INTO chunk FROM show_chunks('altered_cs') c;
+    PERFORM compress_chunk(chunk);
+    SELECT compress_relid INTO comp FROM _timescaledb_catalog.compression_settings WHERE relid = chunk;
+    -- the bloom column prefix depends on the platform
+    SELECT attname INTO bloom FROM pg_attribute WHERE attrelid = comp AND attname LIKE '\_ts\_meta\_v2\_bloom%\_t';
+    IF bloom IS NOT NULL THEN
+        alter_cmd := pg_catalog.replace(alter_cmd, 'regress-test-bloom_t', pg_catalog.quote_ident(bloom));
+    END IF;
+    EXECUTE pg_catalog.format('ALTER TABLE %s %s', comp, alter_cmd);
+    INSERT INTO altered_cs VALUES ('2025-01-01 00:01+00', 1, 2, 'b', 'b');
+    BEGIN
+        PERFORM compress_chunk(chunk);
+        RAISE NOTICE 'recompress: ok';
+    EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'recompress: %', SQLERRM;
+    END;
+    SET LOCAL timescaledb.enable_direct_compress_insert = true;
+    BEGIN
+        INSERT INTO altered_cs
+        SELECT '2025-01-01 00:02+00'::timestamptz + i * interval '1 second', 1, i, 'c', 'c'
+        FROM generate_series(1, 10) i;
+        RAISE NOTICE 'direct compress: ok';
+    EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'direct compress: %', SQLERRM;
+    END;
+END
+$$;
+CALL test_altered_cs('ALTER COLUMN _ts_meta_count TYPE bigint');
+NOTICE:  recompress: column "_ts_meta_count" of columnstore table has type bigint but integer was expected
+NOTICE:  direct compress: column "_ts_meta_count" of columnstore table has type bigint but integer was expected
+CALL test_altered_cs('ALTER COLUMN _ts_meta_count TYPE text');
+NOTICE:  recompress: column "_ts_meta_count" of columnstore table has type text but integer was expected
+NOTICE:  direct compress: column "_ts_meta_count" of columnstore table has type text but integer was expected
+CALL test_altered_cs('DROP COLUMN _ts_meta_count');
+NOTICE:  recompress: missing column "_ts_meta_count" in columnstore table
+NOTICE:  direct compress: missing column "_ts_meta_count" in columnstore table
+CALL test_altered_cs('ALTER COLUMN _ts_meta_min_1 TYPE text');
+NOTICE:  recompress: column "_ts_meta_min_1" of columnstore table has type text but timestamp with time zone was expected
+NOTICE:  direct compress: column "_ts_meta_min_1" of columnstore table has type text but timestamp with time zone was expected
+CALL test_altered_cs('ALTER COLUMN _ts_meta_max_1 TYPE bigint USING NULL');
+NOTICE:  recompress: column "_ts_meta_max_1" of columnstore table has type bigint but timestamp with time zone was expected
+NOTICE:  direct compress: column "_ts_meta_max_1" of columnstore table has type bigint but timestamp with time zone was expected
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_min_v TYPE text');
+NOTICE:  recompress: column "_ts_meta_v2_min_v" of columnstore table has type text but integer was expected
+NOTICE:  direct compress: column "_ts_meta_v2_min_v" of columnstore table has type text but integer was expected
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_max_v TYPE bigint');
+NOTICE:  recompress: column "_ts_meta_v2_max_v" of columnstore table has type bigint but integer was expected
+NOTICE:  direct compress: column "_ts_meta_v2_max_v" of columnstore table has type bigint but integer was expected
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_first_u TYPE int USING NULL');
+NOTICE:  recompress: column "_ts_meta_v2_first_u" of columnstore table has type integer but text was expected
+NOTICE:  direct compress: column "_ts_meta_v2_first_u" of columnstore table has type integer but text was expected
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_last_u TYPE name');
+NOTICE:  recompress: column "_ts_meta_v2_last_u" of columnstore table has type name but text was expected
+NOTICE:  direct compress: column "_ts_meta_v2_last_u" of columnstore table has type name but text was expected
+CALL test_altered_cs('ALTER COLUMN regress-test-bloom_t TYPE bytea USING NULL');
+NOTICE:  recompress: column regress-test-bloom_t of columnstore table has type bytea but _timescaledb_internal.bloom1 was expected
+NOTICE:  direct compress: column regress-test-bloom_t of columnstore table has type bytea but _timescaledb_internal.bloom1 was expected
+CALL test_altered_cs('ALTER COLUMN regress-test-bloom_t TYPE int USING NULL');
+NOTICE:  recompress: column regress-test-bloom_t of columnstore table has type integer but _timescaledb_internal.bloom1 was expected
+NOTICE:  direct compress: column regress-test-bloom_t of columnstore table has type integer but _timescaledb_internal.bloom1 was expected
+CALL test_altered_cs('ALTER COLUMN device TYPE text');
+NOTICE:  recompress: compressed table type 'text' does not match decompressed table type 'integer' for segment-by column "device"
+NOTICE:  direct compress: column "device" of columnstore table has type text but integer was expected
+CALL test_altered_cs('ALTER COLUMN device TYPE bigint');
+NOTICE:  recompress: compressed table type 'bigint' does not match decompressed table type 'integer' for segment-by column "device"
+NOTICE:  direct compress: column "device" of columnstore table has type bigint but integer was expected
+CALL test_altered_cs('ALTER COLUMN v TYPE bytea USING NULL');
+NOTICE:  recompress: compressed table type 'bytea' does not match decompressed table type 'integer' for segment-by column "v"
+NOTICE:  direct compress: column "v" of columnstore table has type bytea but _timescaledb_internal.compressed_data was expected
+CALL test_altered_cs('DROP COLUMN v');
+NOTICE:  recompress: missing column "v" in columnstore table
+NOTICE:  direct compress: missing column "v" in columnstore table
+CALL test_altered_cs('DROP COLUMN device');
+NOTICE:  in-memory recompression is disabled due to no compressed chunk index, performing decompress/compress on chunk "_timescaledb_internal._hyper_36_145_chunk"
+NOTICE:  recompress: ok
+NOTICE:  direct compress: ok
+SELECT count(*) FROM altered_cs;
+ count 
+-------
+    12
+
+DROP TABLE altered_cs;
+DROP PROCEDURE test_altered_cs;
