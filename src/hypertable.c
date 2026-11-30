@@ -1644,8 +1644,9 @@ Datum
 ts_hypertable_create_general(PG_FUNCTION_ARGS)
 {
 	Oid table_relid = PG_ARGISNULL(0) ? InvalidOid : PG_GETARG_OID(0);
-	DimensionInfo *dim_info = NULL;
-	GETARG_NOTNULL_POINTER(dim_info, 1, "dimension", DimensionInfo);
+	DimensionInfo *dim_arg = NULL;
+	GETARG_NOTNULL_POINTER(dim_arg, 1, "dimension", DimensionInfo);
+	DimensionInfo *dim_info = ts_dimension_info_from_arg(dim_arg);
 	bool create_default_indexes = PG_ARGISNULL(2) ? false : PG_GETARG_BOOL(2);
 	bool if_not_exists = PG_ARGISNULL(3) ? false : PG_GETARG_BOOL(3);
 	bool migrate_data = PG_ARGISNULL(4) ? false : PG_GETARG_BOOL(4);

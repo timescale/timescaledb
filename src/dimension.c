@@ -1996,11 +1996,25 @@ ts_range_dimension(PG_FUNCTION_ARGS)
 	PG_RETURN_POINTER(info);
 }
 
+/* Build a private DimensionInfo with only the fields set by the constructors */
+DimensionInfo *
+ts_dimension_info_from_arg(const DimensionInfo *arg)
+{
+	DimensionInfo *info = make_dimension_info((Name) &arg->colname, arg->type);
+
+	info->chunk_interval = arg->chunk_interval;
+	info->num_slices = arg->num_slices;
+	info->num_slices_is_set = arg->num_slices_is_set;
+	info->partitioning_func = arg->partitioning_func;
+	return info;
+}
+
 Datum
 ts_dimension_add_general(PG_FUNCTION_ARGS)
 {
-	DimensionInfo *info = NULL;
-	GETARG_NOTNULL_POINTER(info, 1, "dimension", DimensionInfo);
+	DimensionInfo *arg = NULL;
+	GETARG_NOTNULL_POINTER(arg, 1, "dimension", DimensionInfo);
+	DimensionInfo *info = ts_dimension_info_from_arg(arg);
 	GETARG_NOTNULL_OID(info->table_relid, 0, "hypertable");
 	if (PG_GETARG_BOOL(2))
 	{
