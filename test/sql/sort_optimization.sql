@@ -261,3 +261,15 @@ RESET parallel_setup_cost;
 RESET parallel_tuple_cost;
 RESET min_parallel_table_scan_size;
 DROP TABLE t10948;
+
+-- ORDER BY a user-defined time +/- interval operator with a NULL interval
+CREATE FUNCTION ts_plus_interval(timestamptz, interval) RETURNS timestamptz
+LANGUAGE plpgsql AS $$ BEGIN RETURN $1 + $2; END $$;
+CREATE OPERATOR #+# (LEFTARG = timestamptz, RIGHTARG = interval, FUNCTION = ts_plus_interval);
+CREATE TABLE t_null_interval(time timestamptz NOT NULL, value float);
+SELECT create_hypertable('t_null_interval', 'time');
+INSERT INTO t_null_interval VALUES ('2024-01-01', 1), ('2024-01-08', 2);
+SELECT * FROM t_null_interval ORDER BY value, time #+# NULL::interval;
+DROP TABLE t_null_interval;
+DROP OPERATOR #+# (timestamptz, interval);
+DROP FUNCTION ts_plus_interval(timestamptz, interval);
