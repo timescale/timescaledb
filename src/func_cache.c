@@ -153,7 +153,7 @@ time_bucket_group_estimate(PlannerInfo *root, FuncExpr *expr, double path_rows)
 	Const *c;
 	double period;
 
-	if (!IsA(first_arg, Const))
+	if (!IsA(first_arg, Const) || castNode(Const, first_arg)->constisnull)
 	{
 		return INVALID_ESTIMATE;
 	}
@@ -191,7 +191,7 @@ date_trunc_group_estimate(PlannerInfo *root, FuncExpr *expr, double path_rows)
 	Const *c;
 	text *interval;
 
-	if (!IsA(first_arg, Const))
+	if (!IsA(first_arg, Const) || castNode(Const, first_arg)->constisnull)
 	{
 		return INVALID_ESTIMATE;
 	}
