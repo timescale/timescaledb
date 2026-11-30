@@ -63,3 +63,13 @@ CALL refresh_continuous_aggregate('metrics_hourly', NULL, NULL);
 DROP MATERIALIZED VIEW metrics_hourly;
 DROP TABLE metrics;
 \set ON_ERROR_STOP 1
+
+-- compression helper functions error without TSL
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.estimate_compressed_batch_size('pg_class');
+CREATE FUNCTION bytea_to_compressed_data(bytea) RETURNS _timescaledb_internal.compressed_data
+    LANGUAGE internal IMMUTABLE STRICT AS 'byteasend';
+SELECT _timescaledb_functions.compressed_data_info(bytea_to_compressed_data('\x00'));
+SELECT _timescaledb_functions.compressed_data_has_nulls(bytea_to_compressed_data('\x00'));
+DROP FUNCTION bytea_to_compressed_data(bytea);
+\set ON_ERROR_STOP 1
