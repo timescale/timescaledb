@@ -585,13 +585,21 @@ timescaledb_shmem_request_hook(void)
 }
 
 /*
- * Stop or restart the scheduler of a database before a command that needs
- * the database to be unused. Runs from ProcessUtility so that the message
- * is only sent for commands PostgreSQL will accept.
+ * Stop the scheduler of a database before a command that needs the database
+ * to be unused. Runs from ProcessUtility so that the message is only sent
+ * for commands PostgreSQL will accept.
+ *
+ * The scheduler is started again only after the command, since a running
+ * scheduler would make the command fail with the database in use.
+ *
+ * Returns the database whose scheduler must be restarted after the command,
+ * or InvalidOid.
  */
-static void
+static Oid
 notify_bg_workers_of_database_command(Node *stmt, ProcessUtilityContext context)
 {
+	Oid restart_db_oid = InvalidOid;
+
 	switch (nodeTag(stmt))
 	{
 		case T_AlterDatabaseStmt:
@@ -608,10 +616,8 @@ notify_bg_workers_of_database_command(Node *stmt, ProcessUtilityContext context)
 
 					if (is_db_owner(db_oid))
 					{
-						ts_bgw_message_send_and_wait(RESTART, db_oid);
-						ereport(WARNING,
-								(errmsg("you may need to manually restart any running "
-										"background workers after this command")));
+						ts_bgw_message_send_and_wait(STOP, db_oid);
+						restart_db_oid = db_oid;
 					}
 				}
 			}
@@ -634,7 +640,8 @@ notify_bg_workers_of_database_command(Node *stmt, ProcessUtilityContext context)
 					if (have_createdb_privilege() && OidIsValid(db_oid) &&
 						database_usable_as_template(db_oid))
 					{
-						ts_bgw_message_send_and_wait(RESTART, db_oid);
+						ts_bgw_message_send_and_wait(STOP, db_oid);
+						restart_db_oid = db_oid;
 					}
 				}
 			}
@@ -671,7 +678,8 @@ notify_bg_workers_of_database_command(Node *stmt, ProcessUtilityContext context)
 				/* The database keeps its OID, so the scheduler can reconnect */
 				if (is_db_owner(db_oid) && have_createdb_privilege())
 				{
-					ts_bgw_message_send_and_wait(RESTART, db_oid);
+					ts_bgw_message_send_and_wait(STOP, db_oid);
+					restart_db_oid = db_oid;
 				}
 			}
 			break;
@@ -679,6 +687,8 @@ notify_bg_workers_of_database_command(Node *stmt, ProcessUtilityContext context)
 		default:
 			break;
 	}
+
+	return restart_db_oid;
 }
 
 /*
@@ -693,8 +703,9 @@ loader_process_utility(PlannedStmt *pstmt, const char *queryString, bool readOnl
 					   QueryEnvironment *queryEnv, DestReceiver *dest, QueryCompletion *qc)
 {
 	ProcessUtility_hook_type hook;
+	volatile Oid restart_db_oid;
 
-	notify_bg_workers_of_database_command(pstmt->utilityStmt, context);
+	restart_db_oid = notify_bg_workers_of_database_command(pstmt->utilityStmt, context);
 
 	if (versioned_ProcessUtility_hook != NULL)
 	{
@@ -709,7 +720,27 @@ loader_process_utility(PlannedStmt *pstmt, const char *queryString, bool readOnl
 		hook = standard_ProcessUtility;
 	}
 
-	hook(pstmt, queryString, readOnlyTree, context, params, queryEnv, dest, qc);
+	if (!OidIsValid(restart_db_oid))
+	{
+		hook(pstmt, queryString, readOnlyTree, context, params, queryEnv, dest, qc);
+		return;
+	}
+
+	PG_TRY();
+	{
+		hook(pstmt, queryString, readOnlyTree, context, params, queryEnv, dest, qc);
+	}
+	PG_FINALLY();
+	{
+		/*
+		 * Start the scheduler again, also when the command failed. Hold
+		 * interrupts so a cancel cannot skip the restart.
+		 */
+		HOLD_INTERRUPTS();
+		ts_bgw_message_send_and_wait(RESTART, restart_db_oid);
+		RESUME_INTERRUPTS();
+	}
+	PG_END_TRY();
 }
 
 static void
