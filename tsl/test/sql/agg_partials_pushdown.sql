@@ -95,6 +95,14 @@ SELECT (device_id % 2)::text::xid, sum(v0) FROM testtable GROUP BY 1 ORDER BY 2;
 RESET enable_hashagg;
 
 
+-- GROUP BY with column equated to constant has different semantics than no
+-- GROUP BY clause at all.
+SELECT device_id, count(*), sum(v0) FROM testtable WHERE device_id = -1 GROUP BY device_id;
+
+:PREFIX
+SELECT device_id, count(*), sum(v0) FROM testtable WHERE device_id = -1 GROUP BY device_id;
+
+
 -- Check chunk exclusion for index scans
 SET enable_seqscan = OFF;
 

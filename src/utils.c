@@ -51,6 +51,7 @@
 #include "hypertable_cache.h"
 #include "jsonb_utils.h"
 #include "time_utils.h"
+#include "ts_catalog/catalog.h"
 #include "ts_catalog/compression_settings.h"
 #include "utils.h"
 #include "uuid.h"
@@ -2247,14 +2248,47 @@ ts_get_attnotnull(Oid relid, AttrNumber attno)
 #endif
 }
 
-/* Enter/exit security context for internally called procedures */
-void
-ts_security_context_enter(Oid owner_userid, TSSecurityContext *ctx)
+/*
+ * Create a relation as its owner. A relation in the internal schema is
+ * created as the catalog owner because users have no CREATE permission there.
+ */
+ObjectAddress
+ts_relation_define(CreateStmt *stmt, char relkind, Oid owner)
 {
-	/* Run as owner in security-restricted context */
+	const char *schema_name;
+	ObjectAddress address;
+	Oid uid = owner;
+	TSSecurityContext secctx;
+
+	/* Resolve the schema with the caller's search_path */
+	if (stmt->relation->schemaname == NULL)
+	{
+		stmt->relation->schemaname =
+			get_namespace_name(RangeVarGetCreationNamespace(stmt->relation));
+	}
+	schema_name = stmt->relation->schemaname;
+
+	if (strcmp(schema_name, INTERNAL_SCHEMA_NAME) == 0)
+	{
+		uid = ts_catalog_database_info_get()->owner_uid;
+	}
+
+	ts_security_context_enter(uid, 0, &secctx);
+	address = DefineRelation(stmt, relkind, owner, NULL, NULL);
+	ts_security_context_exit(&secctx);
+
+	return address;
+}
+
+/*
+ * Run as another user with a restricted search_path. All user switches go
+ * through this function.
+ */
+void
+ts_security_context_enter(Oid uid, int sec_flags, TSSecurityContext *ctx)
+{
 	GetUserIdAndSecContext(&ctx->save_userid, &ctx->save_sec_context);
-	SetUserIdAndSecContext(owner_userid, ctx->save_sec_context | SECURITY_RESTRICTED_OPERATION);
-	/* Lock down search_path */
+	SetUserIdAndSecContext(uid, ctx->save_sec_context | SECURITY_RESTRICTED_OPERATION | sec_flags);
 	ctx->save_nestlevel = NewGUCNestLevel();
 	RestrictSearchPath();
 }

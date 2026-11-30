@@ -40,7 +40,7 @@ SELECT
 FROM
 (
       SELECT * FROM _timescaledb_functions.chunk_statistics()
-      ORDER BY last_update ASC, compressed_relid ASC, uncompressed_relid ASC
+      ORDER BY uncompressed_relid ASC
 ) sub;
 CREATE VIEW observ_main_view AS
 SELECT
@@ -75,7 +75,7 @@ FROM
 (
       SELECT *
       FROM timescaledb_information.stat_chunk_activity
-      ORDER BY last_update ASC, hypertable_id ASC, chunk_id ASC
+      ORDER BY hypertable_id ASC, chunk_id ASC
 ) sub;
 -- Initial config: bloom(a,b)
 ALTER TABLE t SET (
