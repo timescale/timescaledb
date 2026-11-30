@@ -2,6 +2,34 @@
 
 **Please note: When updating your database, you should connect using `psql` with the `-X` flag to prevent any `.psqlrc` commands from accidentally triggering the load of a previous TimescaleDB version.**
 
+## 2.32.2 (2026-11-30)
+
+This release contains performance improvements and bug fixes since the 2.32.1 release. We recommend that you upgrade at the next available opportunity.
+
+**Highlighted features in TimescaleDB v2.32.2**
+* 
+
+**Backward-Incompatible Changes**
+
+**Features**
+
+**Bugfixes**
+* [#10487](https://github.com/timescale/timescaledb/pull/10487) Race condition because of different planner and execution snapshots
+* [#11070](https://github.com/timescale/timescaledb/pull/11070) Fix missing snapshot when a job worker exits before the scheduler sees it start
+* [#11134](https://github.com/timescale/timescaledb/pull/11134) Fix scheduler warning when cancelling a job whose worker already exited
+* [#11136](https://github.com/timescale/timescaledb/pull/11136) Do not use search_path for chunk constraint operators
+* [#11140](https://github.com/timescale/timescaledb/pull/11140) Fix "more than one bgw job stat found" error in alter_job
+* [#11149](https://github.com/timescale/timescaledb/pull/11149) Fix sporadic "function returned NULL" error when inserting creates a chunk on a hypertable with row triggers
+* [#11150](https://github.com/timescale/timescaledb/pull/11150) Fix telemetry failing with "certificate verify failed" on Windows
+* [#11170](https://github.com/timescale/timescaledb/pull/11170) Require table ownership in create_hypertable
+* [#11210](https://github.com/timescale/timescaledb/pull/11210) Fix ALTER DATABASE RENAME failing because the database is in use by its scheduler
+
+**New Settings**
+
+**GUCs**
+
+**Thanks**
+
 ## 2.32.1 (2026-11-19)
 
 This release contains performance improvements, bug and security fixes since the 2.32.0 release. We recommend that you upgrade at the next available opportunity.
