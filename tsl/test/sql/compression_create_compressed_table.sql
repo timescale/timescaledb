@@ -275,3 +275,27 @@ ALTER TABLE :COLTYPE_COMPRESSED ALTER COLUMN _ts_meta_min_1 TYPE text USING 'abc
 SELECT min(time), max(time), count(*) FROM coltype;
 \set ON_ERROR_STOP 1
 DROP TABLE coltype;
+
+-- Decompression of a compressed chunk checks that the expected columns exist
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE colmiss(time timestamptz NOT NULL, device text, value int, UNIQUE (time, device))
+    WITH (tsdb.hypertable, tsdb.segmentby = 'device', tsdb.orderby = 'time');
+INSERT INTO colmiss VALUES ('2025-01-01 00:00:00+00', 'dev1', 1), ('2025-01-01 01:00:00+00', 'dev1', 2);
+SELECT count(compress_chunk(ch)) FROM show_chunks('colmiss') ch;
+SELECT s.compress_relid AS "COLMISS_COMPRESSED", ch AS "COLMISS_CHUNK" FROM show_chunks('colmiss') ch
+JOIN _timescaledb_catalog.compression_settings s ON s.relid = ch \gset
+\set ON_ERROR_STOP 0
+-- compressed key column replaced by a column of the uncompressed type
+ALTER TABLE :COLMISS_COMPRESSED ALTER COLUMN time TYPE timestamptz USING '2025-01-01 00:00:00+00';
+INSERT INTO colmiss VALUES ('2025-01-01 00:00:00+00', 'dev1', 3);
+UPDATE colmiss SET value = 4 WHERE time = '2025-01-01 00:00:00+00';
+DELETE FROM colmiss WHERE time = '2025-01-01 00:00:00+00';
+-- count column dropped
+ALTER TABLE :COLMISS_COMPRESSED DROP COLUMN _ts_meta_count;
+INSERT INTO colmiss VALUES ('2025-01-01 00:00:00+00', 'dev1', 3);
+UPDATE colmiss SET value = 4 WHERE time = '2025-01-01 00:00:00+00';
+DELETE FROM colmiss WHERE time = '2025-01-01 00:00:00+00';
+SELECT compress_chunk(:'COLMISS_CHUNK', recompress => true);
+SELECT decompress_chunk(:'COLMISS_CHUNK');
+\set ON_ERROR_STOP 1
+DROP TABLE colmiss;

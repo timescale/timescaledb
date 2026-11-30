@@ -2710,7 +2710,15 @@ decompress_single_column(RowDecompressor *decompressor, AttrNumber attno, bool *
 			break;
 		}
 	}
-	Assert(column_info && target_col > -1);
+	if (target_col < 0)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("compressed data has no compressed column for \"%s\"",
+						NameStr(
+							TupleDescAttr(decompressor->out_desc, AttrNumberGetAttrOffset(attno))
+								->attname))));
+	}
 
 	if (decompressor->compressed_is_nulls[target_col])
 	{

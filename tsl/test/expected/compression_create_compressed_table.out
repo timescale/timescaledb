@@ -398,3 +398,39 @@ SELECT min(time), max(time), count(*) FROM coltype;
 ERROR:  compressed data of chunk "_hyper_10_13_chunk" has a column of type text instead of timestamp with time zone
 \set ON_ERROR_STOP 1
 DROP TABLE coltype;
+-- Decompression of a compressed chunk checks that the expected columns exist
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE colmiss(time timestamptz NOT NULL, device text, value int, UNIQUE (time, device))
+    WITH (tsdb.hypertable, tsdb.segmentby = 'device', tsdb.orderby = 'time');
+NOTICE:  using column "time" as partitioning column
+INSERT INTO colmiss VALUES ('2025-01-01 00:00:00+00', 'dev1', 1), ('2025-01-01 01:00:00+00', 'dev1', 2);
+SELECT count(compress_chunk(ch)) FROM show_chunks('colmiss') ch;
+ count 
+-------
+     1
+
+SELECT s.compress_relid AS "COLMISS_COMPRESSED", ch AS "COLMISS_CHUNK" FROM show_chunks('colmiss') ch
+JOIN _timescaledb_catalog.compression_settings s ON s.relid = ch \gset
+\set ON_ERROR_STOP 0
+-- compressed key column replaced by a column of the uncompressed type
+ALTER TABLE :COLMISS_COMPRESSED ALTER COLUMN time TYPE timestamptz USING '2025-01-01 00:00:00+00';
+INSERT INTO colmiss VALUES ('2025-01-01 00:00:00+00', 'dev1', 3);
+ERROR:  compressed data has no compressed column for "time"
+UPDATE colmiss SET value = 4 WHERE time = '2025-01-01 00:00:00+00';
+ERROR:  compressed data has no compressed column for "time"
+DELETE FROM colmiss WHERE time = '2025-01-01 00:00:00+00';
+ERROR:  compressed data has no compressed column for "time"
+-- count column dropped
+ALTER TABLE :COLMISS_COMPRESSED DROP COLUMN _ts_meta_count;
+INSERT INTO colmiss VALUES ('2025-01-01 00:00:00+00', 'dev1', 3);
+ERROR:  missing column "_ts_meta_count" in columnstore table
+UPDATE colmiss SET value = 4 WHERE time = '2025-01-01 00:00:00+00';
+ERROR:  missing column "_ts_meta_count" in columnstore table
+DELETE FROM colmiss WHERE time = '2025-01-01 00:00:00+00';
+ERROR:  missing column "_ts_meta_count" in columnstore table
+SELECT compress_chunk(:'COLMISS_CHUNK', recompress => true);
+ERROR:  missing column "_ts_meta_count" in columnstore table
+SELECT decompress_chunk(:'COLMISS_CHUNK');
+ERROR:  missing column "_ts_meta_count" in columnstore table
+\set ON_ERROR_STOP 1
+DROP TABLE colmiss;
