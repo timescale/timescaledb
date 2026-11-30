@@ -651,6 +651,28 @@ ts_dimension_scan(int32 hypertable_id, Oid main_table_relid, int16 num_dimension
 	return space;
 }
 
+/* Count the dimensions of a hypertable in the catalog. */
+int
+ts_dimension_count_by_hypertable_id(int32 hypertable_id)
+{
+	ScanKeyData scankey[1];
+
+	ScanKeyInit(&scankey[0],
+				Anum_dimension_hypertable_id_column_name_idx_hypertable_id,
+				BTEqualStrategyNumber,
+				F_INT4EQ,
+				Int32GetDatum(hypertable_id));
+
+	return dimension_scan_internal(scankey,
+								   1,
+								   NULL,
+								   NULL,
+								   0,
+								   DIMENSION_HYPERTABLE_ID_COLUMN_NAME_IDX,
+								   AccessShareLock,
+								   CurrentMemoryContext);
+}
+
 DimensionVec *
 ts_dimension_get_slices(const Dimension *dim)
 {

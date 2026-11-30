@@ -1008,3 +1008,25 @@ reset timescaledb.enable_in_memory_recompression;
 select s.orderby from _timescaledb_catalog.compression_settings s join show_chunks('merge_add_col4') c on s.relid = c order by c;
 select count(*), min(v), max(v), count(v) from merge_add_col4;
 drop table merge_add_col4;
+
+-- Merging chunks whose slices cover different dimensions fails
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE TABLE merge_diff_dims(time timestamptz NOT NULL, device int, val int);
+SELECT create_hypertable('merge_diff_dims', 'time', chunk_time_interval => interval '1 day');
+SELECT add_dimension('merge_diff_dims', 'device', 2);
+INSERT INTO merge_diff_dims VALUES ('2024-01-01 00:00+00', 1, 1), ('2024-01-02 00:00+00', 1, 1);
+SELECT chunk_schema || '.' || chunk_name AS "DD_C1"
+FROM timescaledb_information.chunks WHERE hypertable_name = 'merge_diff_dims' ORDER BY range_start LIMIT 1 \gset
+SELECT chunk_schema || '.' || chunk_name AS "DD_C2"
+FROM timescaledb_information.chunks WHERE hypertable_name = 'merge_diff_dims' ORDER BY range_start DESC LIMIT 1 \gset
+DELETE FROM _timescaledb_catalog.dimension_slice ds
+USING _timescaledb_catalog.chunk c, _timescaledb_catalog.dimension d
+WHERE ds.chunk_id = c.id AND ds.dimension_id = d.id
+  AND c.relid = :'DD_C2'::regclass AND d.column_name = 'device';
+SET timescaledb.enable_merge_multidim_chunks = true;
+\set ON_ERROR_STOP 0
+CALL merge_chunks(:'DD_C1', :'DD_C2');
+CALL merge_chunks(:'DD_C2', :'DD_C1');
+\set ON_ERROR_STOP 1
+RESET timescaledb.enable_merge_multidim_chunks;
+DROP TABLE merge_diff_dims;
