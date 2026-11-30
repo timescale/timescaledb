@@ -90,7 +90,9 @@ jobs:
             installcheck: false
     env:
       # PostgreSQL configuration
-      PGPORT: 55432
+      # Stay below the dynamic port range (49152-65535). Hyper-V and WSL
+      # reserve random blocks in it, and the server then fails to bind.
+      PGPORT: 15432
       PGDATA: pgdata
       TABLESPACE1: D:\tablespace1\
       TABLESPACE2: D:\tablespace2\
@@ -276,7 +278,7 @@ jobs:
         echo "Data directory:"
         C:\Progra~1/PostgreSQL/${{ matrix.versions.pg }}/bin/psql -U postgres -d postgres -c 'SHOW data_directory;'
 
-        New-NetFirewallRule -DisplayName "Allow PG from WSL" -Direction Inbound -LocalPort 55432 -Protocol TCP -Action Allow
+        New-NetFirewallRule -DisplayName "Allow PG from WSL" -Direction Inbound -LocalPort $env:PGPORT -Protocol TCP -Action Allow
 
     - name: Install postgres for test runner
       if: matrix.installcheck
