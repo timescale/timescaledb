@@ -714,3 +714,30 @@ INSERT INTO nulls_not_distinct VALUES ('2024-01-01 0:00:00.5', 'd2', 'l1', 1);
 
 RESET timescaledb.debug_compression_path_info;
 DROP TABLE nulls_not_distinct;
+
+-- GitHub issue #11216: NULL key in a segmentby column under NULLS NOT DISTINCT
+-- must use IS NULL when scanning compressed batches via a heap scan. With
+-- segmentby = 's, k' the segmentby index cannot be used for unique index
+-- (ts, k), so the null-column heap filter path is exercised.
+CREATE TABLE null_segby_conflict(ts int8 NOT NULL, s int, k text, v int);
+SELECT create_hypertable('null_segby_conflict', 'ts', chunk_time_interval => 1000000);
+CREATE UNIQUE INDEX ON null_segby_conflict (ts, k) NULLS NOT DISTINCT;
+INSERT INTO null_segby_conflict VALUES (10, 1, 'a', 1), (40, 1, NULL, 1), (50, 2, 'z', 1);
+ALTER TABLE null_segby_conflict SET (
+  timescaledb.compress,
+  timescaledb.compress_segmentby = 's, k',
+  timescaledb.compress_orderby = 'ts'
+);
+SELECT count(compress_chunk(c)) FROM show_chunks('null_segby_conflict') c;
+
+-- existing key (40, NULL) must raise a unique violation
+\set ON_ERROR_STOP 0
+INSERT INTO null_segby_conflict VALUES (40, 1, NULL, 7);
+\set ON_ERROR_STOP 1
+SELECT ts, k, count(*) FROM null_segby_conflict GROUP BY 1, 2 HAVING count(*) > 1;
+
+-- key (10, NULL) does not exist: ON CONFLICT DO NOTHING must insert one row
+INSERT INTO null_segby_conflict VALUES (10, 1, NULL, 8) ON CONFLICT DO NOTHING;
+SELECT count(*) FROM null_segby_conflict WHERE ts = 10 AND k IS NULL;
+
+DROP TABLE null_segby_conflict;

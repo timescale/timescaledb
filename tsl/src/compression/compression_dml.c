@@ -1209,10 +1209,22 @@ decompress_batches_scan(Relation in_rel, Relation out_rel, Relation index_rel,
 		/*
 		 * Since the heap scan API does not support SK_SEARCHNULL we have to check
 		 * for NULL values manually when those are part of the constraints.
+		 *
+		 * For UPDATE/DELETE, is_nulls carries the IS NULL / IS NOT NULL sense of
+		 * each filter. For INSERT, is_nulls is NIL and columns_with_null_check
+		 * lists segmentby key columns whose inserted value is NULL, so the
+		 * matching batches are those with IS NULL in that column.
 		 */
 		for (; attrno >= 0; attrno = bms_next_member(null_columns, attrno))
 		{
-			is_null_condition = is_nulls && list_nth_int(is_nulls, pos);
+			if (is_nulls)
+			{
+				is_null_condition = list_nth_int(is_nulls, pos);
+			}
+			else
+			{
+				is_null_condition = (cmd_type == CMD_INSERT);
+			}
 			seg_col_is_null = slot_attisnull(slot, attrno);
 			if ((seg_col_is_null && !is_null_condition) || (!seg_col_is_null && is_null_condition))
 			{
