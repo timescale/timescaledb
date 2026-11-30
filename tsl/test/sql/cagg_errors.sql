@@ -564,3 +564,53 @@ DROP MATERIALIZED VIEW volatile_origin_cagg;
 CALL refresh_continuous_aggregate('immutable_bucket_cagg', NULL, NULL);
 SELECT * FROM immutable_bucket_cagg;
 DROP MATERIALIZED VIEW immutable_bucket_cagg;
+
+-- continuous aggregates cannot be created in a temporary schema
+CREATE TABLE temp_schema_ht(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('temp_schema_ht', 'time');
+\set ON_ERROR_STOP 0
+CREATE MATERIALIZED VIEW pg_temp.temp_schema_cagg WITH (timescaledb.continuous) AS
+    SELECT time_bucket('1 day', time) AS bucket, sum(value) FROM temp_schema_ht GROUP BY 1 WITH NO DATA;
+SET search_path = pg_temp, public;
+CREATE MATERIALIZED VIEW temp_schema_cagg WITH (timescaledb.continuous) AS
+    SELECT time_bucket('1 day', time) AS bucket, sum(value) FROM temp_schema_ht GROUP BY 1 WITH NO DATA;
+RESET search_path;
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM _timescaledb_catalog.continuous_agg WHERE user_view_name = 'temp_schema_cagg';
+DROP TABLE temp_schema_ht;
+
+-- catalog rows cannot point at a temporary view
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE TABLE temp_row_ht(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('temp_row_ht', 'time');
+CREATE MATERIALIZED VIEW temp_row_cagg WITH (timescaledb.continuous) AS
+    SELECT time_bucket('1 day', time) AS bucket, sum(value) AS v FROM temp_row_ht GROUP BY 1 WITH NO DATA;
+CREATE TEMP VIEW temp_row_view AS SELECT * FROM temp_row_cagg;
+\set ON_ERROR_STOP 0
+UPDATE _timescaledb_catalog.continuous_agg
+   SET user_view_schema = (SELECT nspname FROM pg_namespace WHERE oid = pg_my_temp_schema()),
+       user_view_name = 'temp_row_view'
+ WHERE user_view_name = 'temp_row_cagg';
+\set ON_ERROR_STOP 1
+DROP MATERIALIZED VIEW temp_row_cagg CASCADE;
+
+-- switching to materialized-only fails on a view that is not a real-time cagg view
+\c :TEST_DBNAME :ROLE_SUPERUSER
+ALTER TABLE _timescaledb_catalog.continuous_agg DROP CONSTRAINT continuous_agg_check;
+CREATE TABLE stale_ht(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('stale_ht', 'time');
+CREATE MATERIALIZED VIEW stale_cagg WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+    SELECT time_bucket('1 day', time) AS bucket, sum(value) AS v FROM stale_ht GROUP BY 1 WITH NO DATA;
+CREATE VIEW stale_view AS SELECT now() AS bucket, 1 AS v;
+UPDATE _timescaledb_catalog.continuous_agg SET user_view_name = 'stale_view' WHERE user_view_name = 'stale_cagg';
+\set ON_ERROR_STOP 0
+ALTER MATERIALIZED VIEW stale_view SET (timescaledb.materialized_only = true);
+\set ON_ERROR_STOP 1
+
+-- a table under the user view name of a cagg is not handled as that cagg
+CREATE TABLE stale_tbl(bucket timestamptz, v int);
+UPDATE _timescaledb_catalog.continuous_agg SET user_view_name = 'stale_tbl' WHERE user_view_name = 'stale_view';
+\set ON_ERROR_STOP 0
+ALTER MATERIALIZED VIEW stale_tbl SET (timescaledb.materialized_only = true);
+CALL refresh_continuous_aggregate('stale_tbl', NULL, NULL);
+\set ON_ERROR_STOP 1

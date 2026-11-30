@@ -23,6 +23,7 @@
 #include <access/xlogutils.h>
 #include <catalog/index.h>
 #include <catalog/indexing.h>
+#include <catalog/namespace.h>
 #include <catalog/pg_namespace.h>
 #include <catalog/pg_type.h>
 #include <catalog/toasting.h>
@@ -677,6 +678,14 @@ tsl_process_continuous_agg_viewstmt(Node *node, const char *query_string, void *
 	 * internal schema, which would otherwise bypass this check.
 	 */
 	nspid = RangeVarGetAndCheckCreationNamespace(stmt->into->rel, NoLock, NULL);
+
+	if (isAnyTempNamespace(nspid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("cannot create continuous aggregate in temporary schema")));
+	}
+
 	relid = get_relname_relid(stmt->into->rel->relname, nspid);
 
 	if (OidIsValid(relid))

@@ -110,13 +110,19 @@ RemoveRangeTableEntries(Query *query)
 Query *
 destroy_union_query(Query *q)
 {
-	Assert(q->commandType == CMD_SELECT &&
-		   ((SetOperationStmt *) q->setOperations)->op == SETOP_UNION &&
-		   ((SetOperationStmt *) q->setOperations)->all == true);
+	SetOperationStmt *setop = (SetOperationStmt *) q->setOperations;
+
+	if (q->commandType != CMD_SELECT || setop == NULL || !IsA(setop, SetOperationStmt) ||
+		setop->op != SETOP_UNION || !setop->all || q->rtable == NIL ||
+		linitial_node(RangeTblEntry, q->rtable)->rtekind != RTE_SUBQUERY)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_TS_UNEXPECTED),
+				 errmsg("unexpected query for real-time continuous aggregate view")));
+	}
 
 	/* Get RTE of the left-hand side of UNION ALL. */
 	RangeTblEntry *rte = linitial(q->rtable);
-	Assert(rte->rtekind == RTE_SUBQUERY);
 
 	Query *query = copyObject(rte->subquery);
 
