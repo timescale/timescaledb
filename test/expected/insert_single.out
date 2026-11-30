@@ -573,3 +573,42 @@ SELECT count(*) FROM add_dim_existing;
 
 DROP TABLE add_dim_existing;
 DROP FUNCTION add_dim_existing_fn(int);
+-- INSERT does not create a chunk with too few slices when a dimension is added while it runs
+CREATE TABLE add_dim_new(time timestamptz NOT NULL, device int, val int);
+SELECT create_hypertable('add_dim_new', 'time', chunk_time_interval => interval '1 day');
+     create_hypertable     
+---------------------------
+ (16,public,add_dim_new,t)
+
+INSERT INTO add_dim_new VALUES ('2024-01-01 00:00+00', 1, 1);
+CREATE FUNCTION add_dim_new_fn(v int) RETURNS int LANGUAGE plpgsql AS $$
+BEGIN
+    IF v = 2 THEN
+        PERFORM add_dimension('add_dim_new', 'device', 2);
+    END IF;
+    RETURN v;
+END
+$$;
+\set ON_ERROR_STOP 0
+INSERT INTO add_dim_new
+SELECT t, 1, add_dim_new_fn(v)
+FROM (VALUES ('2024-01-01 01:00+00'::timestamptz, 1), ('2024-01-05 01:00+00', 2)) AS v(t, v);
+ERROR:  dimensions of hypertable "add_dim_new" changed during the statement
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM add_dim_new;
+ count 
+-------
+     1
+
+SELECT count(*) FROM show_chunks('add_dim_new');
+ count 
+-------
+     1
+
+SELECT c.relid, count(ds.id) AS slices FROM _timescaledb_catalog.chunk c JOIN _timescaledb_catalog.dimension_slice ds ON ds.chunk_id = c.id WHERE c.relid IN (SELECT show_chunks('add_dim_new')) GROUP BY 1 ORDER BY 1;
+                  relid                   | slices 
+------------------------------------------+--------
+ _timescaledb_internal._hyper_16_41_chunk |      1
+
+DROP TABLE add_dim_new;
+DROP FUNCTION add_dim_new_fn(int);

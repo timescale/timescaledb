@@ -1301,6 +1301,30 @@ chunk_merge_chunks(PG_FUNCTION_ARGS)
 							   get_rel_name(relinfos[i - 1].chunk->hypertable_relid))));
 		}
 
+		/* All chunks must have slices for the same dimensions */
+		if (i > 0)
+		{
+			const Hypercube *first_cube = relinfos[0].chunk->cube;
+			bool same_dimensions = chunk->cube->num_slices == first_cube->num_slices;
+
+			for (int s = 0; same_dimensions && s < first_cube->num_slices; s++)
+			{
+				same_dimensions = chunk->cube->slices[s]->fd.dimension_id ==
+								  first_cube->slices[s]->fd.dimension_id;
+			}
+
+			if (!same_dimensions)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("cannot merge chunks with different dimensions"),
+						 errdetail("Chunk \"%s\" and chunk \"%s\" have slices in different "
+								   "dimensions.",
+								   get_rel_name(chunk->fd.relid),
+								   get_rel_name(relinfos[0].chunk->fd.relid))));
+			}
+		}
+
 		/*
 		 * It might not be possible to merge two chunks with different
 		 * storage, so better safe than sorry for now.

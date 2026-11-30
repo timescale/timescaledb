@@ -175,6 +175,7 @@ extern TSDLLEXPORT const Dimension *
 ts_hyperspace_get_dimension_by_attno(const Hyperspace *hs, DimensionType type, AttrNumber attno);
 extern TSDLLEXPORT Dimension *
 ts_hyperspace_get_mutable_dimension_by_name(Hyperspace *hs, DimensionType type, const char *name);
+extern int ts_dimension_count_by_hypertable_id(int32 hypertable_id);
 extern DimensionVec *ts_dimension_get_slices(const Dimension *dim);
 extern int ts_dimension_set_type(Dimension *dim, Oid newtype);
 extern TSDLLEXPORT Oid ts_dimension_get_partition_type(const Dimension *dim);
