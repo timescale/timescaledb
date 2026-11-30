@@ -1,0 +1,1 @@
+Fixes: #11254 Fix split_chunk reading the wrong column on chunks with a different column layout

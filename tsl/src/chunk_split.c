@@ -50,7 +50,8 @@ typedef struct SplitContext SplitContext;
 typedef struct SplitPoint
 {
 	const Dimension *dim;
-	int64 point; /* Point at which we split */
+	AttrNumber attnum; /* Dimension column attno in the chunk */
+	int64 point;	   /* Point at which we split */
 	/*
 	 * Function to route a tuple to a result relation during the split. The
 	 * function's implementation is different depending on whether compressed
@@ -280,7 +281,7 @@ static int
 route_tuple(TupleTableSlot *slot, const SplitPoint *sp)
 {
 	Oid dimtype = ts_dimension_get_partition_type(sp->dim);
-	Datum value = slot_get_partition_value(slot, sp->dim->column_attno, sp);
+	Datum value = slot_get_partition_value(slot, sp->attnum, sp);
 	int64 point = ts_time_value_to_internal(value, dimtype);
 
 	/*
@@ -1027,6 +1028,20 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 
 	Oid splitdim_type = ts_dimension_get_partition_type(dim);
 	Oid splitcolumn_type = dim->fd.column_type;
+
+	/* Look up the dimension column in the chunk since its layout can differ */
+	AttrNumber splitdim_attnum = get_attnum(relid, NameStr(splitdim_name));
+
+	if (splitdim_attnum == InvalidAttrNumber ||
+		get_atttype(relid, splitdim_attnum) != splitcolumn_type)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("column \"%s\" of chunk \"%s\" does not match the dimension column",
+						NameStr(splitdim_name),
+						get_rel_name(relid))));
+	}
+
 	Datum split_at_datum;
 	bool have_split_at = false;
 
@@ -1195,6 +1210,7 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 	SplitPoint sp = {
 		.point = split_at,
 		.dim = hyperspace_get_open_dimension(ht->space, 0),
+		.attnum = splitdim_attnum,
 		.route_next_tuple = route_next_non_compressed_tuple,
 	};
 
@@ -1232,6 +1248,7 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 			.base = {
 				.point = split_at,
 				.dim = hyperspace_get_open_dimension(ht->space, 0),
+				.attnum = splitdim_attnum,
 				.route_next_tuple = route_next_compressed_tuple,
 			},
 			.attnum_min = lower_attno,
