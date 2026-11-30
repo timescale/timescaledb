@@ -6,13 +6,6 @@
 
 This release contains performance improvements and bug fixes since the 2.32.1 release. We recommend that you upgrade at the next available opportunity.
 
-**Highlighted features in TimescaleDB v2.32.2**
-* 
-
-**Backward-Incompatible Changes**
-
-**Features**
-
 **Bugfixes**
 * [#10487](https://github.com/timescale/timescaledb/pull/10487) Race condition because of different planner and execution snapshots
 * [#11070](https://github.com/timescale/timescaledb/pull/11070) Fix missing snapshot when a job worker exits before the scheduler sees it start
@@ -23,12 +16,6 @@ This release contains performance improvements and bug fixes since the 2.32.1 re
 * [#11150](https://github.com/timescale/timescaledb/pull/11150) Fix telemetry failing with "certificate verify failed" on Windows
 * [#11170](https://github.com/timescale/timescaledb/pull/11170) Require table ownership in create_hypertable
 * [#11210](https://github.com/timescale/timescaledb/pull/11210) Fix ALTER DATABASE RENAME failing because the database is in use by its scheduler
-
-**New Settings**
-
-**GUCs**
-
-**Thanks**
 
 ## 2.32.1 (2026-11-19)
 
