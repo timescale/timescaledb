@@ -2645,8 +2645,8 @@ process_rename_column(ProcessUtilityArgs *args, Cache *hcache, Oid relid, Rename
 	 * the dimension that we used as well as rebuilding the view. Otherwise,
 	 * we don't do anything.
 	 *
-	 * If it's not a dimension then we also need to check if column statistics
-	 * have been enabled on this column.
+	 * We also need to check if column statistics have been enabled on this
+	 * column.
 	 * */
 	if (ht)
 	{
@@ -2671,24 +2671,21 @@ process_rename_column(ProcessUtilityArgs *args, Cache *hcache, Oid relid, Rename
 		{
 			ts_dimension_set_name(dim, stmt->newname);
 		}
-		else
-		{
-			Form_chunk_column_stats form =
-				ts_chunk_column_stats_lookup(ht->fd.id, INVALID_CHUNK_ID, stmt->subname);
-			if (form != NULL)
-			{
-				ts_chunk_column_stats_set_name(form, stmt->newname);
 
-				/* refresh the ht entry to accommodate this rename */
-				if (ht->range_space)
-				{
-					pfree(ht->range_space);
-				}
-				ht->range_space =
-					ts_chunk_column_stats_range_space_scan(ht->fd.id,
-														   ht->main_table_relid,
-														   ts_cache_memory_ctx(hcache));
+		Form_chunk_column_stats form =
+			ts_chunk_column_stats_lookup(ht->fd.id, INVALID_CHUNK_ID, stmt->subname);
+		if (form != NULL)
+		{
+			ts_chunk_column_stats_set_name(form, stmt->newname);
+
+			/* refresh the ht entry to accommodate this rename */
+			if (ht->range_space)
+			{
+				pfree(ht->range_space);
 			}
+			ht->range_space = ts_chunk_column_stats_range_space_scan(ht->fd.id,
+																	 ht->main_table_relid,
+																	 ts_cache_memory_ctx(hcache));
 		}
 	}
 

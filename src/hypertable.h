@@ -117,6 +117,7 @@ extern int ts_hypertable_scan_with_memory_context(const char *schema, const char
 												  LOCKMODE lockmode, MemoryContext mctx);
 extern bool ts_hypertable_add_status(Hypertable *ht, int32 status);
 extern bool ts_hypertable_clear_status(Hypertable *ht, int32 status);
+extern void ts_hypertable_lock_catalog_row(int32 htid, LockTupleMode lockmode);
 extern int ts_hypertable_set_name(Hypertable *ht, const char *newname);
 extern int ts_hypertable_set_schema(Hypertable *ht, const char *newname);
 extern int ts_hypertable_set_num_dimensions(Hypertable *ht, int16 num_dimensions);

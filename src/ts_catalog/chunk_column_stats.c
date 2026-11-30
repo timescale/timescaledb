@@ -311,6 +311,8 @@ ts_chunk_column_stats_add_internal(FunctionCallInfo fcinfo, Oid table_relid, Nam
 	ts_chunk_column_stats_validate(&fd, table_relid);
 
 	ht = ts_hypertable_cache_get_cache_and_entry(table_relid, CACHE_FLAG_NONE, &hcache);
+	/* Serialize with concurrent enable and disable calls */
+	ts_hypertable_lock_catalog_row(ht->fd.id, LockTupleNoKeyExclusive);
 
 	/*
 	 * Add an entry in the _timescaledb_catalog.chunk_column_stats table. We add
@@ -489,6 +491,8 @@ ts_chunk_column_stats_disable(PG_FUNCTION_ARGS)
 	ts_hypertable_permissions_check(hypertable_relid, GetUserId());
 	LockRelationOid(hypertable_relid, ShareUpdateExclusiveLock);
 	ht = ts_hypertable_cache_get_cache_and_entry(hypertable_relid, CACHE_FLAG_NONE, &hcache);
+	/* Serialize with concurrent enable and disable calls */
+	ts_hypertable_lock_catalog_row(ht->fd.id, LockTupleNoKeyExclusive);
 
 	/*
 	 * Remove entries from _timescaledb_catalog.chunk_column_stats table.
@@ -647,6 +651,14 @@ static ScanTupleResult
 chunk_column_stats_tuple_found(TupleInfo *ti, void *data)
 {
 	ChunkRangeSpace *rs = data;
+
+	if (rs->num_range_cols >= rs->capacity)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("too many chunk skipping entries for hypertable %d", rs->hypertable_id)));
+	}
+
 	Form_chunk_column_stats d = &rs->range_cols[rs->num_range_cols++];
 
 	fill_form_from_slot(ti->slot, d);

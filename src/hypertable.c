@@ -454,12 +454,13 @@ hypertable_update_catalog_tuple(ItemPointer tid, FormData_hypertable *update)
 }
 
 static bool
-lock_hypertable_tuple(int32 htid, ItemPointer tid, FormData_hypertable *form)
+lock_hypertable_tuple_mode(int32 htid, LockTupleMode lockmode, ItemPointer tid,
+						   FormData_hypertable *form)
 {
 	bool success = false;
 	ScanTupLock scantuplock = {
 		.waitpolicy = LockWaitBlock,
-		.lockmode = LockTupleExclusive,
+		.lockmode = lockmode,
 	};
 	ScanIterator iterator = ts_scan_iterator_create(HYPERTABLE, RowShareLock, CurrentMemoryContext);
 	iterator.ctx.index = catalog_get_index(ts_catalog_get(), HYPERTABLE, HYPERTABLE_ID_INDEX);
@@ -515,6 +516,22 @@ lock_hypertable_tuple(int32 htid, ItemPointer tid, FormData_hypertable *form)
 	}
 	ts_scan_iterator_close(&iterator);
 	return success;
+}
+
+static bool
+lock_hypertable_tuple(int32 htid, ItemPointer tid, FormData_hypertable *form)
+{
+	return lock_hypertable_tuple_mode(htid, LockTupleExclusive, tid, form);
+}
+
+/* Lock the hypertable catalog row until the end of the transaction */
+void
+ts_hypertable_lock_catalog_row(int32 htid, LockTupleMode lockmode)
+{
+	FormData_hypertable form;
+	ItemPointerData tid;
+	bool found = lock_hypertable_tuple_mode(htid, lockmode, &tid, &form);
+	Ensure(found, "hypertable id %d not found", htid);
 }
 
 int
