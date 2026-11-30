@@ -523,3 +523,139 @@ drop table t1, t2 cascade;
 RESET enable_seqscan;
 RESET enable_bitmapscan;
 RESET max_parallel_workers_per_gather;
+-- SkipScan output is read correctly by Result and Agg nodes placed directly above it
+CREATE TABLE t_slot (ts timestamptz NOT NULL, dev int, name text, val text)
+WITH (tsdb.hypertable, tsdb.partition_column = 'ts', tsdb.chunk_interval = '30 days');
+CREATE INDEX ON t_slot (dev, (val || 'x'));
+INSERT INTO t_slot SELECT '2024-01-01'::timestamptz + (i || ' hours')::interval, i % 5, 'n' || i, 'v' || i
+FROM generate_series(1, 2000) i;
+INSERT INTO t_slot VALUES ('2024-01-01 00:30', NULL, 'nnull', 'vnull'), ('2024-03-05 00:30', NULL, 'nnull', 'vnull');
+ANALYZE t_slot;
+SET enable_seqscan = off;
+SET enable_sort = off;
+:PREFIX SELECT DISTINCT ON (dev) * FROM t_slot ORDER BY dev, val || 'x';
+--- QUERY PLAN ---
+ Unique
+   ->  Merge Append
+         Sort Key: t_slot.dev, ((t_slot.val || 'x'::text))
+         ->  Result
+               ->  Custom Scan (SkipScan) on _hyper_4_6_chunk
+                     ->  Index Scan using _hyper_4_6_chunk_t_slot_dev_expr_idx on _hyper_4_6_chunk
+         ->  Result
+               ->  Custom Scan (SkipScan) on _hyper_4_7_chunk
+                     ->  Index Scan using _hyper_4_7_chunk_t_slot_dev_expr_idx on _hyper_4_7_chunk
+         ->  Result
+               ->  Custom Scan (SkipScan) on _hyper_4_8_chunk
+                     ->  Index Scan using _hyper_4_8_chunk_t_slot_dev_expr_idx on _hyper_4_8_chunk
+         ->  Result
+               ->  Custom Scan (SkipScan) on _hyper_4_9_chunk
+                     ->  Index Scan using _hyper_4_9_chunk_t_slot_dev_expr_idx on _hyper_4_9_chunk
+
+SELECT DISTINCT ON (dev) * FROM t_slot ORDER BY dev, val || 'x';
+              ts              | dev | name  |  val  
+------------------------------+-----+-------+-------
+ Sun Feb 11 16:00:00 2024 PST |   0 | n1000 | v1000
+ Sun Feb 11 17:00:00 2024 PST |   1 | n1001 | v1001
+ Sun Feb 11 18:00:00 2024 PST |   2 | n1002 | v1002
+ Sun Feb 11 19:00:00 2024 PST |   3 | n1003 | v1003
+ Sun Feb 11 20:00:00 2024 PST |   4 | n1004 | v1004
+ Tue Mar 05 00:30:00 2024 PST |     | nnull | vnull
+
+SELECT DISTINCT ON (dev) * FROM t_slot ORDER BY dev NULLS FIRST, val || 'x';
+              ts              | dev | name  |  val  
+------------------------------+-----+-------+-------
+ Tue Mar 05 00:30:00 2024 PST |     | nnull | vnull
+ Sun Feb 11 16:00:00 2024 PST |   0 | n1000 | v1000
+ Sun Feb 11 17:00:00 2024 PST |   1 | n1001 | v1001
+ Sun Feb 11 18:00:00 2024 PST |   2 | n1002 | v1002
+ Sun Feb 11 19:00:00 2024 PST |   3 | n1003 | v1003
+ Sun Feb 11 20:00:00 2024 PST |   4 | n1004 | v1004
+
+:PREFIX SELECT count(DISTINCT dev) FROM t_slot WHERE ts < '2024-01-10';
+--- QUERY PLAN ---
+ Aggregate
+   ->  Custom Scan (SkipScan) on _hyper_4_6_chunk
+         ->  Index Scan using _hyper_4_6_chunk_t_slot_dev_expr_idx on _hyper_4_6_chunk
+               Filter: (ts < 'Wed Jan 10 00:00:00 2024 PST'::timestamp with time zone)
+
+SELECT count(DISTINCT dev) FROM t_slot WHERE ts < '2024-01-10';
+ count 
+-------
+     5
+
+RESET enable_sort;
+RESET enable_seqscan;
+DROP TABLE t_slot;
+-- SkipScan projects its output when ordered ChunkAppend adds a sort expression to it
+CREATE TABLE t_proj (ts timestamptz NOT NULL, dev int, name text, val text)
+WITH (tsdb.hypertable, tsdb.partition_column = 'ts', tsdb.chunk_interval = '1 day');
+CREATE INDEX ON t_proj (ts, (val || 'x'));
+INSERT INTO t_proj SELECT '2024-01-01'::timestamptz + ((i % 4) || ' days')::interval + ((i % 3) || ' hours')::interval, i % 5, 'n' || i, 'v' || i
+FROM generate_series(1, 2000) i;
+ANALYZE t_proj;
+SET enable_seqscan = off;
+SET enable_sort = off;
+:PREFIX SELECT DISTINCT ON (ts) ts, val || 'x' FROM t_proj ORDER BY ts, val || 'x';
+--- QUERY PLAN ---
+ Result
+   ->  Unique
+         ->  Custom Scan (ChunkAppend) on t_proj
+               Order: t_proj.ts, (t_proj.val || 'x'::text)
+               ->  Custom Scan (SkipScan) on _hyper_5_13_chunk
+                     ->  Index Scan using _hyper_5_13_chunk_t_proj_ts_expr_idx on _hyper_5_13_chunk
+               ->  Custom Scan (SkipScan) on _hyper_5_10_chunk
+                     ->  Index Scan using _hyper_5_10_chunk_t_proj_ts_expr_idx on _hyper_5_10_chunk
+               ->  Custom Scan (SkipScan) on _hyper_5_11_chunk
+                     ->  Index Scan using _hyper_5_11_chunk_t_proj_ts_expr_idx on _hyper_5_11_chunk
+               ->  Custom Scan (SkipScan) on _hyper_5_12_chunk
+                     ->  Index Scan using _hyper_5_12_chunk_t_proj_ts_expr_idx on _hyper_5_12_chunk
+
+SELECT DISTINCT ON (ts) ts, val || 'x' FROM t_proj ORDER BY ts, val || 'x';
+              ts              | ?column? 
+------------------------------+----------
+ Mon Jan 01 00:00:00 2024 PST | v1008x
+ Mon Jan 01 01:00:00 2024 PST | v1000x
+ Mon Jan 01 02:00:00 2024 PST | v1004x
+ Tue Jan 02 00:00:00 2024 PST | v1005x
+ Tue Jan 02 01:00:00 2024 PST | v1009x
+ Tue Jan 02 02:00:00 2024 PST | v1001x
+ Wed Jan 03 00:00:00 2024 PST | v1002x
+ Wed Jan 03 01:00:00 2024 PST | v1006x
+ Wed Jan 03 02:00:00 2024 PST | v1010x
+ Thu Jan 04 00:00:00 2024 PST | v1011x
+ Thu Jan 04 01:00:00 2024 PST | v1003x
+ Thu Jan 04 02:00:00 2024 PST | v1007x
+
+:PREFIX SELECT DISTINCT ON (ts) * FROM t_proj ORDER BY ts, val || 'x';
+--- QUERY PLAN ---
+ Unique
+   ->  Custom Scan (ChunkAppend) on t_proj
+         Order: t_proj.ts, (t_proj.val || 'x'::text)
+         ->  Custom Scan (SkipScan) on _hyper_5_13_chunk
+               ->  Index Scan using _hyper_5_13_chunk_t_proj_ts_expr_idx on _hyper_5_13_chunk
+         ->  Custom Scan (SkipScan) on _hyper_5_10_chunk
+               ->  Index Scan using _hyper_5_10_chunk_t_proj_ts_expr_idx on _hyper_5_10_chunk
+         ->  Custom Scan (SkipScan) on _hyper_5_11_chunk
+               ->  Index Scan using _hyper_5_11_chunk_t_proj_ts_expr_idx on _hyper_5_11_chunk
+         ->  Custom Scan (SkipScan) on _hyper_5_12_chunk
+               ->  Index Scan using _hyper_5_12_chunk_t_proj_ts_expr_idx on _hyper_5_12_chunk
+
+SELECT DISTINCT ON (ts) * FROM t_proj ORDER BY ts, val || 'x';
+              ts              | dev | name  |  val  
+------------------------------+-----+-------+-------
+ Mon Jan 01 00:00:00 2024 PST |   3 | n1008 | v1008
+ Mon Jan 01 01:00:00 2024 PST |   0 | n1000 | v1000
+ Mon Jan 01 02:00:00 2024 PST |   4 | n1004 | v1004
+ Tue Jan 02 00:00:00 2024 PST |   0 | n1005 | v1005
+ Tue Jan 02 01:00:00 2024 PST |   4 | n1009 | v1009
+ Tue Jan 02 02:00:00 2024 PST |   1 | n1001 | v1001
+ Wed Jan 03 00:00:00 2024 PST |   2 | n1002 | v1002
+ Wed Jan 03 01:00:00 2024 PST |   1 | n1006 | v1006
+ Wed Jan 03 02:00:00 2024 PST |   0 | n1010 | v1010
+ Thu Jan 04 00:00:00 2024 PST |   1 | n1011 | v1011
+ Thu Jan 04 01:00:00 2024 PST |   3 | n1003 | v1003
+ Thu Jan 04 02:00:00 2024 PST |   2 | n1007 | v1007
+
+RESET enable_sort;
+RESET enable_seqscan;
+DROP TABLE t_proj;
