@@ -220,3 +220,25 @@ SELECT * FROM generated_col_ht ORDER BY time;
 
 DROP TABLE generated_col_ht;
 DROP DOMAIN nn_int;
+
+-- INSERT fails cleanly when a dimension is added while it routes rows to existing chunks
+CREATE TABLE add_dim_existing(time timestamptz NOT NULL, device int, val int);
+SELECT create_hypertable('add_dim_existing', 'time', chunk_time_interval => interval '1 day');
+INSERT INTO add_dim_existing VALUES ('2024-01-01 00:00+00', 1, 1), ('2024-01-02 00:00+00', 1, 1);
+CREATE FUNCTION add_dim_existing_fn(v int) RETURNS int LANGUAGE plpgsql AS $$
+BEGIN
+    IF v = 2 THEN
+        PERFORM add_dimension('add_dim_existing', 'device', 2);
+    END IF;
+    RETURN v;
+END
+$$;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+\set ON_ERROR_STOP 0
+INSERT INTO add_dim_existing
+SELECT t, 1, add_dim_existing_fn(v)
+FROM (VALUES ('2024-01-01 01:00+00'::timestamptz, 1), ('2024-01-02 01:00+00', 2), ('2024-01-02 02:00+00', 3)) AS v(t, v);
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM add_dim_existing;
+DROP TABLE add_dim_existing;
+DROP FUNCTION add_dim_existing_fn(int);
