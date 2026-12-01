@@ -7,7 +7,7 @@ import string
 import subprocess
 import sys
 
-from github import Github  # This is PyGithub.
+from github import Auth, Github  # This is PyGithub.
 import requests
 
 # Limit our history search and fetch depth to this value, not to get stuck in
@@ -129,7 +129,7 @@ def git_returncode(command):
 
 
 # The token has to have the "access public repositories" permission, or else creating a PR returns 404.
-github = Github(os.environ.get("ORG_AUTOMATION_TOKEN"))
+github = Github(auth=Auth.Token(os.environ.get("ORG_AUTOMATION_TOKEN")))
 
 source_remote = "origin"
 source_repo_name = os.environ.get("GITHUB_REPOSITORY")  # This is set in GitHub Actions.
@@ -491,7 +491,21 @@ for index, pr_info in enumerate(
         )
         # Use merge and no force-push, so that the simultaneous changes made by
         # other users are not accidentally overwritten.
-        git_check(f"merge --quiet --no-edit {source_remote}/{backport_target}")
+        if (
+            git_returncode(f"merge --quiet --no-edit {source_remote}/{backport_target}")
+            != 0
+        ):
+            details = (
+                f"Please resolve the conflicts in that PR manually, to backport the PR to `{backport_branch}`."
+                f"\n\n### Git status\n\n```\n{git_output('status')}\n```"
+            )
+            git_check("merge --abort")
+            report_backport_not_done(
+                original_pr,
+                "merge of the target branch into the backport branch failed",
+                details,
+            )
+            continue
         git_check(f"push {source_remote} @:{backport_branch}")
         continue
 

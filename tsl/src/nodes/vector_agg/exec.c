@@ -316,8 +316,8 @@ columnar_result_finalize(ColumnarResult *columnar_result, DecompressBatchState c
 
 static pg_noinline CompressedColumnValues
 vector_slot_evaluate_function(DecompressContext *dcontext, TupleTableSlot *slot,
-							  uint64 const *filter, List *args, Oid funcoid, Oid inputcollid,
-							  struct expr_cache_hash *expr_cache)
+							  uint64 const *filter, Node *expr, List *args, Oid funcoid,
+							  Oid resulttype, Oid inputcollid, struct expr_cache_hash *expr_cache)
 {
 	const DecompressBatchState *batch_state = (const DecompressBatchState *) slot;
 
@@ -325,6 +325,7 @@ vector_slot_evaluate_function(DecompressContext *dcontext, TupleTableSlot *slot,
 
 	FmgrInfo flinfo;
 	fmgr_info(funcoid, &flinfo);
+	fmgr_info_set_expr(expr, &flinfo);
 	FunctionCallInfo fcinfo = palloc0(SizeForFunctionCallInfo(nargs));
 	InitFunctionCallInfoData(*fcinfo, &flinfo, nargs, inputcollid, NULL, NULL);
 
@@ -415,7 +416,7 @@ vector_slot_evaluate_function(DecompressContext *dcontext, TupleTableSlot *slot,
 	 * consecutive ranges of filtered out rows, to improve the performance.
 	 */
 	ColumnarResult columnar_result = { 0 };
-	columnar_result_init_for_type(&columnar_result, batch_state, get_func_rettype(funcoid));
+	columnar_result_init_for_type(&columnar_result, batch_state, resulttype);
 	MemoryContext function_call_context =
 		AllocSetContextCreate(CurrentMemoryContext, "bulk function call", ALLOCSET_DEFAULT_SIZES);
 	MemoryContext old = MemoryContextSwitchTo(function_call_context);
@@ -727,8 +728,10 @@ vector_slot_evaluate_expression(DecompressContext *dcontext, TupleTableSlot *slo
 			result = vector_slot_evaluate_function(dcontext,
 												   slot,
 												   filter,
+												   (Node *) o,
 												   o->args,
 												   o->opfuncid,
+												   o->opresulttype,
 												   o->inputcollid,
 												   expr_cache);
 			break;
@@ -739,8 +742,10 @@ vector_slot_evaluate_expression(DecompressContext *dcontext, TupleTableSlot *slo
 			result = vector_slot_evaluate_function(dcontext,
 												   slot,
 												   filter,
+												   (Node *) f,
 												   f->args,
 												   f->funcid,
+												   f->funcresulttype,
 												   f->inputcollid,
 												   expr_cache);
 			break;
