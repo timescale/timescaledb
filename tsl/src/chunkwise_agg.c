@@ -719,9 +719,13 @@ tsl_pushdown_partial_agg(PlannerInfo *root, Hypertable *ht, RelOptInfo *input_re
 		 * sorted for this aggregation. Otherwise, it needs a costly Sort
 		 * node. Group Aggregate mostly makes sense if the input is already
 		 * cheaply sorted, and if we have to re-sort all input, it's normally
-		 * inferior to Hash Aggregate.
+		 * inferior to Hash Aggregate. Theoretically, the cost of Sort is
+		 * accounted for by the cost model, so this choice should be already
+		 * happening based on cost, but in practice we're often seeing severe
+		 * misestimates of grouping cardinality that lead to poor plan choice
+		 * here.
 		 *
-		 * Also use it as a fallback for types that can't be
+		 * Also use GroupAggregate as a fallback for types that can't be
 		 * hashed.
 		 *
 		 * Also use it if hash aggregation is disabled by GUC.
