@@ -1,1 +1,0 @@
-Fixes: #11226 Fix crash in vectorized aggregation with polymorphic functions
