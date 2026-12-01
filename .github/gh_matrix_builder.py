@@ -165,6 +165,7 @@ def macos_config(overrides):
         "pg_dump",
         "compression_bgw",
         "compressed_collation",
+        "collation_icu_bugs",
         "compressed_collation_icu",
         "hash_collation_icu",
     }
