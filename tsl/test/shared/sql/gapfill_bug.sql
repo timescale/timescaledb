@@ -367,3 +367,20 @@ SELECT time_bucket_gapfill('1 hour'::interval, t,
 FROM locf_nulls GROUP BY b ORDER BY b;
 
 DROP TABLE locf_nulls cascade;
+
+-- Fix unbounded gapfill on integer time near INT64 max.
+-- Advancing the bucket past PG_INT64_MAX used to overflow and wrap to a
+-- negative value, which kept the loop condition (next_timestamp < gapfill_end)
+-- true and emitted buckets across nearly the whole int64 range. The advance
+-- must now saturate so the scan terminates after the last in-range bucket.
+CREATE TABLE gf_int_overflow(t bigint, v float);
+INSERT INTO gf_int_overflow VALUES (9223372036854775800, 1), (9223372036854775806, 2);
+
+-- Should emit only the four buckets below finish and stop, not run away.
+SELECT time_bucket_gapfill(2::bigint, t,
+                           9223372036854775800::bigint,
+                           9223372036854775807::bigint) AS b,
+       locf(max(v)) AS filled
+FROM gf_int_overflow GROUP BY b ORDER BY b;
+
+DROP TABLE gf_int_overflow;

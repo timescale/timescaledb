@@ -35,6 +35,7 @@
 #include "locf.h"
 #include "time_bucket.h"
 #include <annotations.h>
+#include <utils.h>
 
 typedef union GapFillColumnStateUnion
 {
@@ -813,7 +814,12 @@ gapfill_advance_timestamp(GapFillState *state)
 			state->next_timestamp = DatumGetTimestampTz(next);
 			break;
 		default:
-			state->next_timestamp += state->gapfill_period;
+			/*
+			 * Saturate on overflow so next_timestamp cannot wrap past PG_INT64_MAX
+			 * into a negative value
+			 */
+			state->next_timestamp =
+				int64_saturating_add(state->next_timestamp, state->gapfill_period);
 			break;
 	}
 	/* Advance the interval offset if necessary */
