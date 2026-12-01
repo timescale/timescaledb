@@ -2228,10 +2228,11 @@ process_predicates(Chunk *ch, CompressionSettings *settings, List *predicates,
 
 				/*
 				 * Collect equality predicates for the post-loop
-				 * bloom filter matching pass.
+				 * bloom filter matching pass. The bloom filter hashes bytes
+				 * and cannot match a case or accent variant.
 				 */
 				if (op_strategy == BTEqualStrategyNumber && !arg_value->constisnull &&
-					ts_guc_enable_dml_bloom_filter)
+					ts_guc_enable_dml_bloom_filter && collation_is_deterministic(collation))
 				{
 					EqualityPredicate *ep = palloc(sizeof(EqualityPredicate));
 					ep->attno = var->varattno;
