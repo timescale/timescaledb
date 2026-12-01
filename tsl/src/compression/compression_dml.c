@@ -2312,10 +2312,13 @@ process_predicates(Chunk *ch, CompressionSettings *settings, List *predicates,
 				 * Collect equality predicates for the post-loop
 				 * bloom filter matching pass. The constant is hashed with the
 				 * column type's hash, so only accept types it handles correctly.
+				 * The bloom filter hashes bytes and cannot match a case or
+				 * accent variant.
 				 */
 				if (op_strategy == BTEqualStrategyNumber && !arg_value->constisnull &&
 					ts_guc_enable_dml_bloom_filter &&
-					bloom_hash_accepts_type(arg_value->consttype, var->vartype))
+					bloom_hash_accepts_type(arg_value->consttype, var->vartype) &&
+					collation_is_deterministic(collation))
 				{
 					EqualityPredicate *ep = palloc(sizeof(EqualityPredicate));
 					ep->attno = var->varattno;
