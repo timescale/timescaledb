@@ -169,7 +169,6 @@ transform_int_op_const(OpExpr *op)
 				{
 					case '+':
 					case '*':
-					case '-':
 						/* commutative cases */
 						if (IsA(left_arg, Const))
 						{
@@ -182,6 +181,7 @@ transform_int_op_const(OpExpr *op)
 							nonconst_arg = ts_sort_transform_expr((Expr *) left_arg);
 						}
 						break;
+					case '-':
 					case '/':
 						/* only if second arg is const */
 						if (IsA(right_arg, Const))
