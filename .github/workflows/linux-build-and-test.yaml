@@ -223,6 +223,7 @@ jobs:
     - name: Upload config.log
       if: always() && steps.restore-postgresql-cache.outputs.cache-hit != 'true'
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: config.log for PostgreSQL ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: build-pg/config.log
@@ -260,6 +261,7 @@ jobs:
     - name: Upload CMake Logs
       if: always()
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: CMake Logs ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: |
@@ -332,6 +334,7 @@ jobs:
     - name: Save valgrind logs
       if: always() && matrix.valgrind
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: Valgrind logs ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: valgrind_logs/
@@ -373,6 +376,7 @@ jobs:
     - name: Save LCOV coverage report
       if: matrix.coverage
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: LCOV coverage report ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: ./build/coverage/lcov-report
@@ -414,6 +418,7 @@ jobs:
     - name: Save regression diffs
       if: always() && steps.collectlogs.outputs.regression_diff == 'true'
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: Regression diff ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: |
@@ -423,6 +428,7 @@ jobs:
     - name: Save PostgreSQL log
       if: always()
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: PostgreSQL log ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: postmaster.*
@@ -453,6 +459,7 @@ jobs:
     - name: Coredumps
       if: always() && steps.collectlogs.outputs.coredumps == 'true'
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: Coredumps ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: coredumps
@@ -460,6 +467,7 @@ jobs:
     - name: Save stacktraces
       if: always() && steps.collectlogs.outputs.coredumps == 'true'
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: Stacktraces ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: stacktrace.log
@@ -467,6 +475,7 @@ jobs:
     - name: Save TAP test logs
       if: always()
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: TAP test logs ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: |
@@ -492,6 +501,7 @@ jobs:
       # Don't upload the results of the flaky check, because the db schema only
       # supports running one test once per job.
       if: always() && matrix.installcheck && (! contains(matrix.name, 'Flaky'))
+      continue-on-error: true
       env:
         # GitHub Actions allow you neither to use the env context for the job name,
         # nor to access the job name from the step context, so we have to
