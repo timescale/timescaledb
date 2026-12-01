@@ -25,7 +25,7 @@ This release is compatible with the latest PostgreSQL minor releases, 18.7, 17.1
 **Thanks**
 * @erikdarlingdata for reporting crashed jobs being delayed by job list reloads
 
-## 2.31.1 (2026-11-18)
+## 2.31.2 (2026-11-18)
 
 This release is compatible with the latest PostgreSQL minor releases, 18.7, 17.12 and 16.16 ([announcement](https://www.postgresql.org/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/)), and is fully backward compatible with older Postgres minor versions. Previous TimescaleDB patch versions are affected by a background worker issue on these newer PostgreSQL minor releases: every job run by the scheduler fails. We strongly recommend that, before upgrading PostgreSQL, you first upgrade TimescaleDB to this version.
 
@@ -46,7 +46,7 @@ This release is compatible with the latest PostgreSQL minor releases, 18.7, 17.1
 **Bugfixes**
 * [#11015](https://github.com/timescale/timescaledb/pull/11015) Fix background jobs failing on new PostgreSQL minor releases
 
-## 2.28.4 (2026-11-17)
+## 2.28.5 (2026-11-17)
 
 This release is compatible with the latest PostgreSQL minor releases, 18.7, 17.12, 16.16 and 15.20 ([announcement](https://www.postgresql.org/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/)), and is fully backward compatible with older Postgres minor versions. Previous TimescaleDB patch versions are affected by a background worker issue on these newer PostgreSQL minor releases: every job run by the scheduler fails. We strongly recommend that, before upgrading PostgreSQL, you first upgrade TimescaleDB to this version.
 
