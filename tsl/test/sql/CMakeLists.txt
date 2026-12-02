@@ -158,6 +158,7 @@ if(CMAKE_BUILD_TYPE MATCHES Debug)
     bgw_tss_callbacks.sql
     bgw_db_scheduler.sql
     bgw_job_stat_history.sql
+    bgw_job_stat_history_crash.sql
     bgw_job_stat_history_errors.sql
     bgw_job_stat_history_errors_permissions.sql
     bgw_db_scheduler_fixed.sql
@@ -279,6 +280,7 @@ set(SOLO_TESTS
     bgw_job_stat_history_errors_permissions
     bgw_job_stat_history_errors
     bgw_job_stat_history
+    bgw_job_stat_history_crash
     bgw_db_scheduler_fixed
     bgw_reorder_drop_chunks
     scheduler_fixed
