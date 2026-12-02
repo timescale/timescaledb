@@ -53,12 +53,17 @@ m_advisory = {
 
 # Ignored tests that are known to be flaky or have known issues.
 default_ignored_tests = {
+    "telemetry",
+    "net",
+}
+
+# Background worker tests depend on worker timing, so they stay off the slow
+# valgrind and macOS runs.
+bgw_tests = {
     "bgw_db_scheduler",
     "bgw_db_scheduler_fixed",
     "bgw_job_stat_history",
     "bgw_launcher",
-    "telemetry",
-    "net",
 }
 
 # Some tests are ignored on PG earlier than 17 due to broken MergeAppend cost model there.
@@ -74,7 +79,7 @@ flaky_exclude_tests = {
     "bgw_scheduler_restart",
 }
 
-valgrind_exclude_tests = flaky_exclude_tests | default_ignored_tests
+valgrind_exclude_tests = flaky_exclude_tests | default_ignored_tests | bgw_tests
 
 
 # helper functions to generate matrix entries
@@ -156,8 +161,7 @@ def build_apache_config(overrides):
 
 
 def macos_config(overrides):
-    macos_ignored_tests = {
-        "bgw_launcher",
+    macos_ignored_tests = bgw_tests | {
         "pg_dump",
         "compression_bgw",
         "compressed_collation",
