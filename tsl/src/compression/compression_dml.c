@@ -628,23 +628,48 @@ find_update_set_expr(ModifyTable *mt, List *update_colnos, AttrNumber target_att
  */
 static OpExpr *
 build_changed_key_filter(CompressionSettings *settings, Oid chunk_relid, AttrNumber chunk_attno,
-						 ModifyTable *mt, List *update_colnos, PlannerInfo *root)
+						 ModifyTable *mt, List *update_colnos, Oid index_collation,
+						 PlannerInfo *root)
 {
 	char *colname = get_attname(chunk_relid, chunk_attno, false);
+	bool is_segmentby = ts_array_is_member(settings->fd.segmentby, colname);
 
-	if (!ts_array_is_member(settings->fd.segmentby, colname) &&
-		(compressed_column_metadata_attno(settings,
-										  chunk_relid,
-										  chunk_attno,
-										  settings->fd.compress_relid,
-										  "min") == InvalidAttrNumber ||
-		 compressed_column_metadata_attno(settings,
-										  chunk_relid,
-										  chunk_attno,
-										  settings->fd.compress_relid,
-										  "max") == InvalidAttrNumber))
+	if (!is_segmentby && (compressed_column_metadata_attno(settings,
+														   chunk_relid,
+														   chunk_attno,
+														   settings->fd.compress_relid,
+														   "min") == InvalidAttrNumber ||
+						  compressed_column_metadata_attno(settings,
+														   chunk_relid,
+														   chunk_attno,
+														   settings->fd.compress_relid,
+														   "max") == InvalidAttrNumber))
 	{
 		return NULL;
+	}
+
+	Oid typid;
+	int32 typmod;
+	Oid chunk_att_collation;
+	get_atttypetypmodcoll(chunk_relid, chunk_attno, &typid, &typmod, &chunk_att_collation);
+
+	/* Bail out if key column has non-deterministic collation different from the index collation */
+	if (!collation_is_deterministic(chunk_att_collation) && chunk_att_collation != index_collation)
+	{
+		return NULL;
+	}
+
+	/*
+	 * Index collation is non-deterministic and min/max collation is not the same:
+	 * it may not bound/differentiate the batches that a non-deterministic unique collation
+	 * treats as equal.
+	 */
+	if (!is_segmentby && !collation_is_deterministic(index_collation))
+	{
+		if (chunk_att_collation != index_collation)
+		{
+			return NULL;
+		}
 	}
 
 	/* The new value has to be derivable before the scan. */
@@ -674,14 +699,15 @@ build_changed_key_filter(CompressionSettings *settings, Oid chunk_relid, AttrNum
 		return NULL;
 	}
 
-	Var *var = makeVar(1, chunk_attno, value->consttype, value->consttypmod, value->constcollid, 0);
+	/* Index collation should be used to correctly check for uniqueness */
+	Var *var = makeVar(1, chunk_attno, value->consttype, value->consttypmod, index_collation, 0);
 	OpExpr *op = (OpExpr *) make_opclause(eq_opr,
 										  BOOLOID,
 										  false,
 										  (Expr *) var,
 										  (Expr *) value,
 										  InvalidOid,
-										  value->constcollid);
+										  index_collation);
 	op->opfuncid = get_opcode(eq_opr);
 	return op;
 }
@@ -779,8 +805,13 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 				changed_col = get_attname(chunk_relid, attno, false);
 			}
 
-			OpExpr *filter =
-				build_changed_key_filter(settings, chunk_relid, attno, mt, update_colnos, &root);
+			OpExpr *filter = build_changed_key_filter(settings,
+													  chunk_relid,
+													  attno,
+													  mt,
+													  update_colnos,
+													  index_rel->rd_indcollation[i],
+													  &root);
 			if (filter != NULL)
 			{
 				predicates = lappend(predicates, filter);
