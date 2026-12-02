@@ -33,6 +33,7 @@
 #include <parser/parse_coerce.h>
 #include <parser/parse_func.h>
 #include <storage/lmgr.h>
+#include <storage/sinval.h>
 #include <utils/acl.h>
 #include <utils/array.h>
 #include <utils/builtins.h>
@@ -1053,10 +1054,67 @@ ts_hypertable_create_chunk_for_point(const Hypertable *h, const Point *point,
  * cache and may become invalid after some subsequent call to this function.
  * Leaks memory, so call in a short-lived context.
  */
+/*
+ * Check that a cached chunk still matches the catalog. The chunk is gone if it
+ * was dropped or detached, and its range differs if it was split or merged.
+ */
+static bool
+cached_chunk_is_current(const Chunk *chunk)
+{
+	List *slices = ts_dimension_slice_scan_by_chunk_id(chunk->fd.id, CurrentMemoryContext);
+	Hypercube *cube;
+	ListCell *lc;
+
+	if (list_length(slices) != chunk->cube->num_slices)
+	{
+		return false;
+	}
+
+	cube = ts_hypercube_alloc(list_length(slices));
+	foreach (lc, slices)
+	{
+		cube->slices[cube->num_slices++] = lfirst(lc);
+	}
+	ts_hypercube_slice_sort(cube);
+
+	return ts_hypercube_equal(cube, chunk->cube);
+}
+
 Chunk *
 ts_hypertable_find_chunk_for_point(const Hypertable *h, const Point *point, LOCKMODE lockmode)
 {
 	Chunk *chunk = ts_subspace_store_get(h->chunk_cache, point);
+
+	if (chunk)
+	{
+		/*
+		 * Another session can change the chunk while we wait for its lock.
+		 * We only see such a change if waiting processed invalidation
+		 * messages, so the cached chunk is only checked against the catalog
+		 * then.
+		 */
+		uint64 inval_count = SharedInvalidMessageCounter;
+		Oid relid = chunk->fd.relid;
+
+		if (!ts_chunk_lock_if_exists(relid, lockmode))
+		{
+			chunk = NULL;
+		}
+		else if (inval_count != SharedInvalidMessageCounter && !cached_chunk_is_current(chunk))
+		{
+			if (lockmode != NoLock)
+			{
+				UnlockRelationOid(relid, lockmode);
+			}
+			chunk = NULL;
+		}
+
+		/* Drop the stale chunk from the cache and look the point up again */
+		if (!chunk)
+		{
+			ts_subspace_store_remove(h->chunk_cache, point);
+		}
+	}
 
 	if (!chunk)
 	{
@@ -1066,10 +1124,6 @@ ts_hypertable_find_chunk_for_point(const Hypertable *h, const Point *point, LOCK
 		{
 			chunk = ts_hypertable_chunk_store_add(h, chunk);
 		}
-	}
-	else if (!ts_chunk_lock_if_exists(chunk->fd.relid, lockmode))
-	{
-		return NULL;
 	}
 
 #ifdef USE_ASSERT_CHECKING

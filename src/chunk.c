@@ -1948,6 +1948,17 @@ chunk_tuple_found(TupleInfo *ti, void *arg)
 		{
 			return SCAN_DONE;
 		}
+
+		/*
+		 * A concurrent detach_chunk keeps the table but removes the chunk
+		 * from the catalog, including its dimension slices. If that happened
+		 * while we waited for the lock, the chunk no longer exists.
+		 */
+		if (!ts_chunk_exists_relid(relid))
+		{
+			UnlockRelationOid(relid, stubctx->chunk_lockmode);
+			return SCAN_DONE;
+		}
 	}
 
 	ts_chunk_build_from_tuple(&stubctx->chunk, ti);

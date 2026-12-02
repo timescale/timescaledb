@@ -226,6 +226,65 @@ ts_subspace_store_get(const SubspaceStore *subspace_store, const Point *target)
 	return match->storage;
 }
 
+/*
+ * Remove the object stored for the given point, if there is one. The object
+ * is freed with the function it was added with.
+ */
+void
+ts_subspace_store_remove(SubspaceStore *subspace_store, const Point *target)
+{
+	SubspaceStoreInternalNode **path;
+	SubspaceStoreInternalNode *node = subspace_store->origin;
+	DimensionSlice *match = NULL;
+	int i;
+
+	Assert(target->cardinality == subspace_store->num_dimensions);
+
+	if (subspace_store->num_dimensions == 0)
+	{
+		return;
+	}
+
+	path = palloc(sizeof(SubspaceStoreInternalNode *) * target->cardinality);
+
+	for (i = 0; i < target->cardinality; i++)
+	{
+		match = ts_dimension_vec_find_slice(node->vector, target->coordinates[i]);
+
+		if (match == NULL)
+		{
+			pfree(path);
+			return;
+		}
+
+		path[i] = node;
+
+		if (i < target->cardinality - 1)
+		{
+			node = match->storage;
+		}
+	}
+
+	/* The last matching slice holds the object, so removing it frees the object */
+	for (i = 0; i < node->vector->num_slices; i++)
+	{
+		if (node->vector->slices[i] == match)
+		{
+			ts_dimension_vec_remove_slice(&node->vector, i);
+			break;
+		}
+	}
+
+	/* Every node on the path counted the removed object as a descendant */
+	for (i = 0; i < target->cardinality; i++)
+	{
+		Assert(path[i]->descendants > 0);
+		path[i]->descendants--;
+	}
+
+	pfree(path);
+}
+
 void
 ts_subspace_store_free(SubspaceStore *subspace_store)
 {

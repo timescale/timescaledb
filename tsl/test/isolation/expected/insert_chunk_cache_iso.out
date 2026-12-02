@@ -1,0 +1,140 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_insert_early s2_begin s2_drop s1_insert_late s2_commit s3_show
+step s1_insert_early: INSERT INTO cache_test VALUES ('2024-01-05 01:00', 1, 1.0);
+step s2_begin: BEGIN;
+step s2_drop: SELECT count(*) FROM drop_chunks('cache_test', TIMESTAMPTZ '2024-02-01');
+count
+-----
+    1
+
+step s1_insert_late: INSERT INTO cache_test VALUES ('2024-01-09 01:00', 2, 2.0); <waiting ...>
+step s2_commit: COMMIT;
+step s1_insert_late: <... completed>
+step s3_show: 
+  SELECT CASE WHEN tableoid::regclass::text = 'cache_chunk' THEN 'cache_chunk' ELSE 'other chunk' END AS tbl,
+         time, device
+  FROM cache_test ORDER BY time;
+  SELECT count(*) AS late_rows FROM cache_test WHERE time = '2024-01-09 01:00';
+
+tbl        |time                        |device
+-----------+----------------------------+------
+other chunk|Tue Jan 09 01:00:00 2024 PST|     2
+
+late_rows
+---------
+        1
+
+
+starting permutation: s1_insert_early s2_begin s2_drop s2_commit s1_insert_late s3_show
+step s1_insert_early: INSERT INTO cache_test VALUES ('2024-01-05 01:00', 1, 1.0);
+step s2_begin: BEGIN;
+step s2_drop: SELECT count(*) FROM drop_chunks('cache_test', TIMESTAMPTZ '2024-02-01');
+count
+-----
+    1
+
+step s2_commit: COMMIT;
+step s1_insert_late: INSERT INTO cache_test VALUES ('2024-01-09 01:00', 2, 2.0);
+step s3_show: 
+  SELECT CASE WHEN tableoid::regclass::text = 'cache_chunk' THEN 'cache_chunk' ELSE 'other chunk' END AS tbl,
+         time, device
+  FROM cache_test ORDER BY time;
+  SELECT count(*) AS late_rows FROM cache_test WHERE time = '2024-01-09 01:00';
+
+tbl        |time                        |device
+-----------+----------------------------+------
+other chunk|Tue Jan 09 01:00:00 2024 PST|     2
+
+late_rows
+---------
+        1
+
+
+starting permutation: s1_insert_early s2_begin s2_split s1_insert_late s2_commit s3_show
+step s1_insert_early: INSERT INTO cache_test VALUES ('2024-01-05 01:00', 1, 1.0);
+step s2_begin: BEGIN;
+step s2_split: CALL split_chunk('cache_chunk', '2024-01-07'::timestamptz);
+step s1_insert_late: INSERT INTO cache_test VALUES ('2024-01-09 01:00', 2, 2.0); <waiting ...>
+step s2_commit: COMMIT;
+step s1_insert_late: <... completed>
+step s3_show: 
+  SELECT CASE WHEN tableoid::regclass::text = 'cache_chunk' THEN 'cache_chunk' ELSE 'other chunk' END AS tbl,
+         time, device
+  FROM cache_test ORDER BY time;
+  SELECT count(*) AS late_rows FROM cache_test WHERE time = '2024-01-09 01:00';
+
+tbl        |time                        |device
+-----------+----------------------------+------
+cache_chunk|Fri Jan 05 01:00:00 2024 PST|     1
+other chunk|Tue Jan 09 01:00:00 2024 PST|     2
+
+late_rows
+---------
+        1
+
+
+starting permutation: s1_insert_early s2_begin s2_split s2_commit s1_insert_late s3_show
+step s1_insert_early: INSERT INTO cache_test VALUES ('2024-01-05 01:00', 1, 1.0);
+step s2_begin: BEGIN;
+step s2_split: CALL split_chunk('cache_chunk', '2024-01-07'::timestamptz);
+step s2_commit: COMMIT;
+step s1_insert_late: INSERT INTO cache_test VALUES ('2024-01-09 01:00', 2, 2.0);
+step s3_show: 
+  SELECT CASE WHEN tableoid::regclass::text = 'cache_chunk' THEN 'cache_chunk' ELSE 'other chunk' END AS tbl,
+         time, device
+  FROM cache_test ORDER BY time;
+  SELECT count(*) AS late_rows FROM cache_test WHERE time = '2024-01-09 01:00';
+
+tbl        |time                        |device
+-----------+----------------------------+------
+cache_chunk|Fri Jan 05 01:00:00 2024 PST|     1
+other chunk|Tue Jan 09 01:00:00 2024 PST|     2
+
+late_rows
+---------
+        1
+
+
+starting permutation: s1_insert_early s2_begin s2_detach s1_insert_late s2_commit s3_show
+step s1_insert_early: INSERT INTO cache_test VALUES ('2024-01-05 01:00', 1, 1.0);
+step s2_begin: BEGIN;
+step s2_detach: CALL detach_chunk('cache_chunk');
+step s1_insert_late: INSERT INTO cache_test VALUES ('2024-01-09 01:00', 2, 2.0); <waiting ...>
+step s2_commit: COMMIT;
+step s1_insert_late: <... completed>
+step s3_show: 
+  SELECT CASE WHEN tableoid::regclass::text = 'cache_chunk' THEN 'cache_chunk' ELSE 'other chunk' END AS tbl,
+         time, device
+  FROM cache_test ORDER BY time;
+  SELECT count(*) AS late_rows FROM cache_test WHERE time = '2024-01-09 01:00';
+
+tbl        |time                        |device
+-----------+----------------------------+------
+other chunk|Tue Jan 09 01:00:00 2024 PST|     2
+
+late_rows
+---------
+        1
+
+
+starting permutation: s1_insert_early s2_begin s2_detach s2_commit s1_insert_late s3_show
+step s1_insert_early: INSERT INTO cache_test VALUES ('2024-01-05 01:00', 1, 1.0);
+step s2_begin: BEGIN;
+step s2_detach: CALL detach_chunk('cache_chunk');
+step s2_commit: COMMIT;
+step s1_insert_late: INSERT INTO cache_test VALUES ('2024-01-09 01:00', 2, 2.0);
+step s3_show: 
+  SELECT CASE WHEN tableoid::regclass::text = 'cache_chunk' THEN 'cache_chunk' ELSE 'other chunk' END AS tbl,
+         time, device
+  FROM cache_test ORDER BY time;
+  SELECT count(*) AS late_rows FROM cache_test WHERE time = '2024-01-09 01:00';
+
+tbl        |time                        |device
+-----------+----------------------------+------
+other chunk|Tue Jan 09 01:00:00 2024 PST|     2
+
+late_rows
+---------
+        1
+

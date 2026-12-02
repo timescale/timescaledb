@@ -40,6 +40,9 @@ step "s4b"  { BEGIN; }
 step "s4_detach"  { CALL detach_chunk('chunk_to_detach'); }
 step "s4c"   { COMMIT; }
 
+session "s5"
+step "s5_insert" { INSERT INTO detach_test VALUES ('2025-06-02 11:30', 2, 32.5); }
+
 # Insert rows into the chunk before detach_chunk takes locks, also try to insert after locks but before detach commits.
 permutation "s2_wait_before_lock" "s1b" "s1_detach" "s2_show_num_rows" "s3_insert" "s2_show_num_rows" "s2_release_lock" "s3_insert" "s1c" "s2_show_num_rows" "s2_show_num_chunks" "s2_show_chunk_rows"
 
@@ -55,3 +58,6 @@ permutation "s1b" "s1_detach" "s2_show_num_chunks" "s3_drop_chunk" "s2_show_num_
 
 # Two sessions detaching the same chunk
 permutation "s1b" "s4b" "s1_detach" "s4_detach" "s1c" "s4c"
+
+# Insert from a session with no cached chunk while detach_chunk holds its locks
+permutation "s1b" "s1_detach" "s5_insert" "s1c" "s2_show_num_chunks" "s2_show_chunk_rows"

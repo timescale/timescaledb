@@ -1,4 +1,4 @@
-Parsed test spec with 4 sessions
+Parsed test spec with 5 sessions
 
 starting permutation: s2_wait_before_lock s1b s1_detach s2_show_num_rows s3_insert s2_show_num_rows s2_release_lock s3_insert s1c s2_show_num_rows s2_show_num_chunks s2_show_chunk_rows
 step s2_wait_before_lock: SELECT debug_waitpoint_enable('chunk_detach_before_lock');
@@ -28,16 +28,15 @@ step s1_detach: <... completed>
 step s3_insert: INSERT INTO detach_test VALUES ('2025-06-02 10:30', 1, 31.5); <waiting ...>
 step s1c: COMMIT;
 step s3_insert: <... completed>
-ERROR:  chunk not found
 step s2_show_num_rows: SELECT count(*) FROM detach_test;
 count
 -----
-    0
+    1
 
 step s2_show_num_chunks: SELECT count(*) FROM show_chunks('detach_test');
 count
 -----
-    0
+    1
 
 step s2_show_chunk_rows: SELECT count(*) FROM chunk_to_detach;
 count
@@ -186,3 +185,20 @@ step s1c: COMMIT;
 step s4_detach: <... completed>
 ERROR:  chunk not found
 step s4c: COMMIT;
+
+starting permutation: s1b s1_detach s5_insert s1c s2_show_num_chunks s2_show_chunk_rows
+step s1b: BEGIN;
+step s1_detach: CALL detach_chunk('chunk_to_detach');
+step s5_insert: INSERT INTO detach_test VALUES ('2025-06-02 11:30', 2, 32.5); <waiting ...>
+step s1c: COMMIT;
+step s5_insert: <... completed>
+step s2_show_num_chunks: SELECT count(*) FROM show_chunks('detach_test');
+count
+-----
+    1
+
+step s2_show_chunk_rows: SELECT count(*) FROM chunk_to_detach;
+count
+-----
+    1
+
