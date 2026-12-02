@@ -1,0 +1,1 @@
+Fixes: #11267 Fix use-after-free in the planner after a failed nested query plan
