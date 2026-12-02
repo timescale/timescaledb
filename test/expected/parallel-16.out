@@ -7,7 +7,9 @@
 \set PREFIX 'EXPLAIN (buffers off, costs off)'
 \set CHUNK1 _timescaledb_internal._hyper_1_1_chunk
 \set CHUNK2 _timescaledb_internal._hyper_1_2_chunk
-CREATE TABLE test (i int, j double precision, ts timestamp);
+-- Autovacuum can scan part of a chunk and lower its row estimate, which
+-- changes the order of the chunks in the plans
+CREATE TABLE test (i int, j double precision, ts timestamp) WITH (autovacuum_enabled = false);
 SELECT create_hypertable('test','i',chunk_time_interval:=500000);
 WARNING:  column type "timestamp without time zone" used for "ts" does not follow best practices
  create_hypertable 
