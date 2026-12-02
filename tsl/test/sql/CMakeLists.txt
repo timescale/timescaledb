@@ -24,6 +24,7 @@ set(TEST_FILES
     cagg_utils.sql
     chunk_permissions.sql
     chunk_publication_compression.sql
+    collation_icu_bugs.sql
     columnstore_aliases.sql
     compact_chunk.sql
     compaction_policy.sql
