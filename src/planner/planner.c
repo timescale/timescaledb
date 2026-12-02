@@ -159,16 +159,17 @@ ts_add_baserel_cache_entry_for_chunk(Oid chunk_reloid, Hypertable *hypertable)
 	Assert(hypertable != NULL);
 	Assert(ts_baserel_info != NULL);
 
+	Assert(ts_chunk_get_hypertable_id_by_reloid(chunk_reloid) == hypertable->fd.id);
+
 	bool found = false;
 	BaserelInfoEntry *entry = BaserelInfo_insert(ts_baserel_info, chunk_reloid, &found);
 	if (found)
 	{
 		/* Already cached. */
 		Assert(entry->ht != NULL);
+		Assert(entry->ht->fd.id == hypertable->fd.id);
 		return;
 	}
-
-	Assert(ts_chunk_get_hypertable_id_by_reloid(chunk_reloid) == hypertable->fd.id);
 
 	/* Fill the cache entry. */
 	entry->ht = hypertable;
@@ -783,6 +784,11 @@ timescaledb_planner(Query *parse, const char *query_string, int cursor_opts,
 			BaserelInfo_destroy(ts_baserel_info);
 			ts_baserel_info = NULL;
 		}
+		else
+		{
+			/* Drop entries that may point into this call's hypertable cache */
+			BaserelInfo_reset(ts_baserel_info);
+		}
 
 		/* Pop the cache, but do not release since caches are auto-released on
 		 * error */
@@ -837,8 +843,8 @@ get_or_add_baserel_from_cache(Oid chunk_reloid, Oid parent_reloid)
 	Hypertable *ht = NULL;
 	/* First, check if this reloid is in cache. */
 	bool found = false;
-	BaserelInfoEntry *entry = BaserelInfo_insert(ts_baserel_info, chunk_reloid, &found);
-	if (found)
+	BaserelInfoEntry *entry = BaserelInfo_lookup(ts_baserel_info, chunk_reloid);
+	if (entry != NULL)
 	{
 		return entry;
 	}
@@ -879,7 +885,9 @@ get_or_add_baserel_from_cache(Oid chunk_reloid, Oid parent_reloid)
 		}
 	}
 
-	/* Cache the result. */
+	/* Insert only after the lookups so an error cannot leave a half-filled entry */
+	entry = BaserelInfo_insert(ts_baserel_info, chunk_reloid, &found);
+	Assert(!found);
 	entry->ht = ht;
 	return entry;
 }
