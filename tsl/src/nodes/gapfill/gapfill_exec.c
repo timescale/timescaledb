@@ -971,7 +971,8 @@ gapfill_begin(CustomScanState *node, EState *estate, int eflags)
 	 * extract arguments and to align gapfill_start
 	 */
 	FuncExpr *func = list_nth(cscan->custom_private, GFP_GapfillFunc);
-	TupleDesc tupledesc = state->csstate.ss.ps.ps_ResultTupleSlot->tts_tupleDescriptor;
+	TupleDesc tupledesc = state->csstate.ss.ss_ScanTupleSlot->tts_tupleDescriptor;
+	TupleDesc result_desc = state->csstate.ss.ps.ps_ResultTupleSlot->tts_tupleDescriptor;
 	List *targetlist = copyObject(state->csstate.ss.ps.plan->targetlist);
 
 	state->gapfill_typid = func->funcresulttype;
@@ -986,7 +987,7 @@ gapfill_begin(CustomScanState *node, EState *estate, int eflags)
 	 */
 	state->pi = ExecBuildProjectionInfo(targetlist,
 										state->csstate.ss.ps.ps_ExprContext,
-										MakeSingleTupleTableSlot(tupledesc, &TTSOpsVirtual),
+										MakeSingleTupleTableSlot(result_desc, &TTSOpsVirtual),
 										&state->csstate.ss.ps,
 										NULL);
 
@@ -1447,7 +1448,7 @@ gapfill_fetch_next_tuple(GapFillState *state)
 static void
 gapfill_state_initialize_columns(GapFillState *state, List *exec_tlist)
 {
-	TupleDesc tupledesc = state->csstate.ss.ps.ps_ResultTupleSlot->tts_tupleDescriptor;
+	TupleDesc tupledesc = state->csstate.ss.ss_ScanTupleSlot->tts_tupleDescriptor;
 	CustomScan *cscan = castNode(CustomScan, state->csstate.ss.ps.plan);
 	TargetEntry *tle;
 	Expr *expr;

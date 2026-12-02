@@ -402,7 +402,11 @@ gapfill_plan_create(PlannerInfo *root, RelOptInfo *rel, CustomPath *path, List *
 	cscan->scan.scanrelid = 0;
 	cscan->scan.plan.targetlist = tlist;
 	cscan->custom_plans = custom_plans;
-	cscan->custom_scan_tlist = tlist;
+	/* columns used only by lookups follow the output columns in the child */
+	cscan->custom_scan_tlist =
+		list_concat(list_copy(tlist),
+					copyObject(list_copy_tail(((Plan *) linitial(custom_plans))->targetlist,
+											  list_length(tlist))));
 
 	/* When we have original target entries like (agg + group_expr)
 	 * we will replace agg with NULL and put resulting expression into exec-fixed "targetlist",
@@ -465,6 +469,7 @@ gapfill_build_pathtarget(PathTarget *pt_upper, PathTarget *pt_path, PathTarget *
 {
 	ListCell *lc;
 	int i = -1;
+	List *lookup_exprs = NIL;
 
 	foreach (lc, pt_upper->exprs)
 	{
@@ -518,6 +523,7 @@ gapfill_build_pathtarget(PathTarget *pt_upper, PathTarget *pt_path, PathTarget *
 			add_column_to_pathtarget(pt_subpath,
 									 linitial(context.call.func->args),
 									 pt_upper->sortgrouprefs[i]);
+			lookup_exprs = list_concat(lookup_exprs, list_copy_tail(context.call.func->args, 1));
 			continue;
 		}
 
@@ -577,6 +583,15 @@ gapfill_build_pathtarget(PathTarget *pt_upper, PathTarget *pt_path, PathTarget *
 			 */
 			add_column_to_pathtarget(pt_path, expr, pt_upper->sortgrouprefs[i]);
 			add_column_to_pathtarget(pt_subpath, expr, pt_upper->sortgrouprefs[i]);
+		}
+	}
+
+	/* pass columns used only by lookups through the node below */
+	foreach (lc, pull_var_clause((Node *) lookup_exprs, PVC_INCLUDE_AGGREGATES))
+	{
+		if (IsA(lfirst(lc), Var))
+		{
+			add_new_column_to_pathtarget(pt_subpath, lfirst(lc));
 		}
 	}
 }
