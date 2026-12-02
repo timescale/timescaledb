@@ -622,22 +622,32 @@ find_update_set_expr(ModifyTable *mt, AttrNumber target_attno)
  */
 static OpExpr *
 build_changed_key_filter(CompressionSettings *settings, Relation rel, Oid chunk_relid,
-						 AttrNumber attno, ModifyTable *mt, PlannerInfo *root)
+						 AttrNumber attno, Oid index_collation, ModifyTable *mt, PlannerInfo *root)
 {
 	char *colname = get_attname(RelationGetRelid(rel), attno, false);
 	AttrNumber chunk_attno = get_attnum(chunk_relid, colname);
+	bool is_segmentby = ts_array_is_member(settings->fd.segmentby, colname);
 
-	if (!ts_array_is_member(settings->fd.segmentby, colname) &&
-		(compressed_column_metadata_attno(settings,
-										  chunk_relid,
-										  chunk_attno,
-										  settings->fd.compress_relid,
-										  "min") == InvalidAttrNumber ||
-		 compressed_column_metadata_attno(settings,
-										  chunk_relid,
-										  chunk_attno,
-										  settings->fd.compress_relid,
-										  "max") == InvalidAttrNumber))
+	if (!is_segmentby && (compressed_column_metadata_attno(settings,
+														   chunk_relid,
+														   chunk_attno,
+														   settings->fd.compress_relid,
+														   "min") == InvalidAttrNumber ||
+						  compressed_column_metadata_attno(settings,
+														   chunk_relid,
+														   chunk_attno,
+														   settings->fd.compress_relid,
+														   "max") == InvalidAttrNumber))
+	{
+		return NULL;
+	}
+
+	/*
+	 * The min/max sparse index is ordered by the column's own (deterministic)
+	 * collation, so it cannot bound the batches that a non-deterministic unique
+	 * collation treats as equal.
+	 */
+	if (!is_segmentby && !collation_is_deterministic(index_collation))
 	{
 		return NULL;
 	}
@@ -669,14 +679,29 @@ build_changed_key_filter(CompressionSettings *settings, Relation rel, Oid chunk_
 		return NULL;
 	}
 
-	Var *var = makeVar(1, chunk_attno, value->consttype, value->consttypmod, value->constcollid, 0);
+	/*
+	 * Choose the collation of the batch filter.
+	 *
+	 * A segmentby column is matched by equality against the verbatim stored
+	 * value, so it uses the unique index's collation.
+	 *
+	 * A min/max (orderby) column is instead pruned with range comparisons
+	 * against the sparse min/max metadata, so the order direction matters.
+	 * Range comparisons are collation-sensitive even for deterministic
+	 * collations, and the metadata is ordered by the column's own collation, so
+	 * the filter has to keep the column collation to match how the metadata was
+	 * built. A non-deterministic index collation on such a column was already
+	 * rejected above.
+	 */
+	Oid filter_collation = is_segmentby ? index_collation : value->constcollid;
+	Var *var = makeVar(1, chunk_attno, value->consttype, value->consttypmod, filter_collation, 0);
 	OpExpr *op = (OpExpr *) make_opclause(eq_opr,
 										  BOOLOID,
 										  false,
 										  (Expr *) var,
 										  (Expr *) value,
 										  InvalidOid,
-										  value->constcollid);
+										  filter_collation);
 	op->opfuncid = get_opcode(eq_opr);
 	return op;
 }
@@ -768,7 +793,13 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 				changed_col = get_attname(RelationGetRelid(rel), attno, false);
 			}
 
-			OpExpr *filter = build_changed_key_filter(settings, rel, chunk_relid, attno, mt, &root);
+			OpExpr *filter = build_changed_key_filter(settings,
+													  rel,
+													  chunk_relid,
+													  attno,
+													  index_rel->rd_indcollation[i],
+													  mt,
+													  &root);
 			if (filter != NULL)
 			{
 				predicates = lappend(predicates, filter);
