@@ -28,6 +28,7 @@ jobs:
       pg16_latest: ${{ steps.config.outputs.pg16_latest_win }}
       pg17_latest: ${{ steps.config.outputs.pg17_latest_win }}
       pg18_latest: ${{ steps.config.outputs.pg18_latest_win }}
+      pg19_latest: ${{ steps.config.outputs.pg19_latest_win }}
 
     steps:
     - name: Checkout source code
@@ -69,8 +70,8 @@ jobs:
 
   build:
     # Change the JOB_NAME variable below when changing the name.
-    name: ${{ !matrix.installcheck && 'Build-only ' || ''}}PG${{ matrix.versions.pg }} ${{ matrix.build_type }} windows
-    runs-on: windows-2025
+    name: ${{ !matrix.installcheck && 'Build-only ' || ''}}PG${{ matrix.versions.pg }} ${{ matrix.build_type }} windows${{ matrix.arch && format(' {0}', matrix.arch) || '' }}
+    runs-on: ${{ matrix.runner || 'windows-2025' }}
     needs: [config, check_paths]
     if: needs.check_paths.outputs.run_ci == 'true'
     strategy:
@@ -88,6 +89,18 @@ jobs:
         exclude:
           - versions: { pg: 16, pg_version: "${{ fromJson(needs.config.outputs.pg16_latest) }}" }
             installcheck: false
+
+        include:
+          # There is no PostgreSQL installer for Windows ARM64, so PostgreSQL
+          # is built from source. PG19 is the first version that supports
+          # MSVC on ARM64.
+          - versions: { pg: 19, pg_version: "${{ fromJson(needs.config.outputs.pg19_latest) }}" }
+            build_type: Debug
+            pg_config: "-cfsync=off -cstatement_timeout=60s -clisten_addresses=0.0.0.0"
+            installcheck: false
+            runner: windows-11-arm
+            arch: arm64
+            cmake_args: "-DUSE_OPENSSL=0 -DCMAKE_C_STANDARD=11"
     env:
       # PostgreSQL configuration
       PGPORT: 55432
@@ -228,11 +241,29 @@ jobs:
       id: cache-postgresql
       with:
         path: C:\Progra~1\PostgreSQL\${{ matrix.versions.pg }}
-        key: "${{ runner.os }}-build-pg${{ matrix.versions.pg_version }}\
+        key: "${{ runner.os }}-${{ runner.arch }}-build-pg${{ matrix.versions.pg_version }}\
           -${{ steps.get-date.outputs.date }}-${{ hashFiles('.github/**') }}"
 
+    - name: Build PostgreSQL ${{ matrix.versions.pg }} from source (using ${{ matrix.versions.pg_version }})
+      if: matrix.arch == 'arm64' && steps.cache-postgresql.outputs.cache-hit != 'true'
+      shell: cmd
+      env:
+        PG_VERSION: ${{ matrix.versions.pg_version }}
+      run: |
+        choco install winflexbison3 --yes --no-progress || exit /b 1
+        python -m pip install meson ninja || exit /b 1
+        curl -sSfL -o %RUNNER_TEMP%\postgresql.tar.gz https://ftp.postgresql.org/pub/source/v%PG_VERSION%/postgresql-%PG_VERSION%.tar.gz || exit /b 1
+        tar -xzf %RUNNER_TEMP%\postgresql.tar.gz -C %RUNNER_TEMP% || exit /b 1
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VSPATH=%%i
+        call "%VSPATH%\VC\Auxiliary\Build\vcvarsarm64.bat" || exit /b 1
+        set CC=cl
+        cd /d %RUNNER_TEMP%\postgresql-%PG_VERSION% || exit /b 1
+        meson setup build --prefix="C:\Program Files\PostgreSQL\${{ matrix.versions.pg }}" --buildtype=release -Dauto_features=disabled || exit /b 1
+        meson compile -C build || exit /b 1
+        meson install -C build --quiet || exit /b 1
+
     - name: Install PostgreSQL ${{ matrix.versions.pg }} (using ${{ matrix.versions.pg_version }})
-      if: github.event_name != 'schedule' && steps.cache-postgresql.outputs.cache-hit != 'true'
+      if: matrix.arch != 'arm64' && github.event_name != 'schedule' && steps.cache-postgresql.outputs.cache-hit != 'true'
       run: |
         $version = "${{ matrix.versions.pg_version }}"
         $version = $version.Replace('"', '') + "-1"
@@ -243,7 +274,7 @@ jobs:
 
     # This is for nightly builds. Here we pick the latest version of the package.
     - name: Install PostgreSQL ${{ matrix.versions.pg }}
-      if: github.event_name == 'schedule' && steps.cache-postgresql.outputs.cache-hit != 'true'
+      if: matrix.arch != 'arm64' && github.event_name == 'schedule' && steps.cache-postgresql.outputs.cache-hit != 'true'
       run: |
         winget install --id PostgreSQL.PostgreSQL.${{ matrix.versions.pg }} `
           --force --accept-source-agreements --accept-package-agreements --disable-interactivity `
@@ -252,7 +283,7 @@ jobs:
     - name: Configure TimescaleDB
       run: cmake -B build_win -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} `
         -DPG_CONFIG=C:\Progra~1/PostgreSQL/${{ matrix.versions.pg }}/bin/pg_config `
-        -DASSERTIONS=ON `
+        -DASSERTIONS=ON ${{ matrix.cmake_args }} `
         -DTEST_PG_LOG_DIRECTORY="log"
 
     - name: Build TimescaleDB
@@ -435,7 +466,7 @@ jobs:
         # GitHub Actions allow you neither to use the env context for the job name,
         # nor to access the job name from the step context, so we have to
         # duplicate it to work around this nonsense.
-        JOB_NAME: ${{ !matrix.installcheck && 'Build-only ' || ''}}PG${{ matrix.versions.pg }} ${{ matrix.build_type }} windows
+        JOB_NAME: ${{ !matrix.installcheck && 'Build-only ' || ''}}PG${{ matrix.versions.pg }} ${{ matrix.build_type }} windows${{ matrix.arch && format(' {0}', matrix.arch) || '' }}
         CI_STATS_DB: ${{ secrets.CI_STATS_DB }}
         GITHUB_EVENT_NAME: ${{ github.event_name }}
         GITHUB_REF_NAME: ${{ github.ref_name }}
