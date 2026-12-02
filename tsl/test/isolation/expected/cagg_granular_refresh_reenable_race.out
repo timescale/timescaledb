@@ -1,0 +1,64 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_insert s1_refresh s1_insert_late s1_check s2_lock s1_refresh s2_toggle s2_tracking s2_commit s1_check
+step s1_insert: 
+    INSERT INTO a_metrics VALUES ('2020-01-01 00:05+00', 'a', 1),
+                                 ('2020-01-01 00:05+00', 'b', 1);
+
+s1: NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Wed Jan 01 00:00:00 2020 UTC, Wed Jan 01 01:00:00 2020 UTC ], materialized 2 row(s), deleted 0 row(s), no granular refresh
+step s1_refresh: 
+    CALL refresh_continuous_aggregate('a_metrics_hourly', '2020-01-01 00:00+00', '2020-01-01 01:00+00');
+
+step s1_insert_late: 
+    INSERT INTO a_metrics VALUES ('2020-01-01 00:10+00', 'a', 100);
+
+step s1_check: 
+    SELECT bucket, tenant_id, n, total FROM a_metrics_hourly ORDER BY tenant_id;
+
+bucket                      |tenant_id|n|total
+----------------------------+---------+-+-----
+Wed Jan 01 00:00:00 2020 UTC|a        |1|    1
+Wed Jan 01 00:00:00 2020 UTC|b        |1|    1
+
+step s2_lock: 
+    BEGIN;
+    SELECT 1 FROM a_metrics_hourly
+    WHERE tenant_id = 'a' AND bucket = '2020-01-01 00:00+00' FOR UPDATE;
+
+?column?
+--------
+       1
+
+step s1_refresh: 
+    CALL refresh_continuous_aggregate('a_metrics_hourly', '2020-01-01 00:00+00', '2020-01-01 01:00+00');
+ <waiting ...>
+step s2_toggle: 
+    ALTER MATERIALIZED VIEW a_metrics_hourly SET (timescaledb.enable_granular_refresh = false);
+    ALTER TABLE a_metrics SET (timescaledb.cagg_enable_granular_refresh = false);
+    ALTER TABLE a_metrics SET (
+        timescaledb.cagg_enable_granular_refresh = true,
+        timescaledb.cagg_granular_refresh_column = 'tenant_id',
+        timescaledb.cagg_granular_refresh_start_offset = '2 years',
+        timescaledb.cagg_granular_refresh_end_offset = '1 day');
+    ALTER MATERIALIZED VIEW a_metrics_hourly SET (timescaledb.enable_granular_refresh = true);
+
+step s2_tracking: 
+    SELECT count(*) AS tracking_rows
+    FROM _timescaledb_catalog.continuous_aggs_tenant_tracking tt
+    JOIN _timescaledb_catalog.hypertable h ON h.id = tt.hypertable_id
+    WHERE h.table_name = 'a_metrics';
+
+tracking_rows
+-------------
+            0
+
+step s2_commit: COMMIT;
+s1: NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Wed Jan 01 00:00:00 2020 UTC, Wed Jan 01 01:00:00 2020 UTC ], materialized 0 row(s), deleted 1 row(s), fully granular
+step s1_refresh: <... completed>
+step s1_check: 
+    SELECT bucket, tenant_id, n, total FROM a_metrics_hourly ORDER BY tenant_id;
+
+bucket                      |tenant_id|n|total
+----------------------------+---------+-+-----
+Wed Jan 01 00:00:00 2020 UTC|b        |1|    1
+
