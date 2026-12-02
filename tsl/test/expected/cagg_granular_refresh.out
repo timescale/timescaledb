@@ -1369,13 +1369,14 @@ SELECT seq_num, nentries, status FROM _timescaledb_functions.hypertable_get_tena
 ---------+----------+--------
        3 |        0 |      0
 
-SELECT * FROM continuous_aggs_tenant_tracking_view;
+SELECT * FROM continuous_aggs_tenant_tracking_view
+ORDER BY hypertable_id, tenant_id, seqnum;
  hypertable_id | tenant_id |        min_timestamp         |        max_timestamp         | seqnum 
 ---------------+-----------+------------------------------+------------------------------+--------
-            33 | C         | Sun Mar 01 00:00:00 2020 UTC | Mon Mar 02 00:00:00 2020 UTC |      1
-            33 | B         | Sun Mar 01 00:00:00 2020 UTC | Mon Mar 02 00:00:00 2020 UTC |      1
             33 | A         | Sun Mar 01 00:00:00 2020 UTC | Mon Mar 02 00:00:00 2020 UTC |      1
             33 | A         | Sun Mar 01 12:00:00 2020 UTC | Sun Mar 01 12:00:00 2020 UTC |      2
+            33 | B         | Sun Mar 01 00:00:00 2020 UTC | Mon Mar 02 00:00:00 2020 UTC |      1
+            33 | C         | Sun Mar 01 00:00:00 2020 UTC | Mon Mar 02 00:00:00 2020 UTC |      1
 
 -- Reset to a clean slate (drain every cagg's mat log and the tracker).
 CALL refresh_continuous_aggregate('m_gran', NULL, '2025-05-01 00:00+00');
