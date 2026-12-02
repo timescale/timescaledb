@@ -18,3 +18,26 @@ RESET enable_seqscan;
 
 DROP TABLE ca_append_result;
 
+
+-- repeated execution of a prepared statement with a PlaceHolderVar in the chunk quals
+CREATE TABLE ca_append_phv(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('ca_append_phv', 'time', chunk_time_interval => interval '1 day');
+INSERT INTO ca_append_phv SELECT t, 1 FROM generate_series('2024-01-01'::timestamptz, '2024-01-05', '6 hours') t;
+CREATE TABLE ca_append_phv_ref(id int);
+INSERT INTO ca_append_phv_ref VALUES (1);
+
+SET timescaledb.enable_chunk_append = off;
+PREPARE ca_append_phv_stmt AS
+SELECT count(*) FROM (
+  SELECT * FROM ca_append_phv_ref r
+  LEFT JOIN (SELECT time, coalesce(value, 0) AS v FROM ca_append_phv) s ON true
+  WHERE s.v = 1 AND s.time < now()
+  OFFSET 0
+) sub;
+EXPLAIN (buffers off, costs off) EXECUTE ca_append_phv_stmt;
+EXECUTE ca_append_phv_stmt;
+EXECUTE ca_append_phv_stmt;
+DEALLOCATE ca_append_phv_stmt;
+RESET timescaledb.enable_chunk_append;
+
+DROP TABLE ca_append_phv, ca_append_phv_ref;

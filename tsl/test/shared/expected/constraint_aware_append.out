@@ -25,3 +25,60 @@ SELECT time_bucket('20d',time) AS day from ca_append_result WHERE time > '1900-0
 
 RESET enable_seqscan;
 DROP TABLE ca_append_result;
+-- repeated execution of a prepared statement with a PlaceHolderVar in the chunk quals
+CREATE TABLE ca_append_phv(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('ca_append_phv', 'time', chunk_time_interval => interval '1 day');
+  table_name   
+---------------
+ ca_append_phv
+
+INSERT INTO ca_append_phv SELECT t, 1 FROM generate_series('2024-01-01'::timestamptz, '2024-01-05', '6 hours') t;
+CREATE TABLE ca_append_phv_ref(id int);
+INSERT INTO ca_append_phv_ref VALUES (1);
+SET timescaledb.enable_chunk_append = off;
+PREPARE ca_append_phv_stmt AS
+SELECT count(*) FROM (
+  SELECT * FROM ca_append_phv_ref r
+  LEFT JOIN (SELECT time, coalesce(value, 0) AS v FROM ca_append_phv) s ON true
+  WHERE s.v = 1 AND s.time < now()
+  OFFSET 0
+) sub;
+EXPLAIN (buffers off, costs off) EXECUTE ca_append_phv_stmt;
+--- QUERY PLAN ---
+ Aggregate
+   ->  Nested Loop
+         ->  Seq Scan on ca_append_phv_ref r
+         ->  Materialize
+               ->  Custom Scan (ConstraintAwareAppend)
+                     Hypertable: ca_append_phv
+                     Chunks excluded during startup: 0
+                     ->  Append
+                           ->  Index Scan using _hyper_X_X_chunk_ca_append_phv_time_idx on _hyper_X_X_chunk
+                                 Index Cond: ("time" < now())
+                                 Filter: (COALESCE(value, 0) = 1)
+                           ->  Index Scan using _hyper_X_X_chunk_ca_append_phv_time_idx on _hyper_X_X_chunk
+                                 Index Cond: ("time" < now())
+                                 Filter: (COALESCE(value, 0) = 1)
+                           ->  Index Scan using _hyper_X_X_chunk_ca_append_phv_time_idx on _hyper_X_X_chunk
+                                 Index Cond: ("time" < now())
+                                 Filter: (COALESCE(value, 0) = 1)
+                           ->  Index Scan using _hyper_X_X_chunk_ca_append_phv_time_idx on _hyper_X_X_chunk
+                                 Index Cond: ("time" < now())
+                                 Filter: (COALESCE(value, 0) = 1)
+                           ->  Index Scan using _hyper_X_X_chunk_ca_append_phv_time_idx on _hyper_X_X_chunk
+                                 Index Cond: ("time" < now())
+                                 Filter: (COALESCE(value, 0) = 1)
+
+EXECUTE ca_append_phv_stmt;
+ count 
+-------
+    17
+
+EXECUTE ca_append_phv_stmt;
+ count 
+-------
+    17
+
+DEALLOCATE ca_append_phv_stmt;
+RESET timescaledb.enable_chunk_append;
+DROP TABLE ca_append_phv, ca_append_phv_ref;
