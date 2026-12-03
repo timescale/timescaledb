@@ -888,6 +888,10 @@ ts_bgw_job_check_max_retries(BgwJob *job)
 	BgwJobStat *job_stat;
 
 	job_stat = ts_bgw_job_stat_find(job->fd.id);
+	if (job_stat == NULL)
+	{
+		return;
+	}
 
 	/* stop to execute failing jobs after reached the "max_retries" option */
 	if (job->fd.max_retries >= 0 && job_stat->fd.consecutive_failures >= job->fd.max_retries)
@@ -1352,10 +1356,12 @@ ts_bgw_job_entrypoint(PG_FUNCTION_ARGS)
 			job->job_history.id = params.job_history_id;
 			job->job_history.execution_start = params.job_history_execution_start;
 
-			ts_bgw_job_stat_mark_end(job,
-									 JOB_FAILURE_IN_EXECUTION,
-									 ts_errdata_to_jsonb(edata, &proc_schema, &proc_name));
-			ts_bgw_job_check_max_retries(job);
+			if (ts_bgw_job_stat_mark_end(job,
+										 JOB_FAILURE_IN_EXECUTION,
+										 ts_errdata_to_jsonb(edata, &proc_schema, &proc_name)))
+			{
+				ts_bgw_job_check_max_retries(job);
+			}
 			pfree(job);
 		}
 

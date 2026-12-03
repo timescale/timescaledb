@@ -680,7 +680,8 @@ ts_bgw_job_stat_mark_start(BgwJob *job)
 	pgstat_report_activity(STATE_IDLE, NULL);
 }
 
-void
+/* Returns false if the job was deleted during execution */
+bool
 ts_bgw_job_stat_mark_end(BgwJob *job, JobResult result, Jsonb *edata)
 {
 	JobResultCtx res = {
@@ -699,7 +700,7 @@ ts_bgw_job_stat_mark_end(BgwJob *job, JobResult result, Jsonb *edata)
 			elog(WARNING,
 				 "skipping job statistics update for job %d, job was deleted during execution",
 				 job->fd.id);
-			return;
+			return false;
 		}
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
@@ -709,6 +710,8 @@ ts_bgw_job_stat_mark_end(BgwJob *job, JobResult result, Jsonb *edata)
 	ts_bgw_job_stat_history_update(JOB_STAT_HISTORY_UPDATE_END, job, result, edata);
 
 	pgstat_report_activity(STATE_IDLE, NULL);
+
+	return true;
 }
 
 void

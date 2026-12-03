@@ -19,7 +19,7 @@ typedef struct BgwJobStat
 extern TSDLLEXPORT BgwJobStat *ts_bgw_job_stat_find(int job_id);
 extern void ts_bgw_job_stat_delete(int job_id);
 extern TSDLLEXPORT void ts_bgw_job_stat_mark_start(BgwJob *job);
-extern void ts_bgw_job_stat_mark_end(BgwJob *job, JobResult result, Jsonb *edata);
+extern bool ts_bgw_job_stat_mark_end(BgwJob *job, JobResult result, Jsonb *edata);
 extern bool ts_bgw_job_stat_end_was_marked(BgwJobStat *jobstat);
 
 extern TSDLLEXPORT void ts_bgw_job_stat_set_next_start(int32 job_id, TimestampTz next_start);
