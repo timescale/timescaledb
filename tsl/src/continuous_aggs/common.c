@@ -941,11 +941,12 @@ cagg_validate_query(const Query *query, const char *cagg_schema, const char *cag
 	AclResult aclresult = pg_class_aclcheck(ht->main_table_relid, GetUserId(), ACL_SELECT);
 	if (aclresult != ACLCHECK_OK)
 	{
+		/* Releasing the cache can free ht, so read the relid first */
+		Oid relid = ht->main_table_relid;
+
 		/* User doesn't have permission */
 		ts_cache_release(&hcache);
-		aclcheck_error(aclresult,
-					   get_relkind_objtype(get_rel_relkind(ht->main_table_relid)),
-					   get_rel_name(ht->main_table_relid));
+		aclcheck_error(aclresult, get_relkind_objtype(get_rel_relkind(relid)), get_rel_name(relid));
 	}
 
 	part_dimension = cagg_hypertable_dim_supported(ht_rte, ht, &msg, &detail, &hint, for_rewrites);

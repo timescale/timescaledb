@@ -1,0 +1,1 @@
+Fixes: #11283 Fix wrong table name in the permission error from cagg_validate_query
