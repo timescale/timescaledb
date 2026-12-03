@@ -1,0 +1,48 @@
+Parsed test spec with 4 sessions
+
+starting permutation: s1_lock s2_restart s2_wait_blocked s3_add_job s1_commit s4_check
+step s1_lock: BEGIN; LOCK TABLE _timescaledb_internal.bgw_job_stat IN ACCESS EXCLUSIVE MODE;
+step s2_restart: SELECT _timescaledb_functions.restart_background_workers();
+restart_background_workers
+--------------------------
+t                         
+
+step s2_wait_blocked: SELECT wait_for_scheduler_blocked();
+wait_for_scheduler_blocked
+--------------------------
+t                         
+
+step s3_add_job: INSERT INTO lost_job SELECT add_job('lost_job_proc', '1 hour', fixed_schedule => false);
+step s1_commit: COMMIT;
+step s4_check: 
+  SELECT pg_reload_conf();
+  SELECT wait_for_job_run((SELECT id FROM lost_job)) AS job_ran;
+
+pg_reload_conf
+--------------
+t             
+
+job_ran
+-------
+t      
+
+
+starting permutation: s2_restart s3_add_job s4_check
+step s2_restart: SELECT _timescaledb_functions.restart_background_workers();
+restart_background_workers
+--------------------------
+t                         
+
+step s3_add_job: INSERT INTO lost_job SELECT add_job('lost_job_proc', '1 hour', fixed_schedule => false);
+step s4_check: 
+  SELECT pg_reload_conf();
+  SELECT wait_for_job_run((SELECT id FROM lost_job)) AS job_ran;
+
+pg_reload_conf
+--------------
+t             
+
+job_ran
+-------
+t      
+
