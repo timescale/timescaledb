@@ -282,3 +282,34 @@ SELECT count(*) FROM add_dim_plan WHERE time < add_dim_plan_fn();
 SELECT count(*) FROM add_dim_plan;
 DROP TABLE add_dim_plan;
 DROP FUNCTION add_dim_plan_fn();
+
+-- INSERT works when a CHECK constraint inserts into other chunks and evicts the cached chunk
+CREATE TABLE chunk_evict(time int NOT NULL, val int);
+SELECT create_hypertable('chunk_evict', 'time', chunk_time_interval => 10);
+CREATE FUNCTION chunk_evict_ins() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_setting('test.chunk_evict', true) = 'on' THEN
+        PERFORM set_config('test.chunk_evict', 'off', true);
+        INSERT INTO chunk_evict VALUES (100, 1), (200, 1), (300, 1);
+    END IF;
+END
+$$;
+CREATE FUNCTION chunk_evict_fn(int) RETURNS bool LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+    PERFORM chunk_evict_ins();
+    RETURN true;
+END
+$$;
+ALTER TABLE chunk_evict ADD CONSTRAINT chunk_evict_check CHECK (chunk_evict_fn(1));
+SET timescaledb.max_open_chunks_per_insert = 1;
+SET timescaledb.max_cached_chunks_per_hypertable = 1;
+BEGIN;
+SELECT set_config('test.chunk_evict', 'on', true);
+INSERT INTO chunk_evict VALUES (1, 1);
+COMMIT;
+RESET timescaledb.max_cached_chunks_per_hypertable;
+RESET timescaledb.max_open_chunks_per_insert;
+SELECT * FROM chunk_evict ORDER BY time;
+DROP TABLE chunk_evict;
+DROP FUNCTION chunk_evict_fn(int);
+DROP FUNCTION chunk_evict_ins();
