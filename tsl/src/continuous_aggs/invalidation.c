@@ -757,6 +757,17 @@ invalidation_entry_try_merge(Invalidation *entry, const Invalidation *newentry, 
 		entry->is_modified = true;
 	}
 
+	/*
+	 * A merge that ignored seqnums could have combined entries tracked under different
+	 * seqnums, or a tracked entry with an untracked one. This happens if granular
+	 * refresh was disabled. Reset seqnum to 0 to prevent invalid merged entries.
+	 */
+	if (!seqnum_aware && entry->seqnum != 0)
+	{
+		entry->seqnum = 0;
+		entry->is_modified = true;
+	}
+
 	return true;
 }
 
