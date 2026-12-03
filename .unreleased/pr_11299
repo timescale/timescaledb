@@ -1,0 +1,1 @@
+Fixes: #11299 Reject window functions, aggregates and set-returning functions as partitioning functions
