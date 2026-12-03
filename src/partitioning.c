@@ -31,14 +31,17 @@
 #include "ts_catalog/catalog.h"
 #include "utils.h"
 
+/* Only plain, non-set-returning functions can be called directly via fmgr */
+#define IS_PLAIN_FUNC(proform) ((proform)->prokind == PROKIND_FUNCTION && !(proform)->proretset)
+
 #define IS_VALID_CLOSED_PARTITIONING_FUNC(proform, argtype)                                        \
-	((proform)->prorettype == INT4OID && ((proform)->provolatile == PROVOLATILE_IMMUTABLE) &&      \
-	 (proform)->pronargs == 1 &&                                                                   \
+	(IS_PLAIN_FUNC(proform) && (proform)->prorettype == INT4OID &&                                 \
+	 ((proform)->provolatile == PROVOLATILE_IMMUTABLE) && (proform)->pronargs == 1 &&              \
 	 ((proform)->proargtypes.values[0] == (argtype) ||                                             \
 	  (proform)->proargtypes.values[0] == ANYELEMENTOID))
 
 #define IS_VALID_OPEN_PARTITIONING_FUNC(proform, argtype)                                          \
-	(IS_VALID_OPEN_DIM_TYPE((proform)->prorettype) &&                                              \
+	(IS_PLAIN_FUNC(proform) && IS_VALID_OPEN_DIM_TYPE((proform)->prorettype) &&                    \
 	 ((proform)->provolatile == PROVOLATILE_IMMUTABLE) && (proform)->pronargs == 1 &&              \
 	 ((proform)->proargtypes.values[0] == (argtype) ||                                             \
 	  (proform)->proargtypes.values[0] == ANYELEMENTOID))
