@@ -171,3 +171,34 @@ RESET timescaledb.enable_qual_filtering;
 RESET plan_cache_mode;
 
 DROP TABLE qual_filter_ops;
+
+-- Equality combined with a range on the time column must keep the range.
+-- With one-value chunks, a chunk is fully covered by the equality alone.
+CREATE TABLE qual_filter_point(time int NOT NULL, value int);
+SELECT create_hypertable('qual_filter_point', 'time', chunk_time_interval => 1);
+INSERT INTO qual_filter_point SELECT t, t FROM generate_series(1, 10) t;
+
+CREATE VIEW qual_filter_point_view AS
+    SELECT * FROM qual_filter_point WHERE time < 5;
+
+SELECT * FROM qual_filter_point_view WHERE time = 7;
+EXPLAIN (costs off) SELECT * FROM qual_filter_point_view WHERE time = 7;
+SELECT * FROM qual_filter_point WHERE time < 5 AND time = ANY(ARRAY[7]);
+SELECT * FROM qual_filter_point WHERE time > 7 AND time = 7;
+SELECT * FROM qual_filter_point WHERE time = ALL(ARRAY[3, 4]);
+EXPLAIN (costs off) SELECT * FROM qual_filter_point WHERE time = ALL(ARRAY[3, 4]);
+SELECT * FROM qual_filter_point WHERE time >= 3 AND time = 3;
+
+BEGIN;
+DELETE FROM qual_filter_point WHERE time < 5 AND time = 7;
+SELECT count(*) FROM qual_filter_point;
+ROLLBACK;
+
+SET timescaledb.enable_qual_filtering = off;
+SELECT * FROM qual_filter_point_view WHERE time = 7;
+SELECT * FROM qual_filter_point WHERE time = ALL(ARRAY[3, 4]);
+SELECT * FROM qual_filter_point WHERE time >= 3 AND time = 3;
+RESET timescaledb.enable_qual_filtering;
+
+DROP VIEW qual_filter_point_view;
+DROP TABLE qual_filter_point;
