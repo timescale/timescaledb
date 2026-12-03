@@ -261,10 +261,17 @@ ORDER BY user_view_name;
 -- SELECT INTO is a utility statement and must be rejected
 SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT 1 INTO t $$);
 
--- Missing SELECT permission on the hypertable must be an error, not a crash
+-- Missing SELECT permission on the hypertable must be an error, not a crash.
+-- Discard caches during the call so the error is raised after the hypertable
+-- cache was invalidated. Only builds with assertions allow this, other builds
+-- run the query with normal caching.
+SELECT set_config('debug_discard_caches',
+                  CASE WHEN max_val::int > 0 THEN '1' ELSE '0' END, false) IS NOT NULL AS discard_caches
+FROM pg_settings WHERE name = 'debug_discard_caches';
 SET ROLE :ROLE_DEFAULT_PERM_USER_2;
 SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT time_bucket('4 hour', time), avg(value) FROM timestamptz_ht GROUP BY 1 $$);
 RESET ROLE;
+RESET debug_discard_caches;
 
 -- Partial view redefined without GROUP BY must be an error, not a crash
 SET ROLE :ROLE_DEFAULT_PERM_USER_2;
