@@ -204,11 +204,16 @@ ts_chunk_tuple_routing_find_chunk(ChunkTupleRouting *ctr, Point *point)
 			}
 		}
 
-		cis = ts_chunk_insert_state_create(chunk->fd.relid, ctr);
+		/* Insert state creation can run user code that evicts the cached chunk */
+		Oid chunk_relid = chunk->fd.relid;
+		Hypercube *cube = ts_hypercube_copy(chunk->cube);
+		chunk = NULL;
+
+		cis = ts_chunk_insert_state_create(chunk_relid, ctr);
 		cis->needs_partial = needs_partial;
 		cis->created_compressed_chunk = created_compressed_chunk;
 		ts_subspace_store_add(ctr->subspace,
-							  chunk->cube,
+							  cube,
 							  cis,
 							  ctr->single_chunk_insert ? destroy_chunk_insert_state_single_chunk :
 														 destroy_chunk_insert_state);
