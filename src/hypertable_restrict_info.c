@@ -465,6 +465,11 @@ hypertable_restrict_info_add_expr(HypertableRestrictInfo *hri, PlannerInfo *root
 	bool is_array = OidIsValid(const_element_type);
 	if (is_array)
 	{
+		/* ALL over an array with NULL is never true, so NULLs cannot be skipped */
+		if (!use_or && array_contains_nulls(DatumGetArrayTypeP(c->constvalue)))
+		{
+			return false;
+		}
 		consttype = const_element_type;
 	}
 

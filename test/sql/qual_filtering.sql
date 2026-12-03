@@ -202,3 +202,20 @@ RESET timescaledb.enable_qual_filtering;
 
 DROP VIEW qual_filter_point_view;
 DROP TABLE qual_filter_point;
+
+-- ALL over an array with NULL is never true
+CREATE TABLE qual_filter_null(time int NOT NULL, value int);
+SELECT create_hypertable('qual_filter_null', 'time', chunk_time_interval => 1);
+INSERT INTO qual_filter_null SELECT t, t FROM generate_series(1, 10) t;
+
+SELECT * FROM qual_filter_null WHERE time = ALL(ARRAY[3, NULL]);
+SELECT * FROM qual_filter_null WHERE time < ALL(ARRAY[3, NULL]);
+SELECT * FROM qual_filter_null WHERE time = ANY(ARRAY[3, NULL]);
+
+SET timescaledb.enable_qual_filtering = off;
+SELECT * FROM qual_filter_null WHERE time = ALL(ARRAY[3, NULL]);
+SELECT * FROM qual_filter_null WHERE time < ALL(ARRAY[3, NULL]);
+SELECT * FROM qual_filter_null WHERE time = ANY(ARRAY[3, NULL]);
+RESET timescaledb.enable_qual_filtering;
+
+DROP TABLE qual_filter_null;
