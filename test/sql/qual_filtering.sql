@@ -238,3 +238,36 @@ RESET timescaledb.enable_qual_filtering;
 
 DROP TABLE qual_filter_func;
 DROP FUNCTION qual_filter_div10(int);
+
+-- UUIDv7 time dimension: the time range keeps only the millisecond part.
+-- The first UUID millisecond is the start of a chunk.
+CREATE TABLE qual_filter_uuid(id uuid NOT NULL, value int);
+SELECT create_hypertable('qual_filter_uuid', 'id', chunk_time_interval => interval '1 day');
+INSERT INTO qual_filter_uuid VALUES
+    ('0194244f-d800-7000-8000-000000000001', 1),
+    ('0194244f-d800-7000-8000-000000000009', 2),
+    ('0194244f-d801-7000-8000-000000000000', 3);
+
+SET enable_indexscan = off;
+SET enable_bitmapscan = off;
+SELECT * FROM qual_filter_uuid WHERE id >= '0194244f-d800-7000-8000-000000000005' ORDER BY value;
+SELECT * FROM qual_filter_uuid WHERE id = '0194244f-d800-7000-8000-000000000005';
+
+SET timescaledb.enable_qual_filtering = off;
+SELECT * FROM qual_filter_uuid WHERE id >= '0194244f-d800-7000-8000-000000000005' ORDER BY value;
+SELECT * FROM qual_filter_uuid WHERE id = '0194244f-d800-7000-8000-000000000005';
+RESET timescaledb.enable_qual_filtering;
+
+-- Same with a domain over uuid
+CREATE DOMAIN public.uuid AS pg_catalog.uuid;
+ALTER TABLE qual_filter_uuid ALTER COLUMN id TYPE public.uuid;
+SELECT * FROM qual_filter_uuid WHERE id >= '0194244f-d800-7000-8000-000000000005' ORDER BY value;
+
+SET timescaledb.enable_qual_filtering = off;
+SELECT * FROM qual_filter_uuid WHERE id >= '0194244f-d800-7000-8000-000000000005' ORDER BY value;
+RESET timescaledb.enable_qual_filtering;
+RESET enable_indexscan;
+RESET enable_bitmapscan;
+
+DROP TABLE qual_filter_uuid;
+DROP DOMAIN public.uuid;
