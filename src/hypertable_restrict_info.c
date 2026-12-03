@@ -585,8 +585,11 @@ hypertable_restrict_info_add_expr(HypertableRestrictInfo *hri, PlannerInfo *root
 															  strategy,
 															  dimvalues);
 
-		/* A bound on the partitioning function result does not imply the clause */
-		if (dri->dimension->partitioning != NULL)
+		/*
+		 * A bound on the partitioning function result does not imply the clause.
+		 * Neither does a bound on a UUID, which keeps only its millisecond time.
+		 */
+		if (dri->dimension->partitioning != NULL || getBaseType(columntype) == UUIDOID)
 		{
 			proven_true_by_hri = false;
 		}
