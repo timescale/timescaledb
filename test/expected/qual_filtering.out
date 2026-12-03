@@ -343,3 +343,42 @@ SELECT * FROM qual_filter_null WHERE time = ANY(ARRAY[3, NULL]);
 
 RESET timescaledb.enable_qual_filtering;
 DROP TABLE qual_filter_null;
+-- Time dimension with a partitioning function that maps several values to one
+CREATE FUNCTION qual_filter_div10(i int) RETURNS int
+    LANGUAGE sql IMMUTABLE AS 'SELECT i / 10';
+CREATE TABLE qual_filter_func(time int NOT NULL, value int);
+SELECT create_hypertable('qual_filter_func',
+    by_range('time', 1, partition_func => 'qual_filter_div10'));
+ create_hypertable 
+-------------------
+ (9,t)
+
+INSERT INTO qual_filter_func SELECT t, t FROM generate_series(1, 30) t;
+SELECT * FROM qual_filter_func WHERE time = 15;
+ time | value 
+------+-------
+   15 |    15
+
+SELECT * FROM qual_filter_func WHERE time >= 10 AND time <= 12;
+ time | value 
+------+-------
+   10 |    10
+   11 |    11
+   12 |    12
+
+SET timescaledb.enable_qual_filtering = off;
+SELECT * FROM qual_filter_func WHERE time = 15;
+ time | value 
+------+-------
+   15 |    15
+
+SELECT * FROM qual_filter_func WHERE time >= 10 AND time <= 12;
+ time | value 
+------+-------
+   10 |    10
+   11 |    11
+   12 |    12
+
+RESET timescaledb.enable_qual_filtering;
+DROP TABLE qual_filter_func;
+DROP FUNCTION qual_filter_div10(int);

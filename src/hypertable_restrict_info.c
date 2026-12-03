@@ -584,6 +584,12 @@ hypertable_restrict_info_add_expr(HypertableRestrictInfo *hri, PlannerInfo *root
 		proven_true_by_hri = dimension_restrict_info_open_add((DimensionRestrictInfoOpen *) dri,
 															  strategy,
 															  dimvalues);
+
+		/* A bound on the partitioning function result does not imply the clause */
+		if (dri->dimension->partitioning != NULL)
+		{
+			proven_true_by_hri = false;
+		}
 	}
 
 	if (proven_true_by_hri)
