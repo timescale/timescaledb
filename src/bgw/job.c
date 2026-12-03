@@ -153,6 +153,11 @@ ts_bgw_job_run_config_check(Oid check, int32 job_id, Oid owner, Jsonb *config)
 				 errhint("Use a FUNCTION instead")));
 	}
 
+	if (ts_bgw_job_owner_is_blocked(owner))
+	{
+		ts_bgw_job_owner_blocked_error(owner);
+	}
+
 	TSSecurityContext sctx;
 	ts_security_context_enter(owner, 0, &sctx);
 
@@ -708,6 +713,33 @@ ts_bgw_job_delete_by_id(int32 job_id)
 	return result;
 }
 
+/* The config check only needs to run when the config or the check function changes */
+static bool
+job_config_check_needed(TupleInfo *ti, BgwJob *updated_job)
+{
+	bool isnull;
+	Datum old_config = slot_getattr(ti->slot, Anum_bgw_job_config, &isnull);
+
+	if (isnull ||
+		!DatumGetBool(
+			DirectFunctionCall2(jsonb_eq, old_config, JsonbPGetDatum(updated_job->fd.config))))
+	{
+		return true;
+	}
+
+	Datum old_check_schema = slot_getattr(ti->slot, Anum_bgw_job_check_schema, &isnull);
+	if (isnull)
+	{
+		return strlen(NameStr(updated_job->fd.check_name)) > 0;
+	}
+
+	Datum old_check_name = slot_getattr(ti->slot, Anum_bgw_job_check_name, &isnull);
+	Assert(!isnull);
+
+	return namestrcmp(DatumGetName(old_check_schema), NameStr(updated_job->fd.check_schema)) != 0 ||
+		   namestrcmp(DatumGetName(old_check_name), NameStr(updated_job->fd.check_name)) != 0;
+}
+
 /* This function only updates the fields modifiable with alter_job. */
 static ScanTupleResult
 bgw_job_tuple_update_by_id(TupleInfo *ti, void *const data)
@@ -804,7 +836,10 @@ bgw_job_tuple_update_by_id(TupleInfo *ti, void *const data)
 
 	if (updated_job->fd.config)
 	{
-		job_config_check(updated_job, updated_job->fd.config);
+		if (job_config_check_needed(ti, updated_job))
+		{
+			job_config_check(updated_job, updated_job->fd.config);
+		}
 		values[AttrNumberGetAttrOffset(Anum_bgw_job_config)] =
 			JsonbPGetDatum(updated_job->fd.config);
 	}
