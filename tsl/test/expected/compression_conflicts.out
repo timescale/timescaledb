@@ -1024,3 +1024,42 @@ INFO:  Using index scan with scan keys: index 1, heap 4, memory 2.
 INFO:  Number of compressed rows fetched from index: 1. Number of compressed rows filtered by heap filters: 0.
 RESET timescaledb.debug_compression_path_info;
 DROP TABLE nulls_not_distinct;
+-- GitHub issue #11216: NULL key in a segmentby column under NULLS NOT DISTINCT
+-- must use IS NULL when scanning compressed batches via a heap scan. With
+-- segmentby = 's, k' the segmentby index cannot be used for unique index
+-- (ts, k), so the null-column heap filter path is exercised.
+CREATE TABLE null_segby_conflict(ts int8 NOT NULL, s int, k text, v int);
+SELECT create_hypertable('null_segby_conflict', 'ts', chunk_time_interval => 1000000);
+         create_hypertable         
+-----------------------------------
+ (17,public,null_segby_conflict,t)
+
+CREATE UNIQUE INDEX ON null_segby_conflict (ts, k) NULLS NOT DISTINCT;
+INSERT INTO null_segby_conflict VALUES (10, 1, 'a', 1), (40, 1, NULL, 1), (50, 2, 'z', 1);
+ALTER TABLE null_segby_conflict SET (
+  timescaledb.compress,
+  timescaledb.compress_segmentby = 's, k',
+  timescaledb.compress_orderby = 'ts'
+);
+SELECT count(compress_chunk(c)) FROM show_chunks('null_segby_conflict') c;
+ count 
+-------
+     1
+
+-- existing key (40, NULL) must raise a unique violation
+\set ON_ERROR_STOP 0
+INSERT INTO null_segby_conflict VALUES (40, 1, NULL, 7);
+ERROR:  duplicate key value violates unique constraint "_hyper_17_20_chunk_null_segby_conflict_ts_k_idx"
+\set ON_ERROR_STOP 1
+SELECT ts, k, count(*) FROM null_segby_conflict GROUP BY 1, 2 HAVING count(*) > 1;
+ ts | k | count 
+----+---+-------
+
+-- key (10, NULL) does not exist: ON CONFLICT DO NOTHING must insert one row
+INSERT INTO null_segby_conflict VALUES (10, 1, NULL, 8) ON CONFLICT DO NOTHING;
+SELECT count(*) FROM null_segby_conflict WHERE ts = 10 AND k IS NULL;
+ count 
+-------
+     1
+
+DROP TABLE null_segby_conflict;
