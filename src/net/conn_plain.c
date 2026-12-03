@@ -282,6 +282,7 @@ static ConnOps plain_ops = {
 	.close = ts_plain_close,
 	.write = plain_write,
 	.read = plain_read,
+	.set_timeout = ts_plain_set_timeout,
 	.errmsg = ts_plain_errmsg,
 };
 
