@@ -463,7 +463,7 @@ initial_start => :'time_zero'::timestamptz) as job_id_int \gset
 -- rename the check function and then call alter_job to register the new name
 ALTER FUNCTION test_config_check_func RENAME TO renamed_func;
 select job_id, schedule_interval, config, check_config from alter_job(:job_id, check_config => 'renamed_func'::regproc, schedule_interval => '1 hour');
--- run alter again, should get a config check
+-- run alter again with the same config, no config check
 select job_id, schedule_interval, config, check_config from alter_job(:job_id, config => '{}');
 
 -- drop the registered check function, verify that alter_job will work and print a warning that
@@ -859,7 +859,7 @@ END
 $$;
 SELECT add_job('custom_func', '1h', config => '{}', check_config => 'check_caller') AS job_check_caller \gset
 \c :TEST_DBNAME :ROLE_SUPERUSER
-SELECT scheduled FROM alter_job(:job_check_caller, scheduled => false);
+SELECT config FROM alter_job(:job_check_caller, config => '{"a":1}', scheduled => false);
 SELECT caller FROM check_caller_log;
 SELECT delete_job(:job_check_caller);
 DROP TABLE check_caller_log;

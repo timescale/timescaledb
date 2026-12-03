@@ -752,9 +752,8 @@ NOTICE:  This message will get printed for both NULL and not NULL config
 --------+-------------------+--------+---------------------
    1008 | @ 1 hour          | {}     | public.renamed_func
 
--- run alter again, should get a config check
+-- run alter again with the same config, no config check
 select job_id, schedule_interval, config, check_config from alter_job(:job_id, config => '{}');
-NOTICE:  This message will get printed for both NULL and not NULL config
  job_id | schedule_interval | config |    check_config     
 --------+-------------------+--------+---------------------
    1008 | @ 1 hour          | {}     | public.renamed_func
@@ -783,7 +782,6 @@ NOTICE:  This message is a substitute of the previously printed one
    1008 | @ 1 hour          | {}     | public.substitute_check_func
 
 select job_id, schedule_interval, config, check_config from alter_job(:job_id, config => '{}');
-NOTICE:  This message is a substitute of the previously printed one
  job_id | schedule_interval | config |         check_config         
 --------+-------------------+--------+------------------------------
    1008 | @ 1 hour          | {}     | public.substitute_check_func
@@ -823,7 +821,6 @@ NOTICE:  This message will get printed for both NULL and not NULL config
 select job_id, schedule_interval, config, check_config from alter_job(:job_id_alter, check_config => 'test_config_check_func_0args');
 ERROR:  function or procedure public.test_config_check_func_0args(config jsonb) not found
 select job_id, schedule_interval, config, check_config from alter_job(:job_id_alter);
-NOTICE:  This message will get printed for both NULL and not NULL config
  job_id | schedule_interval | config |    check_config     
 --------+-------------------+--------+---------------------
    1010 | @ 5 secs          | {}     | public.renamed_func
@@ -1299,10 +1296,10 @@ END
 $$;
 SELECT add_job('custom_func', '1h', config => '{}', check_config => 'check_caller') AS job_check_caller \gset
 \c :TEST_DBNAME :ROLE_SUPERUSER
-SELECT scheduled FROM alter_job(:job_check_caller, scheduled => false);
- scheduled 
------------
- f
+SELECT config FROM alter_job(:job_check_caller, config => '{"a":1}', scheduled => false);
+  config  
+----------
+ {"a": 1}
 
 SELECT caller FROM check_caller_log;
       caller       
