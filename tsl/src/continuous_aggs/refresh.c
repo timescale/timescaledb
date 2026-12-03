@@ -594,6 +594,12 @@ continuous_agg_refresh_execute(const ContinuousAggMaterializationState *refresh,
 			 seqnum);
 	}
 
+	/* Park a granular refresh after it has seen its tracking rows. */
+	if (tenant_column != NULL)
+	{
+		DEBUG_WAITPOINT("cagg_granular_refresh_before_materialization");
+	}
+
 	continuous_agg_update_materialization(refresh->cagg_ht,
 										  &refresh->cagg,
 										  refresh->partial_view,
