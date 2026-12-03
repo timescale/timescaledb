@@ -317,7 +317,7 @@ BEGIN
       FROM pg_catalog.pg_proc p
       JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = _partitioning_func_schema AND p.proname = _partitioning_func
-        AND p.pronargs = 1 AND p.provolatile = 'i' AND p.prokind = 'f'
+        AND p.pronargs = 1 AND p.provolatile = 'i' AND p.prokind = 'f' AND NOT p.proretset
         AND (p.proargtypes[0] = _coltype OR p.proargtypes[0] = 'anyelement'::regtype)
         AND CASE WHEN _num_slices IS NOT NULL THEN
             p.prorettype = 'int4'::regtype
