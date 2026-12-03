@@ -965,7 +965,8 @@ gapfill_begin(CustomScanState *node, EState *estate, int eflags)
 	 * extract arguments and to align gapfill_start
 	 */
 	FuncExpr *func = list_nth(cscan->custom_private, GFP_GapfillFunc);
-	TupleDesc tupledesc = state->csstate.ss.ps.ps_ResultTupleSlot->tts_tupleDescriptor;
+	TupleDesc tupledesc = state->csstate.ss.ss_ScanTupleSlot->tts_tupleDescriptor;
+	TupleDesc result_desc = state->csstate.ss.ps.ps_ResultTupleSlot->tts_tupleDescriptor;
 	List *targetlist = copyObject(state->csstate.ss.ps.plan->targetlist);
 
 	state->gapfill_typid = func->funcresulttype;
@@ -980,7 +981,7 @@ gapfill_begin(CustomScanState *node, EState *estate, int eflags)
 	 */
 	state->pi = ExecBuildProjectionInfo(targetlist,
 										state->csstate.ss.ps.ps_ExprContext,
-										MakeSingleTupleTableSlot(tupledesc, &TTSOpsVirtual),
+										MakeSingleTupleTableSlot(result_desc, &TTSOpsVirtual),
 										&state->csstate.ss.ps,
 										NULL);
 
@@ -1219,6 +1220,10 @@ gapfill_state_gaptuple_create(GapFillState *state, int64 time)
 				slot->tts_isnull[i] = column.group->isnull;
 				break;
 			case NULL_COLUMN:
+			case LOCF_COLUMN:
+			case INTERPOLATE_COLUMN:
+				/* not computed yet, hide old values from lookup expressions */
+				slot->tts_values[i] = (Datum) 0;
 				slot->tts_isnull[i] = true;
 				break;
 			default:
@@ -1437,7 +1442,7 @@ gapfill_fetch_next_tuple(GapFillState *state)
 static void
 gapfill_state_initialize_columns(GapFillState *state, List *exec_tlist)
 {
-	TupleDesc tupledesc = state->csstate.ss.ps.ps_ResultTupleSlot->tts_tupleDescriptor;
+	TupleDesc tupledesc = state->csstate.ss.ss_ScanTupleSlot->tts_tupleDescriptor;
 	CustomScan *cscan = castNode(CustomScan, state->csstate.ss.ps.plan);
 	TargetEntry *tle;
 	Expr *expr;
@@ -1674,36 +1679,87 @@ gapfill_exec_expr(GapFillState *state, TupleTableSlot *ecxt_slot, Expr *expr, bo
 	return ExecEvalExprSwitchContext(exprstate, exprcontext, isnull);
 }
 
+typedef struct GapFillAdjustVarnosContext
+{
+	List *tlist;
+} GapFillAdjustVarnosContext;
+
+static Node *
+gapfill_adjust_varnos_mutator(Node *node, GapFillAdjustVarnosContext *context)
+{
+	if (node == NULL)
+	{
+		return NULL;
+	}
+
+	if (IsA(node, Var) && castNode(Var, node)->varlevelsup == 0)
+	{
+		Var *var = castNode(Var, node);
+		ListCell *lc;
+
+		/* map to the output column holding the same relation column */
+		foreach (lc, context->tlist)
+		{
+			TargetEntry *tle = lfirst_node(TargetEntry, lc);
+
+			if (IsA(tle->expr, Var))
+			{
+				Var *tlvar = castNode(Var, tle->expr);
+
+				if (tlvar->varno == var->varno && tlvar->varattno == var->varattno &&
+					tlvar->varlevelsup == 0)
+				{
+					Var *newvar = copyObject(var);
+					newvar->varattno = tle->resno;
+					return (Node *) newvar;
+				}
+			}
+		}
+
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("invalid lookup expression for gapfill"),
+				 errdetail("Lookup expressions can only reference columns that are output by "
+						   "the query.")));
+	}
+
+	/* map a subexpression that is computed from columns, others are NULL in gap tuples */
+	if (contain_var_clause(node))
+	{
+		ListCell *lc;
+
+		foreach (lc, context->tlist)
+		{
+			TargetEntry *tle = lfirst_node(TargetEntry, lc);
+
+			if (!IsA(tle->expr, Var) && equal(node, tle->expr))
+			{
+				return (Node *) makeVarFromTargetEntry(INDEX_VAR, tle);
+			}
+		}
+	}
+
+	return expression_tree_mutator(node, gapfill_adjust_varnos_mutator, context);
+}
+
 /*
- * Adjust attribute number of all Var nodes in an expression to have the
- * proper index into the gap filled tuple. This is necessary to make column
- * references in correlated subqueries in lookup queries work.
+ * Return a copy of a lookup expression with its Vars pointing into the gap filled tuple.
  */
 Expr *
 gapfill_adjust_varnos(GapFillState *state, Expr *expr)
 {
-	ListCell *lc_var, *lc_tle;
-	List *vars = pull_var_clause((Node *) expr, 0);
-	List *tlist = castNode(CustomScan, state->csstate.ss.ps.plan)->custom_scan_tlist;
+	GapFillAdjustVarnosContext context = {
+		.tlist = castNode(CustomScan, state->csstate.ss.ps.plan)->custom_scan_tlist,
+	};
 
-	foreach (lc_var, vars)
+	/* aggregates cannot be computed for gap tuples */
+	if (contain_agg_clause((Node *) expr))
 	{
-		Var *var = lfirst(lc_var);
-
-		foreach (lc_tle, tlist)
-		{
-			TargetEntry *tle = lfirst(lc_tle);
-
-			/*
-			 * subqueries in aggregate queries can only reference columns so
-			 * we only need to look for targetlist toplevel column references
-			 */
-			if (IsA(tle->expr, Var) && castNode(Var, tle->expr)->varattno == var->varattno)
-			{
-				var->varattno = tle->resno;
-				break;
-			}
-		}
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("invalid lookup expression for gapfill"),
+				 errdetail("Lookup expressions cannot contain aggregate functions.")));
 	}
-	return expr;
+
+	return (Expr *) gapfill_adjust_varnos_mutator((Node *) expr, &context);
 }

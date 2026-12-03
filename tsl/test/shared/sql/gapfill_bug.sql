@@ -367,3 +367,109 @@ SELECT time_bucket_gapfill('1 hour'::interval, t,
 FROM locf_nulls GROUP BY b ORDER BY b;
 
 DROP TABLE locf_nulls cascade;
+
+-- locf and interpolate lookups must reference columns of the gapfilled output
+CREATE TABLE gf_lookup(t timestamptz NOT NULL, d int PRIMARY KEY, s text, v text);
+CREATE TABLE gf_lookup2(d int PRIMARY KEY, w text);
+INSERT INTO gf_lookup VALUES ('2020-01-01 02:00', 1, 'one', 'x');
+INSERT INTO gf_lookup2 VALUES (1, 'other');
+
+-- lookup on an output group column
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       s, locf(max(v), s || '-prev') AS filled
+FROM gf_lookup GROUP BY b, s ORDER BY b;
+
+-- lookup on group expressions computed by the query
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       s || '-prev' AS g, locf(max(v), s || '-prev') AS filled
+FROM gf_lookup GROUP BY b, s || '-prev' ORDER BY b;
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       d + 1 AS g, interpolate(max(d), (t - interval '3 hour', d + 1)::record) AS filled
+FROM gf_lookup GROUP BY b, d + 1, t ORDER BY b;
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       gf_lookup.d, gf_lookup2.w || '-prev' AS g, locf(max(v), gf_lookup2.w || '-prev') AS filled
+FROM gf_lookup JOIN gf_lookup2 ON true GROUP BY b, gf_lookup.d, gf_lookup2.w || '-prev' ORDER BY b;
+
+-- lookup on a joined relation column that is in the output
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       gf_lookup.d, gf_lookup2.w, locf(max(v), gf_lookup2.w || '-prev') AS filled
+FROM gf_lookup JOIN gf_lookup2 ON true GROUP BY b, gf_lookup.d, gf_lookup2.w ORDER BY b;
+
+-- prepared lookup statement gives the same result on every execution
+SET plan_cache_mode TO force_generic_plan;
+PREPARE gf_lookup_prep AS
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       d, s, locf(max(v), (SELECT s || '-prev' FROM gf_lookup g2 WHERE g2.s = gf_lookup.s)) AS filled
+FROM gf_lookup GROUP BY b, d, s ORDER BY b;
+EXECUTE gf_lookup_prep;
+EXECUTE gf_lookup_prep;
+EXECUTE gf_lookup_prep;
+DEALLOCATE gf_lookup_prep;
+RESET plan_cache_mode;
+
+DROP TABLE gf_lookup;
+DROP TABLE gf_lookup2;
+
+-- lookup on a group column computed in a flattened subquery or view
+CREATE TABLE gf_lookup_sub(time timestamptz NOT NULL, device int, s text, PRIMARY KEY (device, time));
+INSERT INTO gf_lookup_sub VALUES ('2020-01-01 02:00', 1, 'a'), ('2020-01-01 02:00', 2, 'b');
+SELECT time_bucket_gapfill('1 hour', time, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b, sd,
+       locf(max(s), sd::text) AS v
+FROM (SELECT time, device + 0 AS sd, s FROM gf_lookup_sub) sub GROUP BY b, sd ORDER BY sd, b;
+CREATE VIEW gf_lookup_view AS SELECT time, device + 0 AS sd, s FROM gf_lookup_sub;
+SELECT time_bucket_gapfill('1 hour', time, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b, sd,
+       locf(max(s), 'prev-' || sd::text) AS v
+FROM gf_lookup_view GROUP BY b, sd ORDER BY sd, b;
+DROP VIEW gf_lookup_view;
+DROP TABLE gf_lookup_sub;
+
+-- lookup on a selected column that is functionally dependent on a group column
+CREATE TABLE gf_lookup_fd(t timestamptz NOT NULL, d int PRIMARY KEY, s text, v text);
+INSERT INTO gf_lookup_fd VALUES ('2020-01-01 02:00', 1, 'one', 'x');
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       d, s, locf(max(v), s || '-prev') AS filled
+FROM gf_lookup_fd GROUP BY b, d ORDER BY b;
+DROP TABLE gf_lookup_fd;
+
+-- lookup on a prepared statement parameter that is also an output column
+CREATE TABLE gf_lookup_param(t timestamptz NOT NULL, v float);
+INSERT INTO gf_lookup_param VALUES ('2020-01-01 02:00', 5);
+SET plan_cache_mode TO force_generic_plan;
+PREPARE gf_lookup_param_prep(float) AS
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       $1 AS dflt, locf(max(v), $1) AS filled
+FROM gf_lookup_param GROUP BY b ORDER BY b;
+EXECUTE gf_lookup_param_prep(42);
+DEALLOCATE gf_lookup_param_prep;
+RESET plan_cache_mode;
+DROP TABLE gf_lookup_param;
+
+-- lookup with an aggregate is rejected
+CREATE TABLE gf_lookup_agg(t timestamptz NOT NULL, d int, v int);
+INSERT INTO gf_lookup_agg VALUES ('2020-01-01 01:00', 1, 10);
+\set ON_ERROR_STOP 0
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       d, max(v) + d AS m, locf(max(v), max(v) + d) AS filled
+FROM gf_lookup_agg GROUP BY b, d ORDER BY b;
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       d, interpolate(max(v), (t, max(v))::record) AS filled
+FROM gf_lookup_agg GROUP BY b, d, t ORDER BY b;
+\set ON_ERROR_STOP 1
+DROP TABLE gf_lookup_agg;
+
+-- lookup on a column that is not in the output
+CREATE TABLE gf_lookup_hidden(t timestamptz NOT NULL, d int PRIMARY KEY, s text, v text);
+INSERT INTO gf_lookup_hidden VALUES ('2020-01-01 02:00', 1, 'one', 'x'), ('2020-01-01 01:00', 2, 'two', 'y');
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       d, locf(max(v), s || '-prev') AS filled
+FROM gf_lookup_hidden GROUP BY b, d ORDER BY d, b;
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       d, s || 'x' AS sx, locf(max(v), s) AS filled
+FROM gf_lookup_hidden GROUP BY b, d ORDER BY d, b;
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       d, locf(max(v), (SELECT h2.s FROM gf_lookup_hidden h2 WHERE h2.s = gf_lookup_hidden.s)) AS filled
+FROM gf_lookup_hidden GROUP BY b, d ORDER BY d, b;
+SELECT time_bucket_gapfill('1 hour', t, '2020-01-01 00:00'::timestamptz, '2020-01-01 03:00'::timestamptz) AS b,
+       d, interpolate(max(d), (t - interval '3 hour', length(s))::record) AS filled
+FROM gf_lookup_hidden GROUP BY b, d ORDER BY d, b;
+DROP TABLE gf_lookup_hidden;
