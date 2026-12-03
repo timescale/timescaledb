@@ -59,12 +59,6 @@ ts_stats_chunk_segment_reset(TsStatsChunkSegment *seg)
 }
 
 /*
- * Backend-local cache.  MyDatabaseId is fixed for a backend's lifetime, so
- * cached_segment is safe to reuse across calls.
- */
-static TsStatsChunkSegment *cached_segment = NULL;
-
-/*
  * The memory segments for each database are registered in a global handle
  * table, created by the loader. We cannot use the DSM registry
  * (GetNamedDSMSegment) here, because it pins the named segments forever and
@@ -78,7 +72,7 @@ static TsStatsChunkSegment *cached_segment = NULL;
  */
 
 static TsObservHandleEntry *
-ts_stats_chunk_find_free_entry(TsObservHandleTable *tbl)
+ts_stats_handle_find_free_entry(TsObservHandleTable *tbl)
 {
 	for (uint32 i = 0; i < tbl->max_entries; i++)
 	{
@@ -91,7 +85,7 @@ ts_stats_chunk_find_free_entry(TsObservHandleTable *tbl)
 }
 
 static TsObservHandleEntry *
-ts_stats_chunk_find_entry(TsObservHandleTable *tbl, Oid dboid, int segment_type)
+ts_stats_handle_find_entry(TsObservHandleTable *tbl, Oid dboid, int segment_type)
 {
 	for (uint32 i = 0; i < tbl->max_entries; i++)
 	{
@@ -104,7 +98,7 @@ ts_stats_chunk_find_entry(TsObservHandleTable *tbl, Oid dboid, int segment_type)
 }
 
 static void
-ts_stats_chunk_sweep_stale(TsObservHandleTable *tbl)
+ts_stats_handle_sweep_stale(TsObservHandleTable *tbl)
 {
 	Assert(IsTransactionState());
 
@@ -165,8 +159,8 @@ ts_stats_chunk_sweep_stale(TsObservHandleTable *tbl)
 	}
 }
 
-static TsStatsChunkSegment *
-ts_stats_chunk_create_segment(TsObservHandleTable *tbl)
+static void *
+ts_stats_segment_create(TsObservHandleTable *tbl, TsStatsSegmentDesc *desc)
 {
 	/*
 	 * A new segment is needed, which usually means that this backend
@@ -174,9 +168,9 @@ ts_stats_chunk_create_segment(TsObservHandleTable *tbl)
 	 * remove the segments of the databases that have been dropped, so that
 	 * they don't accumulate.
 	 */
-	ts_stats_chunk_sweep_stale(tbl);
+	ts_stats_handle_sweep_stale(tbl);
 
-	Size seg_size = ts_stats_chunk_segment_size((uint32) ts_guc_stats_max_chunks);
+	Size seg_size = desc->size_fn();
 
 	dsm_segment *local_seg = dsm_create(seg_size, 0);
 	if (local_seg == NULL)
@@ -188,13 +182,12 @@ ts_stats_chunk_create_segment(TsObservHandleTable *tbl)
 	dsm_pin_mapping(local_seg);
 	dsm_handle local_handle = dsm_segment_handle(local_seg);
 
-	TsStatsChunkSegment *obs = dsm_segment_address(local_seg);
-	ts_stats_chunk_init_segment(obs);
+	void *obs = dsm_segment_address(local_seg);
+	desc->init_fn(obs);
 
 	LWLockAcquire(&tbl->lock, LW_EXCLUSIVE);
 
-	TsObservHandleEntry *entry =
-		ts_stats_chunk_find_entry(tbl, MyDatabaseId, TS_STATS_TYPE_CHUNK_SEGMENT);
+	TsObservHandleEntry *entry = ts_stats_handle_find_entry(tbl, MyDatabaseId, desc->segment_type);
 	if (entry != NULL)
 	{
 		dsm_handle winner_handle = entry->handle;
@@ -212,7 +205,7 @@ ts_stats_chunk_create_segment(TsObservHandleTable *tbl)
 		return dsm_segment_address(winner_seg);
 	}
 
-	entry = ts_stats_chunk_find_free_entry(tbl);
+	entry = ts_stats_handle_find_free_entry(tbl);
 
 	/* Table full. */
 	if (entry == NULL)
@@ -221,8 +214,10 @@ ts_stats_chunk_create_segment(TsObservHandleTable *tbl)
 		dsm_unpin_segment(local_handle);
 		dsm_detach(local_seg);
 		elog(LOG,
-			 "ts_stats_chunk: handle table full, chunk statistics disabled "
+			 "%s: handle table full, %s disabled "
 			 "for database %u",
+			 desc->name,
+			 desc->description,
 			 MyDatabaseId);
 		return NULL;
 	}
@@ -230,31 +225,28 @@ ts_stats_chunk_create_segment(TsObservHandleTable *tbl)
 	/* Publish. */
 	entry->dboid = MyDatabaseId;
 	entry->handle = local_handle;
-	entry->segment_type = TS_STATS_TYPE_CHUNK_SEGMENT;
+	entry->segment_type = desc->segment_type;
 	LWLockRelease(&tbl->lock);
 	return obs;
 }
 
-TsStatsChunkSegment *
-ts_get_stats_chunk_segment(void)
+/*
+ * MyDatabaseId is fixed for a backend's lifetime, so the mapping cached in
+ * desc is safe to reuse across calls.
+ */
+void *
+ts_stats_segment_get(TsStatsSegmentDesc *desc)
 {
-	static bool rendezvous_checked = false;
+	if (likely(desc->cached != NULL))
+	{
+		return desc->cached;
+	}
 
-	if (!IS_STATS_CHUNKS_ENABLED())
+	if (desc->rendezvous_checked)
 	{
 		return NULL;
 	}
-
-	if (likely(cached_segment != NULL))
-	{
-		return cached_segment;
-	}
-
-	if (rendezvous_checked)
-	{
-		return NULL;
-	}
-	rendezvous_checked = true;
+	desc->rendezvous_checked = true;
 
 	TsObservHandleTable **rv =
 		(TsObservHandleTable **) find_rendezvous_variable("ts_stats_handles");
@@ -265,8 +257,7 @@ ts_get_stats_chunk_segment(void)
 	}
 
 	LWLockAcquire(&tbl->lock, LW_SHARED);
-	TsObservHandleEntry *entry =
-		ts_stats_chunk_find_entry(tbl, MyDatabaseId, TS_STATS_TYPE_CHUNK_SEGMENT);
+	TsObservHandleEntry *entry = ts_stats_handle_find_entry(tbl, MyDatabaseId, desc->segment_type);
 
 	if (entry != NULL)
 	{
@@ -283,15 +274,16 @@ ts_get_stats_chunk_segment(void)
 
 		if (seg != NULL)
 		{
-			cached_segment = dsm_segment_address(seg);
-			if (cached_segment->magic != TS_STATS_SHMEM_MAGIC)
+			desc->cached = dsm_segment_address(seg);
+			if (*(uint32 *) desc->cached != TS_STATS_SHMEM_MAGIC)
 			{
 				elog(WARNING,
-					 "ts_stats_chunk: segment for database %u has unexpected magic, disabling",
+					 "%s: segment for database %u has unexpected magic, disabling",
+					 desc->name,
 					 MyDatabaseId);
-				cached_segment = NULL;
+				desc->cached = NULL;
 			}
-			return cached_segment;
+			return desc->cached;
 		}
 	}
 	else
@@ -299,8 +291,35 @@ ts_get_stats_chunk_segment(void)
 		LWLockRelease(&tbl->lock);
 	}
 
-	cached_segment = ts_stats_chunk_create_segment(tbl);
-	return cached_segment;
+	desc->cached = ts_stats_segment_create(tbl, desc);
+	return desc->cached;
+}
+
+StaticAssertDecl(offsetof(TsStatsChunkSegment, magic) == 0, "magic must be the first field");
+
+static Size
+ts_stats_chunk_size_fn(void)
+{
+	return ts_stats_chunk_segment_size((uint32) ts_guc_stats_max_chunks);
+}
+
+static TsStatsSegmentDesc chunk_desc = {
+	.segment_type = TS_STATS_TYPE_CHUNK_SEGMENT,
+	.name = "ts_stats_chunk",
+	.description = "chunk statistics",
+	.size_fn = ts_stats_chunk_size_fn,
+	.init_fn = ts_stats_chunk_init_segment,
+};
+
+TsStatsChunkSegment *
+ts_get_stats_chunk_segment(void)
+{
+	if (!IS_STATS_CHUNKS_ENABLED())
+	{
+		return NULL;
+	}
+
+	return ts_stats_segment_get(&chunk_desc);
 }
 
 /*
