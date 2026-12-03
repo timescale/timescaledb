@@ -1852,10 +1852,16 @@ decompress_chunk_plan_walker(Plan *plan, EState *estate, struct decompress_chunk
 			predicates = list_union(((BitmapHeapScan *) plan)->bitmapqualorig, plan->qual);
 			needs_decompression = true;
 			break;
+		case T_TidScan:
+			predicates = list_union(((TidScan *) plan)->tidquals, plan->qual);
+			needs_decompression = true;
+			break;
+		case T_TidRangeScan:
+			predicates = list_union(((TidRangeScan *) plan)->tidrangequals, plan->qual);
+			needs_decompression = true;
+			break;
 		case T_SeqScan:
 		case T_SampleScan:
-		case T_TidScan:
-		case T_TidRangeScan:
 			predicates = list_copy(plan->qual);
 			needs_decompression = true;
 			break;
