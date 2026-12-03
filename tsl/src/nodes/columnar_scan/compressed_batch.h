@@ -58,6 +58,12 @@ typedef struct CompressedColumnValues
 	 */
 	union
 	{
+		/*
+		 * not yet decompressed: raw possibly-toasted compressed datum.
+		 * The corresponding DecompressionType is DT_Invalid.
+		 */
+		Datum compressed;
+
 		/* Scalar column storage. */
 		struct
 		{
