@@ -243,10 +243,17 @@ dimension_restrict_info_open_add(DimensionRestrictInfoOpen *dri, StrategyNumber 
 				}
 				break;
 			case BTEqualStrategyNumber:
-				dri->lower_bound = value;
-				dri->upper_bound = value;
-				dri->lower_strategy = BTGreaterEqualStrategyNumber;
-				dri->upper_strategy = BTLessEqualStrategyNumber;
+				/* Intersect with the existing bounds, never widen them */
+				if (dri->lower_strategy == InvalidStrategy || value > dri->lower_bound)
+				{
+					dri->lower_strategy = BTGreaterEqualStrategyNumber;
+					dri->lower_bound = value;
+				}
+				if (dri->upper_strategy == InvalidStrategy || value < dri->upper_bound)
+				{
+					dri->upper_strategy = BTLessEqualStrategyNumber;
+					dri->upper_bound = value;
+				}
 				restriction_added = true;
 				break;
 			default:
