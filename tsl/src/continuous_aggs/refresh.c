@@ -550,6 +550,7 @@ continuous_agg_refresh_execute(const ContinuousAggMaterializationState *refresh,
 	};
 	const Dimension *time_dim = hyperspace_get_open_dimension(refresh->cagg_ht->space, 0);
 	const char *tenant_column = NULL;
+	ArrayType *tenant_list = NULL;
 
 	Assert(time_dim != NULL);
 
@@ -559,6 +560,12 @@ continuous_agg_refresh_execute(const ContinuousAggMaterializationState *refresh,
 	 * one tracking row exists for that seqnum. Otherwise (including forced
 	 * refresh, which uses seqnum 0) re-materialize the whole range.
 	 *
+	 * The tenant list is read once here and bound to both the DELETE and the
+	 * INSERT. If each statement read the tracking rows itself, a concurrent
+	 * change to them in between (e.g. re-enabling granular refresh on the
+	 * hypertable deletes them all) would make the INSERT skip tenants the DELETE
+	 * removed.
+	 *
 	 * Only caggs configured for tenant tracking emit the DEBUG1 log recording
 	 * which path was taken (and, for a full refresh, why the granular path was not
 	 * used); regular cagg refreshes stay quiet.
@@ -567,11 +574,19 @@ continuous_agg_refresh_execute(const ContinuousAggMaterializationState *refresh,
 	{
 		const char *strategy;
 
+		if (seqnum != 0)
+		{
+			tenant_list = ts_cagg_tenant_tracking_get_tenant_list(refresh->raw_hypertable_id,
+																  seqnum,
+																  bucketed_refresh_window->start,
+																  bucketed_refresh_window->end);
+		}
+
 		if (seqnum == 0)
 		{
 			strategy = "full refresh (untracked invalidation, seqnum 0)";
 		}
-		else if (!ts_cagg_tenant_tracking_exists(refresh->raw_hypertable_id, seqnum))
+		else if (tenant_list == NULL)
 		{
 			strategy = "full refresh (no tenant tracking rows for this seqnum)";
 		}
@@ -602,9 +617,14 @@ continuous_agg_refresh_execute(const ContinuousAggMaterializationState *refresh,
 										  *bucketed_refresh_window,
 										  tenant_column,
 										  refresh->tenant_coltype,
-										  refresh->raw_hypertable_id,
-										  seqnum,
+										  tenant_list,
 										  refresh->mat_stats);
+
+	/* Freed per range, so a refresh over many ranges does not accumulate lists */
+	if (tenant_list != NULL)
+	{
+		pfree(tenant_list);
+	}
 }
 
 static void

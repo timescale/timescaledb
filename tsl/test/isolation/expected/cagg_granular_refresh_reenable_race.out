@@ -53,12 +53,13 @@ tracking_rows
             0
 
 step s2_commit: COMMIT;
-s1: NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Wed Jan 01 00:00:00 2020 UTC, Wed Jan 01 01:00:00 2020 UTC ], materialized 0 row(s), deleted 1 row(s), fully granular
+s1: NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Wed Jan 01 00:00:00 2020 UTC, Wed Jan 01 01:00:00 2020 UTC ], materialized 1 row(s), deleted 1 row(s), fully granular
 step s1_refresh: <... completed>
 step s1_check: 
     SELECT bucket, tenant_id, n, total FROM a_metrics_hourly ORDER BY tenant_id;
 
 bucket                      |tenant_id|n|total
 ----------------------------+---------+-+-----
+Wed Jan 01 00:00:00 2020 UTC|a        |2|  101
 Wed Jan 01 00:00:00 2020 UTC|b        |1|    1
 
