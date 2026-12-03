@@ -6,7 +6,7 @@
 
 #include "ts_stats_record.h"
 #include "ts_stats/ts_stats_defs.h"
-#include "ts_stats_segment.h"
+#include "ts_stats_chunk.h"
 
 #include <postgres.h>
 #include <miscadmin.h>
