@@ -808,8 +808,6 @@ ts_tablespace_show(PG_FUNCTION_ARGS)
 
 	if (SRF_IS_FIRSTCALL())
 	{
-		MemoryContext oldcontext;
-
 		if (!OidIsValid(hypertable_oid))
 		{
 			ereport(ERROR,
@@ -817,16 +815,14 @@ ts_tablespace_show(PG_FUNCTION_ARGS)
 		}
 
 		funcctx = SRF_FIRSTCALL_INIT();
-		oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
-		funcctx->user_fctx = ts_hypertable_cache_pin();
-		MemoryContextSwitchTo(oldcontext);
 	}
 
 	funcctx = SRF_PERCALL_SETUP();
-	hcache = funcctx->user_fctx;
-	ht = ts_hypertable_cache_get_entry(hcache, hypertable_oid, CACHE_FLAG_NONE);
 
+	/* Pin only within this call so no pin outlives it */
+	ht = ts_hypertable_cache_get_cache_and_entry(hypertable_oid, CACHE_FLAG_NONE, &hcache);
 	tspcs = ts_tablespace_scan(ht->fd.id);
+	ts_cache_release(&hcache);
 
 	if (NULL != tspcs && funcctx->call_cntr < (uint64) tspcs->num_tablespaces)
 	{
@@ -841,7 +837,6 @@ ts_tablespace_show(PG_FUNCTION_ARGS)
 	}
 	else
 	{
-		ts_cache_release(&hcache);
 		SRF_RETURN_DONE(funcctx);
 	}
 }
