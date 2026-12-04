@@ -8,7 +8,8 @@ set(TEST_FILES
     read_uncommitted_insert.spec
     repeatable_read_insert.spec
     serializable_insert_rollback.spec
-    serializable_insert.spec)
+    serializable_insert.spec
+    truncate_permissions.spec)
 
 file(REMOVE ${ISOLATION_TEST_SCHEDULE})
 
