@@ -923,6 +923,7 @@ ts_continuous_agg_set_schema_change_timestamp(int32 mat_hypertable_id, int64 thr
 			ts_catalog_update_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti), new_tuple);
 			heap_freetuple(new_tuple);
 		}
+		break;
 	}
 	ts_scan_iterator_close(&iterator);
 }
