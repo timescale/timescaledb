@@ -1292,6 +1292,13 @@ tsl_compressor_init(Relation in_rel, BulkWriter **bulk_writer, bool sort, int so
 					bool created_compressed_chunk)
 {
 	CompressionSettings *settings = ts_compression_settings_get(in_rel->rd_id);
+	if (settings == NULL || !OidIsValid(settings->fd.compress_relid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("columnstore settings not found for chunk \"%s\"",
+						RelationGetRelationName(in_rel))));
+	}
 	Relation out_rel = table_open(settings->fd.compress_relid, RowExclusiveLock);
 	RowCompressor *compressor = palloc0(sizeof(RowCompressor));
 	row_compressor_init(compressor, settings, RelationGetDescr(in_rel), RelationGetDescr(out_rel));
