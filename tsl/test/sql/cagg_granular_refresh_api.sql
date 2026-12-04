@@ -365,6 +365,52 @@ ALTER MATERIALIZED VIEW readings_by_location SET (timescaledb.enable_granular_re
 
 DROP MATERIALIZED VIEW readings_by_location;
 
+-- Error: grouping by an expression over the granular refresh column, aliased to
+-- the column's name, is not grouping by the column itself.
+CREATE MATERIALIZED VIEW readings_by_sensor_expr
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', time) AS bucket, abs(sensor_id) AS sensor_id, avg(temp) AS avg_temp
+FROM readings
+GROUP BY bucket, abs(sensor_id)
+WITH NO DATA;
+
+\set ON_ERROR_STOP 0
+ALTER MATERIALIZED VIEW readings_by_sensor_expr SET (timescaledb.enable_granular_refresh = true);
+\set ON_ERROR_STOP 1
+:GRE 'readings_by_sensor_expr';
+
+DROP MATERIALIZED VIEW readings_by_sensor_expr;
+
+-- Error: another hypertable column aliased to the granular refresh column's name.
+CREATE MATERIALIZED VIEW readings_by_location_alias
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', time) AS bucket, location AS sensor_id, avg(temp) AS avg_temp
+FROM readings
+GROUP BY bucket, location
+WITH NO DATA;
+
+\set ON_ERROR_STOP 0
+ALTER MATERIALIZED VIEW readings_by_location_alias SET (timescaledb.enable_granular_refresh = true);
+\set ON_ERROR_STOP 1
+:GRE 'readings_by_location_alias';
+
+DROP MATERIALIZED VIEW readings_by_location_alias;
+
+-- Error: whole-row reference aliased to the granular refresh column's name.
+CREATE MATERIALIZED VIEW readings_by_row
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', time) AS bucket, readings AS sensor_id, avg(temp) AS avg_temp
+FROM readings
+GROUP BY bucket, readings
+WITH NO DATA;
+
+\set ON_ERROR_STOP 0
+ALTER MATERIALIZED VIEW readings_by_row SET (timescaledb.enable_granular_refresh = true);
+\set ON_ERROR_STOP 1
+:GRE 'readings_by_row';
+
+DROP MATERIALIZED VIEW readings_by_row;
+
 -- Error: system column aliased to the granular refresh column's name.
 CREATE MATERIALIZED VIEW readings_by_sys_col
 WITH (timescaledb.continuous) AS
@@ -379,6 +425,54 @@ ALTER MATERIALIZED VIEW readings_by_sys_col SET (timescaledb.enable_granular_ref
 :GRE 'readings_by_sys_col';
 
 DROP MATERIALIZED VIEW readings_by_sys_col;
+
+-- Joins: the grouping column must come from the hypertable, not the joined table.
+CREATE TABLE sensor_info (sensor_id bigint PRIMARY KEY, location text);
+
+-- Error: column of the joined table with the granular refresh column's name.
+CREATE MATERIALIZED VIEW readings_join_info
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', r.time) AS bucket, s.sensor_id, avg(r.temp) AS avg_temp
+FROM readings r JOIN sensor_info s ON r.location = s.location
+GROUP BY bucket, s.sensor_id
+WITH NO DATA;
+
+\set ON_ERROR_STOP 0
+ALTER MATERIALIZED VIEW readings_join_info SET (timescaledb.enable_granular_refresh = true);
+\set ON_ERROR_STOP 1
+:GRE 'readings_join_info';
+
+DROP MATERIALIZED VIEW readings_join_info;
+
+-- Error: the merged USING column needs a cast of the hypertable column
+-- (integer to bigint), so it is a join output column, not the hypertable column.
+CREATE MATERIALIZED VIEW readings_join_using
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', time) AS bucket, sensor_id, avg(temp) AS avg_temp
+FROM readings LEFT JOIN sensor_info USING (sensor_id)
+GROUP BY bucket, sensor_id
+WITH NO DATA;
+
+\set ON_ERROR_STOP 0
+ALTER MATERIALIZED VIEW readings_join_using SET (timescaledb.enable_granular_refresh = true);
+\set ON_ERROR_STOP 1
+:GRE 'readings_join_using';
+
+DROP MATERIALIZED VIEW readings_join_using;
+
+-- The hypertable column of the join is accepted.
+CREATE MATERIALIZED VIEW readings_join_raw
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', r.time) AS bucket, r.sensor_id, avg(r.temp) AS avg_temp
+FROM readings r JOIN sensor_info s ON r.location = s.location
+GROUP BY bucket, r.sensor_id
+WITH NO DATA;
+
+ALTER MATERIALIZED VIEW readings_join_raw SET (timescaledb.enable_granular_refresh = true);
+:GRE 'readings_join_raw';
+
+DROP MATERIALIZED VIEW readings_join_raw;
+DROP TABLE sensor_info;
 DROP TABLE readings;
 
 -- Error: only one cagg per hypertable can enable granular refresh
