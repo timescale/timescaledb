@@ -521,6 +521,8 @@ chunk_detach(PG_FUNCTION_ARGS)
 				 errmsg("hypertable not found for the chunk")));
 	}
 
+	ts_check_relation_owner(ht_rel, false);
+
 	/* Take the same locks taken by PostgreSQL partitioning to be consistent */
 	LockRelationOid(ht_rel, ShareUpdateExclusiveLock);
 	LockRelationOid(chunk_relid, AccessExclusiveLock);
@@ -604,6 +606,28 @@ chunk_attach(PG_FUNCTION_ARGS)
 	}
 
 	DEBUG_WAITPOINT("chunk_attach_before_lock");
+
+	/* Reject non-hypertables before locking them */
+	const char *ht_name = get_rel_name(ht_relid);
+	if (ht_name == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_TABLE),
+				 errmsg("relation with OID %u does not exist", ht_relid)));
+	}
+
+	if (!ts_is_hypertable(ht_relid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_TS_HYPERTABLE_NOT_EXIST),
+				 errmsg("table \"%s\" is not a hypertable", ht_name)));
+	}
+
+	/* Check privileges before locking, and again after the relations are locked */
+	validate_and_check_privileges_for_creating_chunk(ht_relid,
+													 chunk_relid,
+													 slices,
+													 /* for_attach_chunk = */ true);
 
 	/* Take the same locks taken by PostgreSQL partitioning to be consistent */
 	LockRelationOid(ht_relid, ShareUpdateExclusiveLock);
