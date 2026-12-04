@@ -8,7 +8,10 @@
 #include <access/htup_details.h>
 #include <access/table.h>
 #include <access/xact.h>
+#include <catalog/pg_type.h>
+#include <utils/array.h>
 #include <utils/rel.h>
+#include <utils/snapmgr.h>
 
 #include "debug_assert.h"
 #include "scan_iterator.h"
@@ -184,13 +187,21 @@ ts_cagg_tenant_tracking_insert_end(CaggTenantTrackingInserter *inserter)
 	pfree(inserter);
 }
 
-TSDLLEXPORT bool
-ts_cagg_tenant_tracking_exists(int32 hypertable_id, int32 seqnum)
+TSDLLEXPORT ArrayType *
+ts_cagg_tenant_tracking_get_tenant_list(int32 hypertable_id, int32 seqnum, int64 start, int64 end)
 {
 	bool found = false;
+	ArrayBuildState *astate = NULL;
 	ScanIterator iterator = ts_scan_iterator_create(CONTINUOUS_AGGS_TENANT_TRACKING,
 													AccessShareLock,
 													CurrentMemoryContext);
+
+	/*
+	 * One MVCC snapshot for the whole scan. A seqnum's rows are inserted and
+	 * deleted in one transaction, so the scan sees all of them or none.
+	 */
+	Snapshot snapshot = RegisterSnapshot(GetTransactionSnapshot());
+	iterator.ctx.snapshot = snapshot;
 
 	iterator.ctx.index = catalog_get_index(ts_catalog_get(),
 										   CONTINUOUS_AGGS_TENANT_TRACKING,
@@ -208,15 +219,42 @@ ts_cagg_tenant_tracking_exists(int32 hypertable_id, int32 seqnum)
 
 	ts_scanner_foreach(&iterator)
 	{
-		/* Any tracking row for this seqnum means refresh recorded tenant info
-		 * during the last flush. An invalid generation writes no rows,
-		 * so its seqnum has none and the refresh falls back to the full log. */
+		TupleInfo *ti = ts_scan_iterator_tuple_info(&iterator);
+		bool min_isnull, max_isnull, tenant_isnull;
+		int64 min_ts =
+			DatumGetInt64(slot_getattr(ti->slot,
+									   Anum_continuous_aggs_tenant_tracking_min_timestamp,
+									   &min_isnull));
+		int64 max_ts =
+			DatumGetInt64(slot_getattr(ti->slot,
+									   Anum_continuous_aggs_tenant_tracking_max_timestamp,
+									   &max_isnull));
+		Datum tenant =
+			slot_getattr(ti->slot, Anum_continuous_aggs_tenant_tracking_tenant_id, &tenant_isnull);
+
+		Assert(!min_isnull && !max_isnull);
 		found = true;
-		break;
+
+		if (min_ts < end && max_ts >= start)
+		{
+			/* Detoasts and copies the value into CurrentMemoryContext */
+			astate = accumArrayResult(astate, tenant, tenant_isnull, TEXTOID, CurrentMemoryContext);
+		}
 	}
 	ts_scan_iterator_close(&iterator);
+	UnregisterSnapshot(snapshot);
 
-	return found;
+	if (!found)
+	{
+		return NULL;
+	}
+
+	if (astate == NULL)
+	{
+		return construct_empty_array(TEXTOID);
+	}
+
+	return DatumGetArrayTypeP(makeArrayResult(astate, CurrentMemoryContext));
 }
 
 /* Delete all tracking rows for a hypertable. */
