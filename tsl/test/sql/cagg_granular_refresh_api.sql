@@ -52,6 +52,13 @@ ALTER TABLE metrics SET (
     timescaledb.cagg_granular_refresh_start_offset = '2 months 30 days',
     timescaledb.cagg_granular_refresh_end_offset = '5 days'
 );
+-- Error: system columns are not user columns, so they are reported as not existing.
+ALTER TABLE metrics SET (
+    timescaledb.cagg_enable_granular_refresh = true,
+    timescaledb.cagg_granular_refresh_column = 'tableoid',
+    timescaledb.cagg_granular_refresh_start_offset = '2 months 30 days',
+    timescaledb.cagg_granular_refresh_end_offset = '5 days'
+);
 -- Error: column type is not supported (must be timestamp, date, integer, UUID
 -- or a string type).
 ALTER TABLE metrics SET (
@@ -357,6 +364,21 @@ ALTER MATERIALIZED VIEW readings_by_location SET (timescaledb.enable_granular_re
 :GRE 'readings_by_location';
 
 DROP MATERIALIZED VIEW readings_by_location;
+
+-- Error: system column aliased to the granular refresh column's name.
+CREATE MATERIALIZED VIEW readings_by_sys_col
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', time) AS bucket, tableoid AS sensor_id, avg(temp) AS avg_temp
+FROM readings
+GROUP BY bucket, tableoid
+WITH NO DATA;
+
+\set ON_ERROR_STOP 0
+ALTER MATERIALIZED VIEW readings_by_sys_col SET (timescaledb.enable_granular_refresh = true);
+\set ON_ERROR_STOP 1
+:GRE 'readings_by_sys_col';
+
+DROP MATERIALIZED VIEW readings_by_sys_col;
 DROP TABLE readings;
 
 -- Error: only one cagg per hypertable can enable granular refresh
