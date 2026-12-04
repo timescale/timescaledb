@@ -1268,9 +1268,11 @@ DROP TABLE test_reset_timestamptz;
 -- Invalid interval should fail
 \set ON_ERROR_STOP 0
 SET timescaledb.default_chunk_time_interval = 'not_an_interval';
-ERROR:  invalid input syntax for type interval: "not_an_interval"
+ERROR:  invalid value for parameter "timescaledb.default_chunk_time_interval": "not_an_interval"
+DETAIL:  The default chunk interval must be a valid INTERVAL.
 SET timescaledb.default_chunk_time_interval = '123abc';
-ERROR:  invalid input syntax for type interval: "123abc"
+ERROR:  invalid value for parameter "timescaledb.default_chunk_time_interval": "123abc"
+DETAIL:  The default chunk interval must be a valid INTERVAL.
 \set ON_ERROR_STOP 1
 -- add_dimension does not use the GUC, keeps legacy behavior requiring explicit interval
 RESET timescaledb.default_chunk_time_interval;
