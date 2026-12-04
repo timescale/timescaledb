@@ -1,0 +1,76 @@
+Parsed test spec with 4 sessions
+
+starting permutation: s1_begin s1_lock_plain s2_truncate_plain s1_commit
+step s1_begin: BEGIN;
+step s1_lock_plain: LOCK TABLE truncate_perm_plain IN ACCESS SHARE MODE;
+step s2_truncate_plain: TRUNCATE truncate_perm_plain;
+ERROR:  permission denied for table truncate_perm_plain
+step s1_commit: COMMIT;
+
+starting permutation: s1_begin s1_lock_chunk s2_truncate_chunk s1_commit s1_count
+step s1_begin: BEGIN;
+step s1_lock_chunk: LOCK TABLE _timescaledb_internal.truncate_perm_chunk IN ACCESS SHARE MODE;
+step s2_truncate_chunk: TRUNCATE _timescaledb_internal.truncate_perm_chunk;
+ERROR:  permission denied for table truncate_perm_chunk
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) FROM truncate_perm_ht;
+count
+-----
+    1
+
+
+starting permutation: s1_begin s1_lock_hypertable s2_truncate_hypertable s1_commit s1_count
+step s1_begin: BEGIN;
+step s1_lock_hypertable: LOCK TABLE truncate_perm_ht IN ACCESS SHARE MODE;
+step s2_truncate_hypertable: TRUNCATE truncate_perm_ht;
+ERROR:  permission denied for table truncate_perm_ht
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) FROM truncate_perm_ht;
+count
+-----
+    1
+
+
+starting permutation: s1_begin s1_lock_view s2_truncate_view s1_commit
+step s1_begin: BEGIN;
+step s1_lock_view: LOCK TABLE truncate_perm_view IN ACCESS SHARE MODE;
+step s2_truncate_view: TRUNCATE truncate_perm_view;
+ERROR:  permission denied for view truncate_perm_view
+step s1_commit: COMMIT;
+
+starting permutation: s1_begin s1_lock_ts_catalog s2_truncate_ts_catalog s1_commit
+step s1_begin: BEGIN;
+step s1_lock_ts_catalog: LOCK TABLE _timescaledb_catalog.hypertable IN ACCESS SHARE MODE;
+step s2_truncate_ts_catalog: TRUNCATE _timescaledb_catalog.hypertable;
+ERROR:  permission denied for table hypertable
+step s1_commit: COMMIT;
+
+starting permutation: s1_begin s1_lock_pg_catalog s2_truncate_pg_catalog s1_commit
+step s1_begin: BEGIN;
+step s1_lock_pg_catalog: LOCK TABLE pg_catalog.pg_class IN ACCESS SHARE MODE;
+step s2_truncate_pg_catalog: TRUNCATE pg_catalog.pg_class;
+ERROR:  permission denied: "pg_class" is a system catalog
+step s1_commit: COMMIT;
+
+starting permutation: s1_begin s1_lock_pg_catalog s4_truncate_pg_catalog s1_commit
+step s1_begin: BEGIN;
+step s1_lock_pg_catalog: LOCK TABLE pg_catalog.pg_class IN ACCESS SHARE MODE;
+step s4_truncate_pg_catalog: TRUNCATE pg_catalog.pg_class;
+ERROR:  permission denied: "pg_class" is a system catalog
+step s1_commit: COMMIT;
+
+starting permutation: s3_truncate_chunk s1_count
+step s3_truncate_chunk: TRUNCATE _timescaledb_internal.truncate_perm_chunk;
+step s1_count: SELECT count(*) FROM truncate_perm_ht;
+count
+-----
+    0
+
+
+starting permutation: s3_truncate_hypertable s1_count
+step s3_truncate_hypertable: TRUNCATE truncate_perm_ht;
+step s1_count: SELECT count(*) FROM truncate_perm_ht;
+count
+-----
+    0
+

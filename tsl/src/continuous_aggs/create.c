@@ -851,6 +851,10 @@ tsl_process_continuous_agg_viewstmt(Node *node, const char *query_string, void *
 											  schema_name,
 											  stmt->into->rel->relname,
 											  true);
+
+	/* Dropping the CAgg later locks the source hypertable, so require the privileges for it */
+	ts_check_lock_privilege(timebucket_exprinfo.htoid, AccessExclusiveLock);
+
 	cagg_create(stmt, &viewstmt, (Query *) stmt->query, &timebucket_exprinfo, with_clause_options);
 
 	/* Insert the MIN of the time dimension type for the new watermark */
