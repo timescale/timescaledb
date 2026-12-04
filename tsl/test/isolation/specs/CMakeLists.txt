@@ -25,6 +25,7 @@ list(
   cagg_insert.spec
   cagg_multi_iso.spec
   cagg_truncate_permissions.spec
+  chunk_api_permissions.spec
   deadlock_drop_chunks_compress.spec
   deadlock_drop_index_vacuum.spec
   fk_hypertable_lock.spec
