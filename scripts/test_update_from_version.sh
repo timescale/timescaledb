@@ -19,8 +19,11 @@ UPDATE_MODE=${UPDATE_MODE:-direct}
 
 OUTPUT_DIR=${OUTPUT_DIR:-update_test/${FROM_VERSION}_to_${TO_VERSION}_${UPDATE_MODE}}
 PGDATA="${OUTPUT_DIR}/data"
-# Get an unused port to allow	for parallel execution
-PGHOST=localhost
+# The server only listens on a unix socket. TCP ports in the range used for
+# outgoing connections can be taken by the clients of tests running in
+# parallel. The port still has to be unique, since it names the socket file.
+UNIX_SOCKET_DIR=/tmp
+PGHOST=${UNIX_SOCKET_DIR}
 PGPORT=${PGPORT:-$(python -c 'import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1) ; s.bind(("", 0)); print(s.getsockname()[1]); s.close()')}
 PGDATABASE=postgres
 
@@ -111,12 +114,10 @@ mkdir -p "${OUTPUT_DIR}"
 rm -rf "${OUTPUT_DIR}/data"
 mkdir -p "${OUTPUT_DIR}/data"
 
-UNIX_SOCKET_DIR=/tmp
-
 initdb > "${OUTPUT_DIR}/initdb.log" 2>&1
 
 # Don't try to wrap the settings, pg_ctl can't handle newlines there.
-pg_ctl -l "${OUTPUT_DIR}/postgres.log" start -o "-c unix_socket_directories=${UNIX_SOCKET_DIR} -c timezone=GMT -c client_min_messages=warning -c port=${PGPORT} -c max_prepared_transactions=100 -c shared_preload_libraries=timescaledb -c timescaledb.telemetry_level=off -c timescaledb.enable_compression_ratio_warnings=off -c max_worker_processes=0 -c log_statement=all"
+pg_ctl -l "${OUTPUT_DIR}/postgres.log" start -o "-c listen_addresses= -c unix_socket_directories=${UNIX_SOCKET_DIR} -c timezone=GMT -c client_min_messages=warning -c port=${PGPORT} -c max_prepared_transactions=100 -c shared_preload_libraries=timescaledb -c timescaledb.telemetry_level=off -c timescaledb.enable_compression_ratio_warnings=off -c max_worker_processes=0 -c log_statement=all"
 
 pg_isready -t 30 > /dev/null
 
