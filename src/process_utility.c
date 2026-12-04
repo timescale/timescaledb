@@ -6080,8 +6080,7 @@ process_create_stmt(ProcessUtilityArgs *args)
 	ts_with_clause_filter(stmt->options, &hypertable_options, NULL, &pg_options);
 	stmt->options = pg_options;
 
-	create_table_info.hypertable = false;
-	create_table_info.with_clauses = NULL;
+	memset(&create_table_info, 0, sizeof(create_table_info));
 	/*
 	 * We can only convert the table into a hypertable after postgres has created
 	 * the initial table so we store the information passed in the WITH clause
@@ -6720,12 +6719,23 @@ timescaledb_ddl_command_start(PlannedStmt *pstmt, const char *query_string, bool
 	args.pstmt = copyObject(pstmt);
 	args.parsetree = args.pstmt->utilityStmt;
 
-	result = process_ddl_command_start(&args);
+	/* Keep CREATE TABLE options scoped to this statement, also for nested statements */
+	CreateTableInfo saved_create_table_info = create_table_info;
 
-	if (result == DDL_CONTINUE)
+	PG_TRY();
 	{
-		prev_ProcessUtility(&args);
+		result = process_ddl_command_start(&args);
+
+		if (result == DDL_CONTINUE)
+		{
+			prev_ProcessUtility(&args);
+		}
 	}
+	PG_FINALLY();
+	{
+		create_table_info = saved_create_table_info;
+	}
+	PG_END_TRY();
 }
 
 static void
