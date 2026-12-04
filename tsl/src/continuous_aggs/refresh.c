@@ -594,6 +594,12 @@ continuous_agg_refresh_execute(const ContinuousAggMaterializationState *refresh,
 			 seqnum);
 	}
 
+	/* Park a granular refresh after it has seen its tracking rows. */
+	if (tenant_column != NULL)
+	{
+		DEBUG_WAITPOINT("cagg_granular_refresh_before_materialization");
+	}
+
 	continuous_agg_update_materialization(refresh->cagg_ht,
 										  &refresh->cagg,
 										  refresh->partial_view,
@@ -1246,9 +1252,10 @@ refresh_window_needs_tenant_flush(const ContinuousAgg *cagg,
  * seqnum. With no tracking rows for that seqnum, the refresh falls back to the
  * full invalidation log.
  *
- * Runs under the per-cagg serialization lock (ts_lock_continuous_agg_tuple), so
- * the rows are persisted with a single batched insert to keep the lock hold
- * time short.
+ * The tracker is shared by all caggs on the hypertable, so flushes are
+ * serialized by a tuple lock on the hypertable's cagg settings row. The lock
+ * is held until the end of the transaction, so the rows are persisted with a
+ * single batched insert to keep the lock hold time short.
  * The generation is rotated and entries are flushed only once per
  * refresh call (i.e. if it is split into batches, we will do this only
  * once )
@@ -1259,8 +1266,22 @@ static bool
 flush_tenant_tracking(const ContinuousAgg *cagg)
 {
 	/* Tenants are tracked by the raw (user) hypertable that received the DML. */
-	TenantTracking *tracking = ts_tenant_tracker_lookup(cagg->data.raw_hypertable_id);
+	static const ScanTupLock tuplock = {
+		.lockmode = LockTupleExclusive,
+		.waitpolicy = LockWaitBlock,
+		.lockflags = TUPLE_LOCK_FLAG_FIND_LAST_VERSION,
+	};
+	FormData_hypertable_cagg_settings settings;
+	TenantTracking *tracking;
 	int64 late_window_start, late_window_end;
+
+	/* No settings row: granular refresh is no longer configured for the hypertable. */
+	if (!ts_hypertable_cagg_settings_get(cagg->data.raw_hypertable_id, &settings, &tuplock))
+	{
+		return false;
+	}
+
+	tracking = ts_tenant_tracker_lookup(cagg->data.raw_hypertable_id);
 
 	if (tracking == NULL)
 	{
@@ -1301,12 +1322,10 @@ process_cagg_invalidations_and_refresh_txn2(int mat_hypertable_id,
 	/* fetch cagg information again. settings could have changed .e.g. granular refresh */
 	ContinuousAgg *cagg = ts_continuous_agg_find_by_mat_hypertable_id(mat_hypertable_id, false);
 
-	/* Transaction 2, Step 1: decide whether to drain the tenant tracker once while we
-	 * hold the per-cagg serialization lock taken just above. The lock above ensures that
-	 * only 1 refresh will ever attempt to flush tracking entries.
-	 * NOTE: when we support multiple caggs with granular refresh, we have to modify the
-	 * locking. Not safe for 2 different caggs to attempt to flush entries for the SAME
-	 * hypertable.
+	/* Transaction 2, Step 1: decide whether to drain the tenant tracker once. The
+	 * per-cagg lock taken just above serializes refreshes of this cagg; the flush
+	 * itself takes a lock on the hypertable's cagg settings row, so refreshes of
+	 * different caggs on the same hypertable flush one at a time.
 	 */
 	/*
 	 * Only a cagg that has opted into granular refresh drains/flushes the shared
@@ -1321,11 +1340,6 @@ process_cagg_invalidations_and_refresh_txn2(int mat_hypertable_id,
 	 * per hypertable, so whichever cagg enables granular refresh next flushes
 	 * them under a single seqnum spanning the whole disabled window: this is safe
 	 * as we can only over-refresh tenants, never under-refresh
-	 *
-	 * The cagg tuple lock coordinates enable/disable DDL with refresh Txn2, but
-	 * only per cagg. With several granular caggs on one hypertable, a refresh of
-	 * cagg1 could flush the shared tracker while DDL disables cagg2.
-	 * NEEDS change when we support multiple caggs with granular refresh.
 	 */
 	if (cagg->data.granular_refresh_enabled && !execution->tenant_flush_decided)
 	{
@@ -1342,9 +1356,9 @@ process_cagg_invalidations_and_refresh_txn2(int mat_hypertable_id,
 	DEBUG_WAITPOINT("before_process_cagg_invalidations_for_refresh_lock");
 
 	/*
-	 * The per-cagg tuple lock is released here. DDL that enables/disables
-	 * granular refresh for a cagg waits on this lock, so a concurrent refresh
-	 * and cagg-granular-refresh-DDL coordinate on it.
+	 * The per-cagg tuple lock and the settings row lock are released here. DDL
+	 * that enables/disables granular refresh for a cagg waits on the cagg lock,
+	 * so a concurrent refresh and cagg-granular-refresh-DDL coordinate on it.
 	 */
 	SPI_commit_and_chain();
 
