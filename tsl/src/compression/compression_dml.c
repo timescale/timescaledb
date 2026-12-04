@@ -716,7 +716,7 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 		   get_rel_name(chunk_relid));
 	List *update_colnos = list_nth(mt->updateColnosLists, relinfo - mtstate->resultRelInfo);
 	Relation rel = relinfo->ri_RelationDesc;
-	Bitmapset *updated_columns = ExecGetUpdatedCols(relinfo, estate);
+	Bitmapset *updated_columns = ExecGetAllUpdatedCols(relinfo, estate);
 
 	if (bms_is_empty(updated_columns))
 	{
