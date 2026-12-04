@@ -68,6 +68,14 @@ ALTER TABLE metrics SET (
     timescaledb.cagg_granular_refresh_end_offset = '5 days'
 );
 ERROR:  column "does_not_exist" does not exist
+-- Error: system columns are not user columns, so they are reported as not existing.
+ALTER TABLE metrics SET (
+    timescaledb.cagg_enable_granular_refresh = true,
+    timescaledb.cagg_granular_refresh_column = 'tableoid',
+    timescaledb.cagg_granular_refresh_start_offset = '2 months 30 days',
+    timescaledb.cagg_granular_refresh_end_offset = '5 days'
+);
+ERROR:  column "tableoid" does not exist
 -- Error: column type is not supported (must be timestamp, date, integer, UUID
 -- or a string type).
 ALTER TABLE metrics SET (
@@ -476,13 +484,30 @@ ERROR:  granular refresh column "sensor_id" is not a grouping column of the cont
  readings_by_location | f
 
 DROP MATERIALIZED VIEW readings_by_location;
+-- Error: system column aliased to the granular refresh column's name.
+CREATE MATERIALIZED VIEW readings_by_sys_col
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', time) AS bucket, tableoid AS sensor_id, avg(temp) AS avg_temp
+FROM readings
+GROUP BY bucket, tableoid
+WITH NO DATA;
+\set ON_ERROR_STOP 0
+ALTER MATERIALIZED VIEW readings_by_sys_col SET (timescaledb.enable_granular_refresh = true);
+ERROR:  granular refresh column "sensor_id" is not a grouping column of the continuous aggregate
+\set ON_ERROR_STOP 1
+:GRE 'readings_by_sys_col';
+      view_name      | granular_refresh_enabled 
+---------------------+--------------------------
+ readings_by_sys_col | f
+
+DROP MATERIALIZED VIEW readings_by_sys_col;
 DROP TABLE readings;
 -- Error: only one cagg per hypertable can enable granular refresh
 CREATE TABLE devices (time timestamptz NOT NULL, device_id integer, value float8);
 SELECT create_hypertable('devices', 'time', chunk_time_interval => '1 day'::interval);
   create_hypertable   
 ----------------------
- (7,public,devices,t)
+ (8,public,devices,t)
 
 ALTER TABLE devices SET (
     timescaledb.cagg_enable_granular_refresh = true,
@@ -533,7 +558,7 @@ SELECT create_hypertable('events', 'time', chunk_time_interval => '1 day'::inter
 WARNING:  column type "timestamp without time zone" used for "event_time" does not follow best practices
   create_hypertable   
 ----------------------
- (10,public,events,t)
+ (11,public,events,t)
 
 \set ON_ERROR_STOP 0
 ALTER TABLE events SET (
@@ -559,7 +584,7 @@ SELECT create_hypertable('char_widths', 'time', chunk_time_interval => '1 day'::
 WARNING:  column type "character varying" used for "unpadded" does not follow best practices
      create_hypertable     
 ---------------------------
- (11,public,char_widths,t)
+ (12,public,char_widths,t)
 
 \set ON_ERROR_STOP 0
 ALTER TABLE char_widths SET (
@@ -590,7 +615,7 @@ SELECT create_hypertable('vc_width', 'time', chunk_time_interval => '1 day'::int
 WARNING:  column type "character varying" used for "sensor" does not follow best practices
    create_hypertable    
 ------------------------
- (12,public,vc_width,t)
+ (13,public,vc_width,t)
 
 ALTER TABLE vc_width SET (
     timescaledb.cagg_enable_granular_refresh = true,
@@ -624,7 +649,7 @@ CREATE TABLE meters (time timestamptz NOT NULL, meter_id integer, value float8);
 SELECT create_hypertable('meters', 'time', chunk_time_interval => '1 day'::interval);
   create_hypertable   
 ----------------------
- (13,public,meters,t)
+ (14,public,meters,t)
 
 -- Disabling when nothing is configured is a no-op, not an error.
 ALTER TABLE meters SET (timescaledb.cagg_enable_granular_refresh = false);
@@ -780,7 +805,7 @@ CREATE TABLE readings (time timestamptz NOT NULL, sensor_id integer, value float
 SELECT create_hypertable('readings', 'time', chunk_time_interval => '1 day'::interval);
    create_hypertable    
 ------------------------
- (15,public,readings,t)
+ (16,public,readings,t)
 
 ALTER TABLE readings SET (
     timescaledb.cagg_enable_granular_refresh = true,
@@ -843,7 +868,7 @@ SELECT count(*) FROM readings_hourly;
 BEGIN;
 DROP TABLE readings CASCADE;
 NOTICE:  drop cascades to 2 other objects
-NOTICE:  drop cascades to table _timescaledb_internal._hyper_16_2_chunk
+NOTICE:  drop cascades to table _timescaledb_internal._hyper_17_2_chunk
 ROLLBACK;
 :GRC 'readings';
  hypertable_schema | hypertable_name | granular_refresh_column | granular_refresh_start_offset | granular_refresh_end_offset 
@@ -859,5 +884,5 @@ SELECT count(*) FROM readings_hourly;
      4
 
 DROP MATERIALIZED VIEW readings_hourly;
-NOTICE:  drop cascades to table _timescaledb_internal._hyper_16_2_chunk
+NOTICE:  drop cascades to table _timescaledb_internal._hyper_17_2_chunk
 DROP TABLE readings;
