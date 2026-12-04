@@ -519,6 +519,13 @@ add_chunk_oid(Hypertable *ht, Oid chunk_relid, void *vargs)
 	char *schema_name = get_namespace_name(get_rel_namespace(chunk_relid));
 	char *table_name = get_rel_name(chunk_relid);
 
+	/* Chunk was dropped concurrently */
+	if (schema_name == NULL || table_name == NULL)
+	{
+		MemoryContextSwitchTo(per_chunk_mcxt);
+		return;
+	}
+
 	namestrcpy(&schema, schema_name);
 	namestrcpy(&table, table_name);
 
@@ -1062,6 +1069,12 @@ foreach_chunk(Hypertable *ht, process_chunk_t process_chunk, void *arg,
 	chunk_mcxt = AllocSetContextCreate(orig_mcxt, "foreach_chunk", ALLOCSET_DEFAULT_SIZES);
 	foreach (lc, chunks)
 	{
+		/* Skip chunks dropped concurrently since the children were listed */
+		if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(lfirst_oid(lc))))
+		{
+			continue;
+		}
+
 		MemoryContextSwitchTo(chunk_mcxt);
 		if (propagate_to_compressed)
 		{
@@ -2366,10 +2379,21 @@ reindex_chunk(Hypertable *ht, Oid chunk_relid, void *arg)
 	switch (stmt->kind)
 	{
 		case REINDEX_OBJECT_TABLE:
-			stmt->relation->relname = get_rel_name(chunk_relid);
-			stmt->relation->schemaname = get_namespace_name(get_rel_namespace(chunk_relid));
+		{
+			char *relname = get_rel_name(chunk_relid);
+			char *schemaname = get_namespace_name(get_rel_namespace(chunk_relid));
+
+			/* Chunk was dropped concurrently */
+			if (relname == NULL || schemaname == NULL)
+			{
+				break;
+			}
+
+			stmt->relation->relname = relname;
+			stmt->relation->schemaname = schemaname;
 			ExecReindex(NULL, stmt, false);
-			break;
+		}
+		break;
 		case REINDEX_OBJECT_INDEX:
 			/* Not supported, a.t.m. See note in process_reindex(). */
 			break;
