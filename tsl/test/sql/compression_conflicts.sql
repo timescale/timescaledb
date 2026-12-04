@@ -772,3 +772,42 @@ UPDATE comp_update_wholerow SET device = 'd2' WHERE device = 'd1';
 SELECT * FROM comp_update_wholerow ORDER BY time, device;
 DROP TABLE comp_update_wholerow;
 DROP FUNCTION comp_row_device;
+
+-- unique index on a stored generated column
+CREATE TABLE comp_update_generated(time int NOT NULL, device text, value int, g text GENERATED ALWAYS AS (upper(device)) STORED, UNIQUE(time, g));
+SELECT table_name FROM create_hypertable('comp_update_generated', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_update_generated(time, device, value) VALUES (1, 'd1', 1), (1, 'd2', 2);
+ALTER TABLE comp_update_generated SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_update_generated') c;
+UPDATE comp_update_generated SET value = 3 WHERE device = 'd1';
+\set ON_ERROR_STOP 0
+UPDATE comp_update_generated SET device = 'D2' WHERE device = 'd1';
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_update_generated ORDER BY time, device;
+DROP TABLE comp_update_generated;
+
+-- generated column in a unique index together with a segmentby column
+CREATE TABLE comp_update_generated(time int NOT NULL, device text, g text GENERATED ALWAYS AS (upper(device)) STORED, UNIQUE(time, device, g));
+SELECT table_name FROM create_hypertable('comp_update_generated', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_update_generated(time, device) VALUES (1, 'd1'), (1, 'd2'), (1, 'd3');
+ALTER TABLE comp_update_generated SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_update_generated') c;
+UPDATE comp_update_generated SET device = 'd4' WHERE device = 'd3';
+\set ON_ERROR_STOP 0
+UPDATE comp_update_generated SET device = 'd2' WHERE device = 'd1';
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_update_generated ORDER BY time, device;
+DROP TABLE comp_update_generated;
+
+-- partial unique index with a predicate on a stored generated column
+CREATE TABLE comp_update_generated(time int NOT NULL, device text, value int, g int GENERATED ALWAYS AS (value * 2) STORED);
+CREATE UNIQUE INDEX ON comp_update_generated (time) WHERE g > 10;
+SELECT table_name FROM create_hypertable('comp_update_generated', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_update_generated(time, device, value) VALUES (1, 'd1', 1), (1, 'd2', 6);
+ALTER TABLE comp_update_generated SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_update_generated') c;
+\set ON_ERROR_STOP 0
+UPDATE comp_update_generated SET value = 6 WHERE device = 'd1';
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_update_generated ORDER BY time, device;
+DROP TABLE comp_update_generated;

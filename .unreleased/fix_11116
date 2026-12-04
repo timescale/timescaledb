@@ -1,0 +1,1 @@
+Fixes: #11116 Fix missed unique violations in UPDATE on compressed chunks when a stored generated column in a unique index changes
