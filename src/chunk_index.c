@@ -510,6 +510,27 @@ ts_chunk_index_get_mappings(Hypertable *ht, Oid hypertable_indexrelid)
 	return mappings;
 }
 
+/*
+ * Return true if the index is usable, i.e. it is live, ready and valid.
+ */
+static bool
+chunk_index_is_usable(Oid indexoid)
+{
+	HeapTuple tuple = SearchSysCache1(INDEXRELID, ObjectIdGetDatum(indexoid));
+	bool usable;
+
+	if (!HeapTupleIsValid(tuple))
+	{
+		return false;
+	}
+
+	Form_pg_index idxform = (Form_pg_index) GETSTRUCT(tuple);
+	usable = idxform->indislive && idxform->indisready && idxform->indisvalid;
+	ReleaseSysCache(tuple);
+
+	return usable;
+}
+
 TSDLLEXPORT Oid
 ts_chunk_index_get_by_hypertable_indexrelid(Relation chunk_rel, Oid ht_indexoid)
 {
@@ -520,6 +541,16 @@ ts_chunk_index_get_by_hypertable_indexrelid(Relation chunk_rel, Oid ht_indexoid)
 	foreach (lc, indexlist)
 	{
 		Oid indexoid = lfirst_oid(lc);
+
+		/*
+		 * Skip indexes that are not valid/ready.
+		 * They do not enforce their definition, so they cannot stand in for the hypertable's index
+		 * on the chunk.
+		 */
+		if (!chunk_index_is_usable(indexoid))
+		{
+			continue;
+		}
 
 		if (ts_indexing_compare(indexoid, ht_indexoid))
 		{
