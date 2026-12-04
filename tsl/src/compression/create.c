@@ -107,7 +107,7 @@ static void compression_settings_set_manually_for_create(Hypertable *ht,
 static void compression_settings_set_manually_for_alter(Hypertable *ht,
 														CompressionSettings *settings,
 														WithClauseResult *with_clause_options);
-static void create_default_composite_bloom(IndexInfo *index_info, Hypertable *ht,
+static void create_default_composite_bloom(Form_pg_index index, Hypertable *ht,
 										   CompressionSettings *settings, JsonbInState *parse_state,
 										   TsBmsList *sparse_index_columns, bool *has_object);
 static Interval *direct_compress_default_schedule_interval(void);
@@ -2035,11 +2035,11 @@ compression_setting_orderby_get_default(Hypertable *ht, ArrayType *segmentby)
 }
 
 static void
-create_default_composite_bloom(IndexInfo *index_info, Hypertable *ht, CompressionSettings *settings,
+create_default_composite_bloom(Form_pg_index index, Hypertable *ht, CompressionSettings *settings,
 							   JsonbInState *parse_state, TsBmsList *sparse_index_columns,
 							   bool *has_object)
 {
-	int num_cols = index_info->ii_NumIndexKeyAttrs;
+	int num_cols = index->indnkeyatts;
 
 	/* Allocate bloom config for the number of columns in the index */
 	BloomFilterConfig bloom_config;
@@ -2069,7 +2069,7 @@ create_default_composite_bloom(IndexInfo *index_info, Hypertable *ht, Compressio
 
 	for (int i = 0; i < num_cols; i++)
 	{
-		AttrNumber attno = index_info->ii_IndexAttrNumbers[i];
+		AttrNumber attno = index->indkey.values[i];
 
 		/* Skip expression indexes */
 		if (attno == InvalidAttrNumber)
@@ -2175,9 +2175,10 @@ compression_setting_sparse_index_get_default(Hypertable *ht, CompressionSettings
 	foreach (lc, index_oids)
 	{
 		Oid index_oid = lfirst_oid(lc);
+		/* Read the catalog entry only; expressions and predicates are not evaluated */
 		Relation index_rel = index_open(index_oid, AccessShareLock);
-		IndexInfo *index_info = BuildIndexInfo(index_rel);
-		index_close(index_rel, NoLock);
+		Oid index_am = index_rel->rd_rel->relam;
+		Form_pg_index index = index_rel->rd_index;
 
 		/*
 		 * We want to create the sparse minmax index, if it can satisfy the same
@@ -2190,17 +2191,17 @@ compression_setting_sparse_index_get_default(Hypertable *ht, CompressionSettings
 		 * queries. Create it when we have uncompressed index types that can
 		 * also satisfy equality.
 		 */
-		if (index_info->ii_Am != BTREE_AM_OID && index_info->ii_Am != HASH_AM_OID &&
-			index_info->ii_Am != BRIN_AM_OID)
+		if (index_am != BTREE_AM_OID && index_am != HASH_AM_OID && index_am != BRIN_AM_OID)
 		{
+			index_close(index_rel, NoLock);
 			continue;
 		}
 
-		int num_cols = index_info->ii_NumIndexKeyAttrs;
+		int num_cols = index->indnkeyatts;
 		if (ts_guc_enable_sparse_index_bloom && num_cols >= 2 &&
 			num_cols <= MAX_BLOOM_FILTER_COLUMNS)
 		{
-			create_default_composite_bloom(index_info,
+			create_default_composite_bloom(index,
 										   ht,
 										   settings,
 										   &parse_state,
@@ -2216,7 +2217,7 @@ compression_setting_sparse_index_get_default(Hypertable *ht, CompressionSettings
 			BloomFilterConfig bloom_config;
 			SparseIndexConfigBase *config = NULL;
 			TypeCacheEntry *type;
-			const int attno = index_info->ii_IndexAttrNumbers[i];
+			const int attno = index->indkey.values[i];
 			if (attno == InvalidAttrNumber)
 			{
 				continue;
@@ -2264,6 +2265,7 @@ compression_setting_sparse_index_get_default(Hypertable *ht, CompressionSettings
 			sparse_index_columns = ts_bmslist_add_member(sparse_index_columns, &attno, 1);
 			has_object = true;
 		}
+		index_close(index_rel, NoLock);
 	}
 	table_close(rel, AccessShareLock);
 	ts_bmslist_free(sparse_index_columns);

@@ -237,7 +237,10 @@ tsl_recompress_chunk_segmentwise(PG_FUNCTION_ARGS)
 				 ts_chunk_get_schema_name(chunk),
 				 ts_chunk_get_table_name(chunk));
 		}
+		TSSecurityContext secctx;
+		ts_security_context_enter(compression_get_chunk_owner(chunk), 0, &secctx);
 		recompress_chunk_segmentwise_impl(chunk, orderby_not_handling_nulls);
+		ts_security_context_exit(&secctx);
 	}
 
 	PG_RETURN_OID(uncompressed_relid);
@@ -294,7 +297,10 @@ tsl_compact_chunk(PG_FUNCTION_ARGS)
 				 errmsg("max_batches must be greater than or equal to 0")));
 	}
 
+	TSSecurityContext secctx;
+	ts_security_context_enter(compression_get_chunk_owner(chunk), 0, &secctx);
 	uncompressed_relid = compact_chunk_impl(chunk, max_batches);
+	ts_security_context_exit(&secctx);
 
 	PG_RETURN_OID(uncompressed_relid);
 }

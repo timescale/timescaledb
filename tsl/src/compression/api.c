@@ -267,6 +267,18 @@ compresschunkcxt_init(CompressChunkCxt *cxt, Cache *hcache, Oid hypertable_relid
 	cxt->srcht_chunk = srcchunk;
 }
 
+/*
+ * Check that the chunk and its compressed relation are owned by the given role.
+ */
+static bool
+chunk_relations_owned_by(const Chunk *chunk, Oid owner)
+{
+	Oid compressed_relid = ts_relation_get_compressed_relid(chunk->fd.relid);
+
+	return ts_rel_get_owner(chunk->fd.relid) == owner &&
+		   (!OidIsValid(compressed_relid) || ts_rel_get_owner(compressed_relid) == owner);
+}
+
 static Chunk *
 find_chunk_to_merge_into(Hypertable *ht, Chunk *current_chunk)
 {
@@ -316,8 +328,8 @@ find_chunk_to_merge_into(Hypertable *ht, Chunk *current_chunk)
 		return NULL;
 	}
 
-	/* Merging rewrites the previous chunk, so we have to own it as well */
-	if (!ts_chunk_has_privs_of(previous_chunk->fd.relid, GetUserId()))
+	/* Merging rewrites the previous chunk, so it must have the hypertable owner */
+	if (!chunk_relations_owned_by(previous_chunk, ts_rel_get_owner(ht->main_table_relid)))
 	{
 		return NULL;
 	}
@@ -882,6 +894,19 @@ tsl_create_compressed_chunk(PG_FUNCTION_ARGS)
 					   get_rel_name(chunk_table));
 	}
 
+	Oid owner = compression_get_chunk_owner(chunk);
+	if (ts_rel_get_owner(chunk_table) != owner)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+				 errmsg("table \"%s\" is not owned by the owner of hypertable \"%s\"",
+						get_rel_name(chunk_table),
+						get_rel_name(chunk->hypertable_relid))));
+	}
+
+	TSSecurityContext secctx;
+	ts_security_context_enter(owner, 0, &secctx);
+
 	hcache = ts_hypertable_cache_pin();
 	compresschunkcxt_init(&cxt, hcache, chunk->hypertable_relid, chunk_relid);
 
@@ -920,8 +945,31 @@ tsl_create_compressed_chunk(PG_FUNCTION_ARGS)
 		ts_chunk_set_partial(cxt.srcht_chunk);
 	}
 	ts_cache_release(&hcache);
+	ts_security_context_exit(&secctx);
 
 	PG_RETURN_OID(chunk_relid);
+}
+
+/*
+ * Return the hypertable owner, erroring out if the chunk or its compressed
+ * relation has a different owner.
+ */
+Oid
+compression_get_chunk_owner(const Chunk *chunk)
+{
+	Oid owner = ts_rel_get_owner(chunk->hypertable_relid);
+
+	if (!chunk_relations_owned_by(chunk, owner))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("chunk \"%s\" is not owned by the owner of hypertable \"%s\"",
+						get_rel_name(chunk->fd.relid),
+						get_rel_name(chunk->hypertable_relid)),
+				 errhint("Use ALTER TABLE ... OWNER TO on the hypertable to align the owners.")));
+	}
+
+	return owner;
 }
 
 Datum
@@ -965,6 +1013,9 @@ tsl_compress_chunk_wrapper(Chunk *chunk, bool if_not_compressed, bool recompress
 		return uncompressed_relid;
 	}
 
+	TSSecurityContext secctx;
+	ts_security_context_enter(compression_get_chunk_owner(chunk), 0, &secctx);
+
 	write_logical_replication_msg_compression_start();
 
 	if (ts_chunk_needs_compression(chunk))
@@ -996,6 +1047,7 @@ tsl_compress_chunk_wrapper(Chunk *chunk, bool if_not_compressed, bool recompress
 	}
 
 	write_logical_replication_msg_compression_end();
+	ts_security_context_exit(&secctx);
 	return uncompressed_relid;
 }
 
@@ -1032,7 +1084,10 @@ tsl_decompress_chunk(PG_FUNCTION_ARGS)
 	}
 	else
 	{
+		TSSecurityContext secctx;
+		ts_security_context_enter(compression_get_chunk_owner(uncompressed_chunk), 0, &secctx);
 		decompress_chunk_impl(uncompressed_chunk, if_compressed);
+		ts_security_context_exit(&secctx);
 	}
 
 	/*
@@ -1101,6 +1156,9 @@ tsl_rebuild_columnstore(PG_FUNCTION_ARGS)
 		PG_RETURN_VOID();
 	}
 
+	TSSecurityContext secctx;
+	ts_security_context_enter(compression_get_chunk_owner(chunk), 0, &secctx);
+
 	/* Try rebuild with in-memory recompression, fall back to decompress/compress if needed */
 	if (!can_use_in_memory_rebuild(chunk) || !recompress_chunk_in_memory_impl(chunk, false))
 	{
@@ -1113,6 +1171,7 @@ tsl_rebuild_columnstore(PG_FUNCTION_ARGS)
 		compress_chunk_impl(chunk->hypertable_relid, chunk->fd.relid, NULL);
 	}
 
+	ts_security_context_exit(&secctx);
 	PG_RETURN_VOID();
 }
 
@@ -1170,14 +1229,17 @@ compressed_chunk_uses_missing_values(Relation rel)
 void
 rebuild_compressed_chunk(Chunk *chunk)
 {
-	if (can_use_in_memory_rebuild(chunk) && recompress_chunk_in_memory_impl(chunk, true))
+	TSSecurityContext secctx;
+	ts_security_context_enter(compression_get_chunk_owner(chunk), 0, &secctx);
+
+	if (!can_use_in_memory_rebuild(chunk) || !recompress_chunk_in_memory_impl(chunk, true))
 	{
-		return;
+		CompressionSettings *settings = ts_compression_settings_get(chunk->fd.relid);
+		decompress_chunk_impl(chunk, false);
+		compress_chunk_impl(chunk->hypertable_relid, chunk->fd.relid, settings);
 	}
 
-	CompressionSettings *settings = ts_compression_settings_get(chunk->fd.relid);
-	decompress_chunk_impl(chunk, false);
-	compress_chunk_impl(chunk->hypertable_relid, chunk->fd.relid, settings);
+	ts_security_context_exit(&secctx);
 }
 
 static bool
@@ -1257,6 +1319,9 @@ tsl_move_to_columnstore(PG_FUNCTION_ARGS)
 		PG_RETURN_VOID();
 	}
 
+	TSSecurityContext secctx;
+	ts_security_context_enter(compression_get_chunk_owner(chunk), 0, &secctx);
+
 	/* Try the DML path first, fall back to regular compression if not usable */
 	if (!can_use_move_to_columnstore(chunk) || !move_to_columnstore_impl(chunk))
 	{
@@ -1278,6 +1343,7 @@ tsl_move_to_columnstore(PG_FUNCTION_ARGS)
 		}
 	}
 
+	ts_security_context_exit(&secctx);
 	PG_RETURN_VOID();
 }
 
@@ -1345,7 +1411,10 @@ tsl_rebuild_sparse_index(PG_FUNCTION_ARGS)
 		PG_RETURN_VOID();
 	}
 
+	TSSecurityContext secctx;
+	ts_security_context_enter(compression_get_chunk_owner(chunk), 0, &secctx);
 	rebuild_sparse_index_impl(chunk, force);
+	ts_security_context_exit(&secctx);
 	PG_RETURN_VOID();
 }
 
@@ -1382,6 +1451,9 @@ get_compressed_chunk_index_for_recompression(Chunk *uncompressed_chunk)
 		return InvalidOid;
 	}
 
+	TSSecurityContext secctx;
+	ts_security_context_enter(compression_get_chunk_owner(uncompressed_chunk), 0, &secctx);
+
 	Relation uncompressed_chunk_rel = table_open(uncompressed_chunk->fd.relid, AccessShareLock);
 	Relation compressed_chunk_rel = table_open(compressed_relid, AccessShareLock);
 
@@ -1392,6 +1464,8 @@ get_compressed_chunk_index_for_recompression(Chunk *uncompressed_chunk)
 	CatalogCloseIndexes(indstate);
 	table_close(compressed_chunk_rel, NoLock);
 	table_close(uncompressed_chunk_rel, NoLock);
+
+	ts_security_context_exit(&secctx);
 
 	return index_oid;
 }
