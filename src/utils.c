@@ -13,6 +13,7 @@
 #include <catalog/indexing.h>
 #include <catalog/namespace.h>
 #include <catalog/objectaccess.h>
+#include <catalog/objectaddress.h>
 #include <catalog/pg_am.h>
 #include <catalog/pg_authid_d.h>
 #include <catalog/pg_cast.h>
@@ -2331,4 +2332,32 @@ ts_security_context_exit(const TSSecurityContext *ctx)
 	AtEOXact_GUC(false, ctx->save_nestlevel);
 	/* Restore the caller's identity and security context */
 	SetUserIdAndSecContext(ctx->save_userid, ctx->save_sec_context);
+}
+
+/* Error out unless the current user may lock the relation, same rules as LOCK TABLE. */
+TSDLLEXPORT void
+ts_check_lock_privilege(Oid relid, LOCKMODE lockmode)
+{
+	AclMode aclmask = ACL_UPDATE | ACL_DELETE | ACL_TRUNCATE;
+	AclResult aclresult;
+
+#if PG17_GE
+	aclmask |= ACL_MAINTAIN;
+#endif
+
+	if (lockmode <= AccessShareLock)
+	{
+		aclmask |= ACL_SELECT;
+	}
+
+	if (lockmode <= RowExclusiveLock)
+	{
+		aclmask |= ACL_INSERT;
+	}
+
+	aclresult = pg_class_aclcheck(relid, GetUserId(), aclmask);
+	if (aclresult != ACLCHECK_OK)
+	{
+		aclcheck_error(aclresult, get_relkind_objtype(get_rel_relkind(relid)), get_rel_name(relid));
+	}
 }
