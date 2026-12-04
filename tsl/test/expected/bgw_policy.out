@@ -693,3 +693,131 @@ SELECT status FROM _timescaledb_catalog.chunk WHERE hypertable_id = :recompress_
       1
 
 DROP TABLE recompress_perm;
+-- The recompression policy commits per chunk in a non-atomic CALL and
+-- uses a single transaction otherwise
+CREATE TABLE recompress_func (time timestamptz NOT NULL, device int, val int);
+SELECT table_name FROM create_hypertable('recompress_func', 'time');
+   table_name    
+-----------------
+ recompress_func
+
+ALTER TABLE recompress_func SET (timescaledb.compress, timescaledb.compress_orderby = 'time', timescaledb.compress_segmentby = 'device');
+INSERT INTO recompress_func SELECT t + g * interval '1 min', g % 3, g
+FROM generate_series(1, 100) g, unnest(ARRAY['2024-01-01 00:00+00', '2024-01-15 00:00+00']::timestamptz[]) t;
+SELECT count(compress_chunk(c)) FROM show_chunks('recompress_func') c;
+ count 
+-------
+     2
+
+SELECT id AS recompress_func_ht FROM _timescaledb_catalog.hypertable WHERE table_name = 'recompress_func' \gset
+SELECT format('{"hypertable_id": %s, "recompress_after": "1 day"}', :recompress_func_ht) AS recompress_conf \gset
+SELECT add_job('_timescaledb_functions.policy_recompression', '1w', :'recompress_conf'::jsonb, scheduled => false) AS recompress_job \gset
+CREATE FUNCTION recompress_func_call(conf jsonb) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  CALL _timescaledb_functions.policy_recompression(1, conf);
+END
+$$;
+CREATE PROCEDURE recompress_proc_call(conf jsonb) LANGUAGE plpgsql AS $$
+BEGIN
+  CALL _timescaledb_functions.policy_recompression(1, conf);
+END
+$$;
+CREATE FUNCTION recompress_func_run_job(job int) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  CALL run_job(job);
+END
+$$;
+CREATE PROCEDURE recompress_proc_run_job(job int) LANGUAGE plpgsql AS $$
+BEGIN
+  CALL run_job(job);
+END
+$$;
+CREATE VIEW recompress_func_status AS
+SELECT status FROM _timescaledb_catalog.chunk
+WHERE hypertable_id = (SELECT id FROM _timescaledb_catalog.hypertable WHERE table_name = 'recompress_func')
+ORDER BY id;
+CREATE PROCEDURE recompress_func_insert() LANGUAGE sql AS $$
+INSERT INTO recompress_func VALUES ('2024-01-01 00:00:30+00', 1, -1), ('2024-01-15 00:00:30+00', 1, -1);
+$$;
+CALL recompress_func_insert();
+SELECT * FROM recompress_func_status;
+ status 
+--------
+      9
+      9
+
+SELECT recompress_func_call(:'recompress_conf'::jsonb);
+ recompress_func_call 
+----------------------
+ 
+
+SELECT * FROM recompress_func_status;
+ status 
+--------
+      1
+      1
+
+CALL recompress_func_insert();
+CALL recompress_proc_call(:'recompress_conf'::jsonb);
+SELECT * FROM recompress_func_status;
+ status 
+--------
+      1
+      1
+
+CALL recompress_func_insert();
+BEGIN;
+CALL _timescaledb_functions.policy_recompression(1, :'recompress_conf'::jsonb);
+COMMIT;
+SELECT * FROM recompress_func_status;
+ status 
+--------
+      1
+      1
+
+CALL recompress_func_insert();
+CALL _timescaledb_internal.policy_recompression(1, :'recompress_conf'::jsonb);
+WARNING:  procedure _timescaledb_internal.policy_recompression(integer,jsonb) is deprecated and has been moved to _timescaledb_functions schema. this compatibility function will be removed in a future version.
+SELECT * FROM recompress_func_status;
+ status 
+--------
+      1
+      1
+
+CALL recompress_func_insert();
+SELECT recompress_func_run_job(:recompress_job);
+ recompress_func_run_job 
+-------------------------
+ 
+
+SELECT * FROM recompress_func_status;
+ status 
+--------
+      1
+      1
+
+CALL recompress_func_insert();
+CALL recompress_proc_run_job(:recompress_job);
+SELECT * FROM recompress_func_status;
+ status 
+--------
+      1
+      1
+
+SELECT count(*) FROM recompress_func;
+ count 
+-------
+   212
+
+SELECT delete_job(:recompress_job);
+ delete_job 
+------------
+ 
+
+DROP VIEW recompress_func_status;
+DROP PROCEDURE recompress_func_insert();
+DROP FUNCTION recompress_func_call(jsonb);
+DROP PROCEDURE recompress_proc_call(jsonb);
+DROP FUNCTION recompress_func_run_job(int);
+DROP PROCEDURE recompress_proc_run_job(int);
+DROP TABLE recompress_func;

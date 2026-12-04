@@ -8,6 +8,7 @@
 #include <access/xact.h>
 #include <fmgr.h>
 #include <miscadmin.h>
+#include <nodes/parsenodes.h>
 #include <utils/builtins.h>
 
 #include "compression_api.h"
@@ -99,7 +100,11 @@ policy_recompression_proc(PG_FUNCTION_ARGS)
 	ts_feature_flag_check(FEATURE_POLICY);
 	TS_PREVENT_FUNC_IF_READ_ONLY();
 
-	policy_recompression_execute(PG_GETARG_INT32(0), PG_GETARG_JSONB_P(1));
+	/* Commit per chunk only in a non-atomic CALL, else use one transaction */
+	bool atomic = !(fcinfo->context && IsA(fcinfo->context, CallContext) &&
+					!castNode(CallContext, fcinfo->context)->atomic);
+
+	policy_recompression_execute(PG_GETARG_INT32(0), PG_GETARG_JSONB_P(1), atomic);
 
 	PG_RETURN_VOID();
 }

@@ -5587,9 +5587,14 @@ ts_merge_two_chunks(PG_FUNCTION_ARGS)
 	bool concurrently = PG_ARGISNULL(2) ? false : PG_GETARG_BOOL(2);
 	ArrayType *chunk_array =
 		construct_array(chunks, 2, REGCLASSOID, sizeof(Oid), true, TYPALIGN_INT);
-	return DirectFunctionCall2(ts_cm_functions->merge_chunks,
-							   PointerGetDatum(chunk_array),
-							   BoolGetDatum(concurrently));
+	LOCAL_FCINFO(merge_fcinfo, 2);
+
+	/* Pass on the CALL context so merge can check for an atomic caller */
+	InitFunctionCallInfoData(*merge_fcinfo, NULL, 2, InvalidOid, fcinfo->context, NULL);
+	FC_SET_ARG(merge_fcinfo, 0, PointerGetDatum(chunk_array));
+	FC_SET_ARG(merge_fcinfo, 1, BoolGetDatum(concurrently));
+
+	return ts_cm_functions->merge_chunks(merge_fcinfo);
 }
 
 TS_FUNCTION_INFO_V1(ts_merge_chunks_concurrently);
@@ -5599,7 +5604,7 @@ ts_merge_chunks_concurrently(PG_FUNCTION_ARGS)
 {
 	LOCAL_FCINFO(merge_fcinfo, 2);
 
-	InitFunctionCallInfoData(*merge_fcinfo, NULL, 2, InvalidOid, NULL, NULL);
+	InitFunctionCallInfoData(*merge_fcinfo, NULL, 2, InvalidOid, fcinfo->context, NULL);
 
 	if (PG_ARGISNULL(0))
 	{

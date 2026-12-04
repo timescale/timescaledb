@@ -1037,7 +1037,10 @@ chunk_merge_chunks(PG_FUNCTION_ARGS)
 
 	if (concurrently)
 	{
-		PreventInTransactionBlock(true, "merge_chunks");
+		bool nonatomic = fcinfo->context && IsA(fcinfo->context, CallContext) &&
+						 !castNode(CallContext, fcinfo->context)->atomic;
+
+		PreventInTransactionBlock(nonatomic, "merge_chunks");
 	}
 
 	if (chunks_array == NULL)

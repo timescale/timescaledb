@@ -11,6 +11,7 @@
 #include <catalog/namespace.h>
 #include <catalog/pg_type.h>
 #include <commands/defrem.h>
+#include <executor/spi.h>
 #include <extension.h>
 #include <funcapi.h>
 #include <hypertable_cache.h>
@@ -656,7 +657,7 @@ policy_recompression_read_and_validate_config(Jsonb *config, PolicyCompressionDa
 }
 
 bool
-policy_recompression_execute(int32 job_id, Jsonb *config)
+policy_recompression_execute(int32 job_id, Jsonb *config, bool atomic)
 {
 	List *chunkid_lst;
 	ListCell *lc;
@@ -702,15 +703,30 @@ policy_recompression_execute(int32 job_id, Jsonb *config)
 		return true;
 	}
 	ts_cache_release(&policy_data.hcache);
-	if (ActiveSnapshotSet())
+
+	/* A procedure caller has an SPI connection that must survive the commits */
+	bool use_spi_commit = !atomic && SPI_inside_nonatomic_context();
+
+	if (!atomic && !use_spi_commit && ActiveSnapshotSet())
 	{
 		PopActiveSnapshot();
 	}
-	/* process each chunk in a new transaction */
+	/* process each chunk in a new transaction unless the caller is atomic */
 	foreach (lc, chunkid_lst)
 	{
-		CommitTransactionCommand();
-		StartTransactionCommand();
+		if (atomic)
+		{
+			CommandCounterIncrement();
+		}
+		else if (use_spi_commit)
+		{
+			SPI_commit_and_chain();
+		}
+		else
+		{
+			CommitTransactionCommand();
+			StartTransactionCommand();
+		}
 		int32 chunkid = lfirst_int(lc);
 		Chunk *chunk = ts_chunk_get_by_id(chunkid, true);
 		Assert(chunk);
