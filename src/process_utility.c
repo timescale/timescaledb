@@ -7,6 +7,7 @@
 #include <postgres.h>
 #include <access/htup_details.h>
 #include <access/xact.h>
+#include <catalog/catalog.h>
 #include <catalog/heap.h>
 #include <catalog/index.h>
 #include <catalog/namespace.h>
@@ -1450,6 +1451,32 @@ handle_truncate_hypertable(ProcessUtilityArgs *args, TruncateStmt *stmt, Hyperta
 	foreach_chunk(ht, process_truncate_chunk, stmt, true);
 }
 
+/* Check the TRUNCATE privilege, PG checks the rest after taking the lock. */
+static void
+truncate_relation_rangevar_callback(const RangeVar *rv, Oid relid, Oid oldrelid, void *arg)
+{
+	bool is_missing = false;
+
+	if (!OidIsValid(relid))
+	{
+		return;
+	}
+
+	/* Like PG, reject system catalogs before locking them */
+	if (!allowSystemTableMods && !IsBinaryUpgrade && IsCatalogRelationOid(relid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+				 errmsg("permission denied: \"%s\" is a system catalog", rv->relname)));
+	}
+
+	AclResult aclresult = pg_class_aclcheck_ext(relid, GetUserId(), ACL_TRUNCATE, &is_missing);
+	if (aclresult != ACLCHECK_OK && !is_missing)
+	{
+		aclcheck_error(aclresult, get_relkind_objtype(get_rel_relkind(relid)), rv->relname);
+	}
+}
+
 /*
  * Truncate a hypertable.
  */
@@ -1478,9 +1505,13 @@ process_truncate(ProcessUtilityArgs *args)
 			continue;
 		}
 
-		/* Grab AccessExclusiveLock, same as regular TRUNCATE processing grabs
-		 * below. We just do it preemptively here. */
-		relid = RangeVarGetRelid(rv, AccessExclusiveLock, true);
+		/* Check privileges before taking the AccessExclusiveLock that regular
+		 * TRUNCATE processing grabs below. */
+		relid = RangeVarGetRelidExtended(rv,
+										 AccessExclusiveLock,
+										 RVR_MISSING_OK,
+										 truncate_relation_rangevar_callback,
+										 NULL);
 
 		if (!OidIsValid(relid))
 		{
