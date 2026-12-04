@@ -686,11 +686,21 @@ DROP TABLE explain_partial CASCADE;
 CREATE TABLE multi_unique(
     ts timestamptz NOT NULL,
     sensor_id int NOT NULL,
-    probe_id int NOT NULL,
-    UNIQUE (sensor_id, ts),
-    UNIQUE (probe_id, ts)
+    probe_id int NOT NULL
 );
 SELECT create_hypertable('multi_unique', 'ts');
+-- Store the newer probe_id index before the sensor_id index in pg_index.
+-- The warnings below must still follow index creation order.
+CREATE INDEX multi_unique_tmp ON multi_unique(probe_id);
+ALTER TABLE multi_unique ADD UNIQUE (sensor_id, ts);
+DROP INDEX multi_unique_tmp;
+SELECT current_user AS test_user \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+VACUUM pg_index;
+\c :TEST_DBNAME :test_user
+ALTER TABLE multi_unique ADD UNIQUE (probe_id, ts);
+SELECT indexrelid::regclass FROM pg_index
+ WHERE indrelid = 'multi_unique'::regclass ORDER BY ctid;
 ALTER TABLE multi_unique SET (
     timescaledb.compress,
     timescaledb.order_by = 'ts',

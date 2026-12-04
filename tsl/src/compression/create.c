@@ -1291,22 +1291,21 @@ validate_existing_constraints(Hypertable *ht, CompressionSettings *settings)
 static void
 validate_existing_indexes(Hypertable *ht, CompressionSettings *settings)
 {
-	Relation pg_index;
-	HeapTuple htup;
-	ScanKeyData skey;
-	SysScanDesc indscan;
+	/* The index list is sorted by OID, so warnings come out in the order the
+	 * indexes were created rather than in catalog storage order. */
+	Relation rel = table_open(ht->main_table_relid, AccessShareLock);
+	List *indexes = RelationGetIndexList(rel);
+	ListCell *lc;
 
-	ScanKeyInit(&skey,
-				Anum_pg_index_indrelid,
-				BTEqualStrategyNumber,
-				F_OIDEQ,
-				ObjectIdGetDatum(ht->main_table_relid));
-
-	pg_index = table_open(IndexRelationId, AccessShareLock);
-	indscan = systable_beginscan(pg_index, IndexIndrelidIndexId, true, NULL, 1, &skey);
-
-	while (HeapTupleIsValid(htup = systable_getnext(indscan)))
+	foreach (lc, indexes)
 	{
+		HeapTuple htup = SearchSysCache1(INDEXRELID, ObjectIdGetDatum(lfirst_oid(lc)));
+
+		if (!HeapTupleIsValid(htup))
+		{
+			elog(ERROR, "cache lookup failed for index %u", lfirst_oid(lc));
+		}
+
 		Form_pg_index index = (Form_pg_index) GETSTRUCT(htup);
 
 		/* We can ignore indexes that are being dropped, invalid indexes,
@@ -1315,6 +1314,7 @@ validate_existing_indexes(Hypertable *ht, CompressionSettings *settings)
 		 * unique index. */
 		if (!index->indislive || !index->indisvalid || index->indisexclusion || !index->indisunique)
 		{
+			ReleaseSysCache(htup);
 			continue;
 		}
 
@@ -1337,9 +1337,10 @@ validate_existing_indexes(Hypertable *ht, CompressionSettings *settings)
 								attname)));
 			}
 		}
+		ReleaseSysCache(htup);
 	}
-	systable_endscan(indscan);
-	table_close(pg_index, AccessShareLock);
+	list_free(indexes);
+	table_close(rel, AccessShareLock);
 }
 
 static bool
