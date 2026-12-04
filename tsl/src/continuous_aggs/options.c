@@ -11,6 +11,7 @@
 #include <miscadmin.h>
 #include <nodes/makefuncs.h>
 #include <optimizer/optimizer.h>
+#include <parser/parsetree.h>
 #include <rewrite/rewriteManip.h>
 #include <storage/lmgr.h>
 #include <utils/builtins.h>
@@ -126,6 +127,72 @@ cagg_update_granular_refresh_enabled(ContinuousAgg *agg, bool granular_refresh_e
 }
 
 /*
+ * Check that the continuous aggregate groups by the raw hypertable column
+ * "colname" itself: a grouping column named "colname" must exist, and must be
+ * that hypertable column, not an expression over it such as
+ * "upper(colname) AS colname" or another column aliased to "colname".
+ *
+ * The query returned by ts_continuous_agg_get_query() reads from the raw
+ * hypertable, so its grouping target entries hold the expressions the
+ * continuous aggregate groups by.
+ */
+static bool
+cagg_groups_by_raw_column(ContinuousAgg *agg, Hypertable *mat_ht, const char *colname)
+{
+	Query *query = ts_continuous_agg_get_query(agg);
+	Oid raw_relid = ts_hypertable_id_to_relid(agg->data.raw_hypertable_id, false);
+	AttrNumber raw_attno = get_attnum(raw_relid, colname);
+	ListCell *lc;
+
+	Ensure(raw_attno > 0, "granular refresh column \"%s\" not found", colname);
+
+	foreach (lc, query->groupClause)
+	{
+		SortGroupClause *gc = lfirst_node(SortGroupClause, lc);
+		TargetEntry *tle = get_sortgroupclause_tle(gc, query->targetList);
+
+		/*
+		 * Skip junk entries, and grouping columns whose name is not an exact
+		 * match for colname.
+		 */
+		if (tle->resjunk ||
+			strcmp(get_attname(mat_ht->main_table_relid, tle->resno, false), colname) != 0)
+		{
+			continue;
+		}
+
+		/* Column names are unique, so this is the only candidate */
+		Node *expr = (Node *) tle->expr;
+#if PG18_GE
+		/* Replace references to the grouping RTE with the grouping expressions */
+		if (query->hasGroupRTE)
+		{
+			expr = flatten_group_exprs(NULL, query, expr);
+		}
+#endif
+
+		/* Only plain column references are allowed, not expressions */
+		if (!IsA(expr, Var))
+		{
+			return false;
+		}
+
+		Var *var = castNode(Var, expr);
+		RangeTblEntry *rte;
+
+		/* The view query is a top-level query, so it has no outer references */
+		Assert(var->varlevelsup == 0);
+
+		rte = rt_fetch(var->varno, query->rtable);
+
+		/* The column must match the one in the raw hypertable */
+		return rte->relid == raw_relid && var->varattno == raw_attno;
+	}
+
+	return false;
+}
+
+/*
  * Validate that granular refresh can be enabled for this continuous aggregate.
  * Granular refresh reuses the configuration on the raw hypertable, so that
  * hypertable must have a granular_refresh_column configured, and that column
@@ -146,28 +213,18 @@ validate_granular_refresh_enable(ContinuousAgg *agg, Hypertable *mat_ht)
 	}
 
 	const char *refresh_column = NameStr(settings.granular_refresh_column);
-	List *grp_colnames = cagg_find_groupingcols(agg, mat_ht);
-	bool found = false;
 	ListCell *lc;
 
 	/* TODO: Column aliases are rejected even if they are one of the grouping columns */
-	foreach (lc, grp_colnames)
-	{
-		if (strcmp((char *) lfirst(lc), refresh_column) == 0)
-		{
-			found = true;
-			break;
-		}
-	}
-
-	if (!found)
+	if (!cagg_groups_by_raw_column(agg, mat_ht, refresh_column))
 	{
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("granular refresh column \"%s\" is not a grouping column of the "
 						"continuous aggregate",
 						refresh_column),
-				 errhint("The continuous aggregate must group by the granular refresh column.")));
+				 errhint("The continuous aggregate must group by the granular refresh column "
+						 "itself, not an expression or another column with the same name.")));
 	}
 
 	/*
