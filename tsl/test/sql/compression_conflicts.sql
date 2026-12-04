@@ -811,3 +811,18 @@ UPDATE comp_update_generated SET value = 6 WHERE device = 'd1';
 \set ON_ERROR_STOP 1
 SELECT * FROM comp_update_generated ORDER BY time, device;
 DROP TABLE comp_update_generated;
+
+-- ON CONFLICT DO UPDATE that changes a stored generated column in a unique index
+CREATE TABLE comp_upsert_generated(time int NOT NULL, value int, g int GENERATED ALWAYS AS (value) STORED, UNIQUE(time, g));
+SELECT table_name FROM create_hypertable('comp_upsert_generated', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_upsert_generated(time, value) VALUES (1, 0), (1, 1);
+ALTER TABLE comp_upsert_generated SET (timescaledb.compress, timescaledb.compress_segmentby='g');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_upsert_generated') c;
+INSERT INTO comp_upsert_generated(time, value) VALUES (1, 0)
+  ON CONFLICT (time, g) DO UPDATE SET value = excluded.value;
+\set ON_ERROR_STOP 0
+INSERT INTO comp_upsert_generated(time, value) VALUES (1, 0)
+  ON CONFLICT (time, g) DO UPDATE SET value = 1;
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_upsert_generated ORDER BY time, g;
+DROP TABLE comp_upsert_generated;

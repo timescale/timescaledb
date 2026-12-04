@@ -1219,3 +1219,31 @@ SELECT * FROM comp_update_generated ORDER BY time, device;
     1 | d2     |     6 | 12
 
 DROP TABLE comp_update_generated;
+-- ON CONFLICT DO UPDATE that changes a stored generated column in a unique index
+CREATE TABLE comp_upsert_generated(time int NOT NULL, value int, g int GENERATED ALWAYS AS (value) STORED, UNIQUE(time, g));
+SELECT table_name FROM create_hypertable('comp_upsert_generated', 'time', chunk_time_interval => 1000);
+      table_name       
+-----------------------
+ comp_upsert_generated
+
+INSERT INTO comp_upsert_generated(time, value) VALUES (1, 0), (1, 1);
+ALTER TABLE comp_upsert_generated SET (timescaledb.compress, timescaledb.compress_segmentby='g');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_upsert_generated') c;
+ count 
+-------
+     1
+
+INSERT INTO comp_upsert_generated(time, value) VALUES (1, 0)
+  ON CONFLICT (time, g) DO UPDATE SET value = excluded.value;
+\set ON_ERROR_STOP 0
+INSERT INTO comp_upsert_generated(time, value) VALUES (1, 0)
+  ON CONFLICT (time, g) DO UPDATE SET value = 1;
+ERROR:  cannot update column "g" of a compressed chunk
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_upsert_generated ORDER BY time, g;
+ time | value | g 
+------+-------+---
+    1 |     0 | 0
+    1 |     1 | 1
+
+DROP TABLE comp_upsert_generated;

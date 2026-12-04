@@ -67,6 +67,7 @@
 #include <optimizer/optimizer.h>
 #include <optimizer/plancat.h>
 #include <parser/parsetree.h>
+#include <rewrite/rewriteHandler.h>
 #include <storage/lmgr.h>
 #include <utils/builtins.h>
 #include <utils/lsyscache.h>
@@ -3266,9 +3267,10 @@ static void checkDMLOnFrozenChunk(ResultRelInfo *resultRelInfo)
 }
 
 /*
- * Find a column changed by the ON CONFLICT DO UPDATE SET clause that is part of
- * a unique constraint, or InvalidAttrNumber when none changes. The result only
- * depends on the statement, not on the routed row.
+ * Find a column changed by the ON CONFLICT DO UPDATE SET clause, directly or
+ * through a generated column, that is part of a unique constraint, or
+ * InvalidAttrNumber when none changes. The result only depends on the
+ * statement, not on the routed row.
  */
 static AttrNumber
 conflict_update_changed_unique_col(ModifyTable *mt, Relation rel)
@@ -3285,6 +3287,7 @@ conflict_update_changed_unique_col(ModifyTable *mt, Relation rel)
 	 */
 	ListCell *col_cell = list_head(mt->onConflictCols);
 	ListCell *set_cell;
+	Bitmapset *changed_columns = NULL;
 	foreach (set_cell, mt->onConflictSet)
 	{
 		TargetEntry *tle = lfirst_node(TargetEntry, set_cell);
@@ -3296,9 +3299,6 @@ conflict_update_changed_unique_col(ModifyTable *mt, Relation rel)
 
 		AttrNumber attno = lfirst_int(col_cell);
 		col_cell = lnext(mt->onConflictCols, col_cell);
-
-		if (!bms_is_member(attno, unique_columns))
-			continue;
 
 		/*
 		 * Allow the no-op "SET col = excluded.col". Planning rewrites the
@@ -3315,7 +3315,25 @@ conflict_update_changed_unique_col(ModifyTable *mt, Relation rel)
 				continue;
 		}
 
-		return attno;
+		if (bms_is_member(attno, unique_columns))
+			return attno;
+
+		changed_columns =
+			bms_add_member(changed_columns, attno - FirstLowInvalidHeapAttributeNumber);
+	}
+
+	/* A generated column changes when one of its input columns changes. */
+	TupleDesc tupdesc = RelationGetDescr(rel);
+	int attno = -1;
+	while ((attno = bms_next_member(unique_columns, attno)) >= 0)
+	{
+		if (!TupleDescAttr(tupdesc, attno - 1)->attgenerated)
+			continue;
+
+		Bitmapset *inputs = NULL;
+		pull_varattnos(build_column_default(rel, attno), 1, &inputs);
+		if (bms_overlap(inputs, changed_columns))
+			return attno;
 	}
 
 	return InvalidAttrNumber;
