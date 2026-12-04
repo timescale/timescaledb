@@ -246,3 +246,46 @@ ROLLBACK;
 -- Cleanup
 RESET timescaledb.default_chunk_time_interval;
 
+
+-- a CREATE TABLE run from inside another CREATE TABLE keeps its options to itself
+CREATE TABLE t_nested_parent(time timestamptz NOT NULL, value int) PARTITION BY RANGE (value);
+CREATE TABLE t_nested_existing(time timestamptz NOT NULL) WITH (tsdb.hypertable);
+CREATE FUNCTION t_nested_bound(int) RETURNS int LANGUAGE plpgsql AS
+$$
+BEGIN
+  CREATE TABLE IF NOT EXISTS t_nested_existing(time timestamptz NOT NULL) WITH (tsdb.hypertable);
+  CREATE TABLE t_nested_inner(time timestamptz NOT NULL) WITH (tsdb.hypertable, tsdb.chunk_interval = '3 days');
+  RETURN $1;
+END
+$$;
+CREATE TABLE t_nested_outer PARTITION OF t_nested_parent FOR VALUES FROM (t_nested_bound(0)) TO (10);
+CREATE TABLE t_nested_plain(time timestamptz NOT NULL);
+
+SELECT hypertable_name FROM timescaledb_information.hypertables
+WHERE hypertable_name LIKE 't_nested%' ORDER BY 1;
+
+DROP TABLE t_nested_parent, t_nested_existing, t_nested_inner, t_nested_plain;
+DROP FUNCTION t_nested_bound(int);
+
+-- an outer CREATE TABLE keeps its options when another CREATE TABLE runs during it
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE FUNCTION t_nested_start() RETURNS event_trigger LANGUAGE plpgsql AS
+$$
+BEGIN
+  IF current_setting('test.nested_start', true) IS DISTINCT FROM 'on' THEN
+    PERFORM set_config('test.nested_start', 'on', true);
+    CREATE TABLE t_nested_start_inner(ts timestamptz NOT NULL) WITH (tsdb.hypertable, tsdb.chunk_interval = '5 days');
+  END IF;
+END
+$$;
+CREATE EVENT TRIGGER t_nested_start ON ddl_command_start WHEN TAG IN ('CREATE TABLE') EXECUTE FUNCTION t_nested_start();
+
+BEGIN;
+CREATE TABLE t_nested_start_outer(time timestamptz NOT NULL, value int) WITH (tsdb.hypertable, tsdb.chunk_interval = '2 days');
+SELECT hypertable_name, column_name, time_interval FROM timescaledb_information.dimensions
+WHERE hypertable_name LIKE 't_nested_start%' ORDER BY 1;
+ROLLBACK;
+
+DROP EVENT TRIGGER t_nested_start;
+DROP FUNCTION t_nested_start();
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
