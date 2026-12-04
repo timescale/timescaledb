@@ -3348,6 +3348,10 @@ validate_set_not_null(Hypertable *ht, Oid chunk_relid, void *arg)
 			elog(ERROR, "could not connect to SPI");
 		}
 
+		/* Run NULL validation as compressed relation owner in security-restricted context */
+		TSSecurityContext sctx;
+		ts_security_context_enter(ts_rel_get_owner(settings->fd.compress_relid), 0, &sctx);
+
 		int res = SPI_execute(command.data, true /* read_only */, 0 /*count*/);
 
 		if (res < 0)
@@ -3370,6 +3374,8 @@ validate_set_not_null(Hypertable *ht, Oid chunk_relid, void *arg)
 							 get_rel_name(chunk_relid)))));
 		}
 
+		ts_security_context_exit(&sctx);
+
 		res = SPI_finish();
 		if (res != SPI_OK_FINISH)
 		{
@@ -3387,6 +3393,14 @@ process_altertable_alter_not_null(Hypertable *ht, AlterTableCmd *cmd)
 {
 	if (cmd->subtype == AT_SetNotNull)
 	{
+		/* Only the table owner may run the validation */
+		if (!object_ownercheck(RelationRelationId, ht->main_table_relid, GetUserId()))
+		{
+			aclcheck_error(ACLCHECK_NOT_OWNER,
+						   get_relkind_objtype(get_rel_relkind(ht->main_table_relid)),
+						   get_rel_name(ht->main_table_relid));
+		}
+
 		foreach_chunk(ht, validate_set_not_null, cmd, false);
 	}
 
