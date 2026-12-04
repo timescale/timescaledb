@@ -400,9 +400,19 @@ compressed_column_metadata_attno(const CompressionSettings *settings, Oid chunk_
 								 AttrNumber chunk_attno, Oid compressed_reloid,
 								 char const *metadata_type)
 {
+	char *attname = get_attname(chunk_reloid, chunk_attno, /* missing_ok = */ false);
+	return compressed_column_metadata_attno_by_name(settings,
+													attname,
+													compressed_reloid,
+													metadata_type);
+}
+
+int
+compressed_column_metadata_attno_by_name(const CompressionSettings *settings, const char *attname,
+										 Oid compressed_reloid, char const *metadata_type)
+{
 	Assert(is_sparse_index_type(metadata_type));
 
-	char *attname = get_attname(chunk_reloid, chunk_attno, /* missing_ok = */ false);
 	int16 orderby_pos = ts_array_position(settings->fd.orderby, attname);
 
 	if (orderby_pos != 0 &&
@@ -412,8 +422,7 @@ compressed_column_metadata_attno(const CompressionSettings *settings, Oid chunk_
 		return get_attnum(compressed_reloid, metadata_name);
 	}
 
-	char *metadata_name =
-		compressed_column_metadata_name_v2(metadata_type, (const char **) &attname, 1);
+	char *metadata_name = compressed_column_metadata_name_v2(metadata_type, &attname, 1);
 	return get_attnum(compressed_reloid, metadata_name);
 }
 
