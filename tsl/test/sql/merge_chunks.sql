@@ -1030,3 +1030,40 @@ CALL merge_chunks(:'DD_C2', :'DD_C1');
 \set ON_ERROR_STOP 1
 RESET timescaledb.enable_merge_multidim_chunks;
 DROP TABLE merge_diff_dims;
+
+-- Concurrent merge cannot run from a function
+CREATE TABLE merge_func(time timestamptz NOT NULL, val int);
+SELECT table_name FROM create_hypertable('merge_func', 'time', chunk_time_interval => interval '1 day');
+INSERT INTO merge_func VALUES ('2024-01-01 00:00+00', 1), ('2024-01-02 00:00+00', 2);
+CREATE FUNCTION merge_func_concurrently() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  chunks regclass[] := (SELECT array_agg(c) FROM show_chunks('merge_func') c);
+BEGIN
+  CALL merge_chunks_concurrently(chunks);
+END
+$$;
+CREATE FUNCTION merge_func_two_chunks() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  chunks regclass[] := (SELECT array_agg(c ORDER BY c) FROM show_chunks('merge_func') c);
+BEGIN
+  CALL merge_chunks(chunks[1], chunks[2], concurrently => true);
+END
+$$;
+CREATE PROCEDURE merge_proc_concurrently() LANGUAGE plpgsql AS $$
+DECLARE
+  chunks regclass[] := (SELECT array_agg(c) FROM show_chunks('merge_func') c);
+BEGIN
+  CALL merge_chunks_concurrently(chunks);
+END
+$$;
+\set ON_ERROR_STOP 0
+SELECT merge_func_concurrently();
+SELECT merge_func_two_chunks();
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM show_chunks('merge_func');
+CALL merge_proc_concurrently();
+SELECT count(*) FROM show_chunks('merge_func');
+DROP FUNCTION merge_func_concurrently();
+DROP FUNCTION merge_func_two_chunks();
+DROP PROCEDURE merge_proc_concurrently();
+DROP TABLE merge_func;

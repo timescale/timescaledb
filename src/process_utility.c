@@ -3993,7 +3993,7 @@ process_index_start(ProcessUtilityArgs *args)
 
 	if (info.extended_options.multitransaction)
 	{
-		PreventInTransactionBlock(true,
+		PreventInTransactionBlock(args->context == PROCESS_UTILITY_TOPLEVEL,
 								  "CREATE INDEX ... WITH (timescaledb.transaction_per_chunk)");
 	}
 
