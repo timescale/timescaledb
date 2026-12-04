@@ -140,3 +140,24 @@ DELETE FROM dml_int_cross WHERE i8 = '4294967294'::oid::int4 RETURNING ts;
 DELETE FROM dml_int_cross WHERE i2 = -3::int8 RETURNING ts;
 DELETE FROM dml_int_cross WHERE i2 = 65532::int4 RETURNING ts;
 ROLLBACK;
+
+-- bloom filters work for constants passed by value
+create table dml_byval(ts int, i int, d date, f4 float4);
+select create_hypertable('dml_byval', 'ts', create_default_indexes=>false);
+insert into dml_byval select x, x, '2024-01-01'::date + x, x + 0.5 from generate_series(1, 10000) x;
+alter table dml_byval set (
+    timescaledb.compress,
+    timescaledb.order_by='ts',
+    timescaledb.compress_index = 'bloom(i), bloom(d), bloom(f4)');
+select count(compress_chunk(x)) from show_chunks('dml_byval') x;
+
+SET timescaledb.enable_dml_bloom_filter = on;
+BEGIN;
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_byval WHERE i = 42;
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_byval WHERE d = '2029-08-04'::date;
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_byval WHERE f4 = 4042.5::float4;
+ROLLBACK;
+RESET timescaledb.enable_dml_bloom_filter;

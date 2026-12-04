@@ -333,3 +333,72 @@ DELETE FROM dml_int_cross WHERE i2 = 65532::int4 RETURNING ts;
 ----
 
 ROLLBACK;
+-- bloom filters work for constants passed by value
+create table dml_byval(ts int, i int, d date, f4 float4);
+select create_hypertable('dml_byval', 'ts', create_default_indexes=>false);
+   create_hypertable    
+------------------------
+ (4,public,dml_byval,t)
+
+insert into dml_byval select x, x, '2024-01-01'::date + x, x + 0.5 from generate_series(1, 10000) x;
+alter table dml_byval set (
+    timescaledb.compress,
+    timescaledb.order_by='ts',
+    timescaledb.compress_index = 'bloom(i), bloom(d), bloom(f4)');
+select count(compress_chunk(x)) from show_chunks('dml_byval') x;
+ count 
+-------
+     1
+
+SET timescaledb.enable_dml_bloom_filter = on;
+BEGIN;
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_byval WHERE i = 42;
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 10
+   Compressed batches filtered: 9
+   Batches decompressed: 1
+   Tuples decompressed: 1000
+   Batches checked by bloom: 10
+   Batches pruned by bloom: 9
+   ->  Delete on dml_byval (actual rows=0.00 loops=1)
+         Delete on _hyper_4_4_chunk dml_byval_1
+         ->  Seq Scan on _hyper_4_4_chunk dml_byval_1 (actual rows=1.00 loops=1)
+               Filter: (i = 42)
+               Rows Removed by Filter: 999
+
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_byval WHERE d = '2029-08-04'::date;
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 9
+   Compressed batches filtered: 8
+   Batches decompressed: 1
+   Tuples decompressed: 1000
+   Batches checked by bloom: 9
+   Batches pruned by bloom: 8
+   ->  Delete on dml_byval (actual rows=0.00 loops=1)
+         Delete on _hyper_4_4_chunk dml_byval_1
+         ->  Seq Scan on _hyper_4_4_chunk dml_byval_1 (actual rows=1.00 loops=1)
+               Filter: (d = '08-04-2029'::date)
+               Rows Removed by Filter: 1998
+
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_byval WHERE f4 = 4042.5::float4;
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 8
+   Compressed batches filtered: 7
+   Batches decompressed: 1
+   Tuples decompressed: 1000
+   Batches checked by bloom: 8
+   Batches pruned by bloom: 7
+   ->  Delete on dml_byval (actual rows=0.00 loops=1)
+         Delete on _hyper_4_4_chunk dml_byval_1
+         ->  Seq Scan on _hyper_4_4_chunk dml_byval_1 (actual rows=1.00 loops=1)
+               Filter: (f4 = '4042.5'::real)
+               Rows Removed by Filter: 2997
+
+ROLLBACK;
+RESET timescaledb.enable_dml_bloom_filter;
