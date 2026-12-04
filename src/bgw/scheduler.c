@@ -923,6 +923,8 @@ ts_bgw_scheduler_process(int32 run_for_interval_ms,
 		goto scheduler_exit;
 	}
 
+	jobs_list_needs_update = false;
+
 	/* txn to read the list of jobs from the DB */
 	StartTransactionCommand();
 	PushActiveSnapshot(GetTransactionSnapshot());
@@ -930,8 +932,6 @@ ts_bgw_scheduler_process(int32 run_for_interval_ms,
 	PopActiveSnapshot();
 	CommitTransactionCommand();
 	MemoryContextSwitchTo(scratch_mctx);
-
-	jobs_list_needs_update = false;
 
 	if (run_for_interval_ms > 0)
 	{
@@ -980,12 +980,12 @@ ts_bgw_scheduler_process(int32 run_for_interval_ms,
 
 		if (jobs_list_needs_update)
 		{
+			jobs_list_needs_update = false;
 			StartTransactionCommand();
 			Assert(CurrentMemoryContext == CurTransactionContext);
 			scheduled_jobs = ts_update_scheduled_jobs_list(scheduled_jobs, scheduler_mctx);
 			CommitTransactionCommand();
 			MemoryContextSwitchTo(scratch_mctx);
-			jobs_list_needs_update = false;
 		}
 
 		check_for_stopped_and_timed_out_jobs();

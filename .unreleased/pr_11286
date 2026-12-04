@@ -1,0 +1,1 @@
+Fixes: #11286 Fix a job added right after the job scheduler starts not being run
