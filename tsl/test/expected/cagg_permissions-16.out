@@ -127,8 +127,8 @@ SELECT set_integer_now_func('conditions_for_perm_check_w_grant', 'integer_now_te
 GRANT SELECT, TRIGGER ON conditions_for_perm_check_w_grant TO public;
 insert into conditions_for_perm_check_w_grant
 select generate_series(0, 30, 10), 'POR', 55, 75, 40, 70, NULL;
---need both select and trigger permissions to create a materialized view on top of it.
-GRANT SELECT, TRIGGER ON conditions_for_perm_check_w_grant TO public;
+--need select, trigger and a privilege to lock the table to create a materialized view on top of it.
+GRANT SELECT, TRIGGER, TRUNCATE ON conditions_for_perm_check_w_grant TO public;
 \c  :TEST_DBNAME :ROLE_SUPERUSER
 create schema custom_schema;
 CREATE FUNCTION get_constant() RETURNS INTEGER LANGUAGE SQL IMMUTABLE AS
@@ -271,7 +271,7 @@ SELECT create_hypertable('devices', 'time');
 ----------------------
  (7,public,devices,t)
 
-GRANT SELECT, TRIGGER ON devices TO :ROLE_DEFAULT_PERM_USER_2;
+GRANT SELECT, TRIGGER, TRUNCATE ON devices TO :ROLE_DEFAULT_PERM_USER_2;
 INSERT INTO devices
 SELECT time, (random() * 30)::int, random() * 80
 FROM generate_series('2020-02-01 00:00:00'::timestamptz, '2020-03-01 00:00:00', '1 hour') AS time;
@@ -470,8 +470,8 @@ CREATE INDEX idx_perm_super ON idx_perm_cagg (cnt);
 DROP MATERIALIZED VIEW idx_perm_cagg;
 DROP TABLE idx_perm_metrics;
 ALTER DATABASE :TEST_DBNAME OWNER TO :ROLE_SUPERUSER;
--- A CAgg owner with only SELECT on the source hypertable cannot change
--- granular refresh, which locks the source hypertable, but can drop the CAgg.
+-- Creating a CAgg needs the privileges to lock the source hypertable, since
+-- dropping the CAgg takes an exclusive lock on it.
 \c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
 CREATE TABLE lock_perm_metrics (t TIMESTAMPTZ NOT NULL, v INT);
 SELECT FROM create_hypertable('lock_perm_metrics', 't', chunk_time_interval => interval '1 day');
@@ -479,10 +479,25 @@ SELECT FROM create_hypertable('lock_perm_metrics', 't', chunk_time_interval => i
 
 GRANT SELECT ON lock_perm_metrics TO :ROLE_DEFAULT_PERM_USER_2;
 \c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER_2
+\set ON_ERROR_STOP 0
 CREATE MATERIALIZED VIEW lock_perm_cagg
 WITH (timescaledb.continuous, timescaledb.materialized_only=true) AS
 SELECT time_bucket('1 hour', t) AS bucket, count(*) AS cnt
 FROM lock_perm_metrics GROUP BY bucket WITH NO DATA;
+ERROR:  permission denied for table lock_perm_metrics
+\set ON_ERROR_STOP 1
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+GRANT TRUNCATE ON lock_perm_metrics TO :ROLE_DEFAULT_PERM_USER_2;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER_2
+CREATE MATERIALIZED VIEW lock_perm_cagg
+WITH (timescaledb.continuous, timescaledb.materialized_only=true) AS
+SELECT time_bucket('1 hour', t) AS bucket, count(*) AS cnt
+FROM lock_perm_metrics GROUP BY bucket WITH NO DATA;
+-- Without the privilege, the owner cannot change granular refresh but can
+-- still drop the CAgg.
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+REVOKE TRUNCATE ON lock_perm_metrics FROM :ROLE_DEFAULT_PERM_USER_2;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER_2
 \set ON_ERROR_STOP 0
 ALTER MATERIALIZED VIEW lock_perm_cagg SET (timescaledb.enable_granular_refresh = true);
 ERROR:  permission denied for table lock_perm_metrics
