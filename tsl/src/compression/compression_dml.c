@@ -2260,20 +2260,7 @@ process_predicates(Chunk *ch, CompressionSettings *settings, List *predicates,
 					EqualityPredicate *ep = palloc(sizeof(EqualityPredicate));
 					ep->attno = var->varattno;
 					ep->consttype = arg_value->consttype;
-#ifdef USE_FLOAT8_BYVAL
 					ep->constvalue = arg_value->constvalue;
-#else
-					if (arg_value->constbyval)
-					{
-						ep->constvalue = Int64GetDatum(arg_value->constvalue);
-					}
-					else
-					{
-						ep->constvalue = datumCopy(arg_value->constvalue,
-												   arg_value->constbyval,
-												   arg_value->constlen);
-					}
-#endif
 					eq_preds = lappend(eq_preds, ep);
 				}
 

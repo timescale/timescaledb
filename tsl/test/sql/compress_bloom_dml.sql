@@ -150,3 +150,13 @@ EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
 DELETE FROM dml_xtype WHERE i = 4294967340::int8;
 ROLLBACK;
 RESET timescaledb.enable_dml_bloom_filter;
+
+-- Bloom filters work for constants passed by value
+SET timescaledb.enable_dml_bloom_filter = on;
+BEGIN;
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_xtype WHERE i = 42;
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_xtype WHERE d = '2024-01-03'::date;
+ROLLBACK;
+RESET timescaledb.enable_dml_bloom_filter;
