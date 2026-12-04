@@ -1122,6 +1122,7 @@ chunk_merge_chunks(PG_FUNCTION_ARGS)
 		 * pg_depends and concurrent operations will probably fail anyway if
 		 * we remove the objects. We might as well fail with a deadlock.
 		 */
+		ts_check_relation_owner(relid, false);
 		chunk = ts_chunk_get_by_relid_locked(relid, lockmode, &slice_lock, false);
 
 		if (chunk == NULL)
