@@ -23,6 +23,7 @@
 
 /* Segment types */
 #define TS_STATS_TYPE_CHUNK_SEGMENT 1
+#define TS_STATS_TYPE_MAX TS_STATS_TYPE_CHUNK_SEGMENT
 
 typedef struct TsObservHandleEntry
 {

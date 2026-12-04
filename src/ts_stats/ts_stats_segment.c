@@ -160,7 +160,7 @@ ts_stats_handle_sweep_stale(TsObservHandleTable *tbl)
 }
 
 static void *
-ts_stats_segment_create(TsObservHandleTable *tbl, TsStatsSegmentDesc *desc)
+ts_stats_segment_create(TsObservHandleTable *tbl, const TsStatsSegmentDesc *desc)
 {
 	/*
 	 * A new segment is needed, which usually means that this backend
@@ -231,23 +231,12 @@ ts_stats_segment_create(TsObservHandleTable *tbl, TsStatsSegmentDesc *desc)
 }
 
 /*
- * MyDatabaseId is fixed for a backend's lifetime, so the mapping cached in
- * desc is safe to reuse across calls.
+ * Finds the segment of the current database, or creates and publishes it.
+ * Returns NULL if there is none to use.
  */
-void *
-ts_stats_segment_get(TsStatsSegmentDesc *desc)
+static void *
+ts_stats_segment_attach_or_create(const TsStatsSegmentDesc *desc)
 {
-	if (likely(desc->cached != NULL))
-	{
-		return desc->cached;
-	}
-
-	if (desc->rendezvous_checked)
-	{
-		return NULL;
-	}
-	desc->rendezvous_checked = true;
-
 	TsObservHandleTable **rv =
 		(TsObservHandleTable **) find_rendezvous_variable("ts_stats_handles");
 	TsObservHandleTable *tbl = *rv;
@@ -274,16 +263,16 @@ ts_stats_segment_get(TsStatsSegmentDesc *desc)
 
 		if (seg != NULL)
 		{
-			desc->cached = dsm_segment_address(seg);
-			if (*(uint32 *) desc->cached != TS_STATS_SHMEM_MAGIC)
+			void *addr = dsm_segment_address(seg);
+			if (*(uint32 *) addr != TS_STATS_SHMEM_MAGIC)
 			{
 				elog(WARNING,
 					 "%s: segment for database %u has unexpected magic, disabling",
 					 desc->name,
 					 MyDatabaseId);
-				desc->cached = NULL;
+				return NULL;
 			}
-			return desc->cached;
+			return addr;
 		}
 	}
 	else
@@ -291,8 +280,52 @@ ts_stats_segment_get(TsStatsSegmentDesc *desc)
 		LWLockRelease(&tbl->lock);
 	}
 
-	desc->cached = ts_stats_segment_create(tbl, desc);
-	return desc->cached;
+	return ts_stats_segment_create(tbl, desc);
+}
+
+/*
+ * Per-backend result of the segment lookup, one per segment type. MyDatabaseId
+ * is fixed for a backend's lifetime, so the result is safe to reuse.
+ */
+typedef enum TsStatsSegmentStatus
+{
+	TS_STATS_SEGMENT_UNTRIED = 0,
+	TS_STATS_SEGMENT_FOUND,
+	TS_STATS_SEGMENT_UNAVAILABLE,
+} TsStatsSegmentStatus;
+
+typedef struct TsStatsSegmentState
+{
+	TsStatsSegmentStatus status;
+	void *seg; /* set when status is FOUND */
+} TsStatsSegmentState;
+
+static TsStatsSegmentState segment_state[TS_STATS_TYPE_MAX + 1];
+
+void *
+ts_stats_segment_get_or_create(const TsStatsSegmentDesc *desc)
+{
+	Assert(desc->segment_type > 0 && desc->segment_type <= TS_STATS_TYPE_MAX);
+	TsStatsSegmentState *state = &segment_state[desc->segment_type];
+
+	if (likely(state->status == TS_STATS_SEGMENT_FOUND))
+	{
+		return state->seg;
+	}
+
+	if (state->status == TS_STATS_SEGMENT_UNAVAILABLE)
+	{
+		return NULL;
+	}
+
+	/* Set before the lookup, so that an error during it is not retried. */
+	state->status = TS_STATS_SEGMENT_UNAVAILABLE;
+	state->seg = ts_stats_segment_attach_or_create(desc);
+	if (state->seg != NULL)
+	{
+		state->status = TS_STATS_SEGMENT_FOUND;
+	}
+	return state->seg;
 }
 
 StaticAssertDecl(offsetof(TsStatsChunkSegment, magic) == 0, "magic must be the first field");
@@ -303,7 +336,7 @@ ts_stats_chunk_size_fn(void)
 	return ts_stats_chunk_segment_size((uint32) ts_guc_stats_max_chunks);
 }
 
-static TsStatsSegmentDesc chunk_desc = {
+static const TsStatsSegmentDesc chunk_desc = {
 	.segment_type = TS_STATS_TYPE_CHUNK_SEGMENT,
 	.name = "ts_stats_chunk",
 	.description = "chunk statistics",
@@ -319,7 +352,7 @@ ts_get_stats_chunk_segment(void)
 		return NULL;
 	}
 
-	return ts_stats_segment_get(&chunk_desc);
+	return ts_stats_segment_get_or_create(&chunk_desc);
 }
 
 /*
