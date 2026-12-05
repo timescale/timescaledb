@@ -15,6 +15,7 @@
 #include <catalog/pg_class.h>
 #include <catalog/pg_constraint.h>
 #include <catalog/pg_constraint_d.h>
+#include <catalog/pg_inherits.h>
 #include <catalog/pg_type.h>
 #include <catalog/toasting.h>
 #include <commands/alter.h>
@@ -402,10 +403,33 @@ compressed_column_metadata_attno(const CompressionSettings *settings, Oid chunk_
 								 char const *metadata_type)
 {
 	char *attname = get_attname(chunk_reloid, chunk_attno, /* missing_ok = */ false);
-	return compressed_column_metadata_attno_by_name(settings,
-													attname,
-													compressed_reloid,
-													metadata_type);
+	AttrNumber attno = compressed_column_metadata_attno_by_name(settings,
+																attname,
+																compressed_reloid,
+																metadata_type);
+	if (attno == InvalidAttrNumber)
+	{
+		return InvalidAttrNumber;
+	}
+
+	/* callers build expressions with these types, so the column must have them */
+	bool is_value_metadata =
+		strcmp(metadata_type, "min") == 0 || strcmp(metadata_type, "max") == 0 ||
+		strcmp(metadata_type, "first") == 0 || strcmp(metadata_type, "last") == 0;
+	Oid expected_typid = is_value_metadata ? get_atttype(chunk_reloid, chunk_attno) :
+											 ts_custom_type_cache_get(CUSTOM_TYPE_BLOOM1)->type_oid;
+	Oid actual_typid = get_atttype(compressed_reloid, attno);
+	if (actual_typid != expected_typid)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("column \"%s\" of columnstore table has type %s but %s was expected",
+						get_attname(compressed_reloid, attno, false),
+						format_type_be(actual_typid),
+						format_type_be(expected_typid))));
+	}
+
+	return attno;
 }
 
 int
@@ -1094,6 +1118,25 @@ create_compress_chunk(Chunk *src_chunk, Oid table_id, bool skip_segmentby_defaul
 							   get_rel_name(owner_relid))));
 		}
 
+		/* DDL on parents, children or the row type would reach the table */
+		HeapTuple classtup = SearchSysCache1(RELOID, ObjectIdGetDatum(table_id));
+		if (!HeapTupleIsValid(classtup))
+		{
+			elog(ERROR, "cache lookup failed for relation %u", table_id);
+		}
+		Form_pg_class classform = (Form_pg_class) GETSTRUCT(classtup);
+		bool is_plain = !classform->relispartition && !classform->relhassubclass &&
+						!OidIsValid(classform->reloftype);
+		ReleaseSysCache(classtup);
+		if (!is_plain || has_superclass(table_id))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("relation \"%s\" is not a valid compressed chunk",
+							get_rel_name(table_id)),
+					 errdetail("The relation is a typed table or part of an inheritance tree.")));
+		}
+
 		/*
 		 * Make sure it has every column the settings require, otherwise a
 		 * later query over the chunk fails when a missing column is looked up.
@@ -1132,6 +1175,42 @@ create_compress_chunk(Chunk *src_chunk, Oid table_id, bool skip_segmentby_defaul
 								   format_type_be(expected_typid))));
 			}
 		}
+
+		/* Queries find metadata columns by name, so reject any the settings do not require */
+		Relation rel = table_open(table_id, AccessShareLock);
+		TupleDesc desc = RelationGetDescr(rel);
+		for (int i = 0; i < desc->natts; i++)
+		{
+			Form_pg_attribute attr = TupleDescAttr(desc, i);
+			const char *name = NameStr(attr->attname);
+			bool required = false;
+
+			if (attr->attisdropped || strncmp(name,
+											  COMPRESSION_COLUMN_METADATA_PREFIX,
+											  strlen(COMPRESSION_COLUMN_METADATA_PREFIX)) != 0)
+			{
+				continue;
+			}
+
+			foreach_node(ColumnDef, coldef, column_defs)
+			{
+				if (strcmp(coldef->colname, name) == 0)
+				{
+					required = true;
+					break;
+				}
+			}
+
+			if (!required)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_RESERVED_NAME),
+						 errmsg("relation \"%s\" is not a valid compressed chunk",
+								get_rel_name(table_id)),
+						 errdetail("Column \"%s\" is not a metadata column of the chunk.", name)));
+			}
+		}
+		table_close(rel, NoLock);
 
 		/*
 		 * The data comes from the outside, make sure that the batches have
@@ -2820,6 +2899,16 @@ tsl_process_compress_table_rename_column(Hypertable *ht, const RenameStmt *stmt)
 				Assert(from_to != NULL);
 				Assert(from_to->from != NULL);
 				Assert(from_to->to != NULL);
+				/* never bind the renamed column to an existing metadata column */
+				if (get_attnum(compressed_relid, from_to->to) != InvalidAttrNumber)
+				{
+					ereport(ERROR,
+							(errcode(ERRCODE_DUPLICATE_COLUMN),
+							 errmsg("compressed chunk \"%s\" already has column \"%s\"",
+									get_rel_name(compressed_relid),
+									from_to->to),
+							 errhint("Decompress the chunk before renaming the column.")));
+				}
 				if (get_attnum(compressed_relid, from_to->from) == InvalidAttrNumber)
 				{
 					continue;
