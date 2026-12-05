@@ -1,0 +1,1 @@
+Fixes: #11309 Check that a continuous aggregate groups by the granular refresh column itself, not an expression or another column aliased to its name
