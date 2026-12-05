@@ -489,6 +489,8 @@ scheduled_ts_bgw_job_start(ScheduledBgwJob *sjob,
 			bgw_scheduler_on_postmaster_death();
 			break;
 		case BGWH_STARTED:
+			sjob->job.job_history.pid = pid;
+
 			/*
 			 * Only pass the handle on once the worker has started. If it
 			 * already stopped, the handle is freed below.
@@ -603,9 +605,14 @@ ts_update_scheduled_jobs_list(List *cur_jobs_list, MemoryContext mctx)
 		{
 			/*
 			 * Then this job already exists. Copy over any state and advance
-			 * both pointers.
+			 * both pointers. The reloaded catalog tuple does not contain the
+			 * execution history state of a run already in progress, so keep
+			 * it from the current job.
 			 */
+			BgwJobHistory job_history = cur_sjob->job.job_history;
+
 			cur_sjob->job = new_sjob->job;
+			cur_sjob->job.job_history = job_history;
 			*new_sjob = *cur_sjob;
 
 			/* reload the scheduling information from the job_stats */

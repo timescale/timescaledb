@@ -193,6 +193,8 @@ static const TableIndexDef catalog_table_index_definitions[_MAX_CATALOG_TABLES] 
 		.length = _MAX_BGW_JOB_STAT_HISTORY_INDEX,
 		.names = (char *[]) {
 			[BGW_JOB_STAT_HISTORY_PKEY_IDX] = "bgw_job_stat_history_pkey",
+			[BGW_JOB_STAT_HISTORY_JOB_ID_EXECUTION_START_IDX] =
+				"bgw_job_stat_history_job_id_execution_start_idx",
 		},
 	},
 	[METADATA] = {
