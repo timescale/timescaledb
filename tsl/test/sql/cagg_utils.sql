@@ -265,3 +265,24 @@ SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT 1 INTO t $$);
 SET ROLE :ROLE_DEFAULT_PERM_USER_2;
 SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT time_bucket('4 hour', time), avg(value) FROM timestamptz_ht GROUP BY 1 $$);
 RESET ROLE;
+
+-- Bucket arguments are evaluated as the owner of the continuous aggregate
+CREATE SCHEMA cagg_owner_schema AUTHORIZATION :ROLE_DEFAULT_PERM_USER;
+SET ROLE :ROLE_DEFAULT_PERM_USER;
+CREATE TABLE cagg_owner_schema.ht(time timestamptz NOT NULL, value float8);
+SELECT table_name FROM create_hypertable('cagg_owner_schema.ht', 'time');
+CREATE FUNCTION cagg_owner_schema.offset_fn() RETURNS interval AS $$
+BEGIN
+  RAISE NOTICE 'offset_fn called as %', current_user;
+  RETURN '1 hour'::interval;
+END
+$$ LANGUAGE plpgsql IMMUTABLE;
+CREATE MATERIALIZED VIEW cagg_owner_schema.cagg WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 day', time, "offset" => cagg_owner_schema.offset_fn()) AS bucket, avg(value)
+FROM cagg_owner_schema.ht GROUP BY 1 WITH NO DATA;
+RESET ROLE;
+
+SELECT bf.bucket_width, bf.bucket_offset
+FROM _timescaledb_catalog.continuous_agg, LATERAL _timescaledb_functions.cagg_get_bucket_function_info(mat_hypertable_id) AS bf
+WHERE user_view_name = 'cagg';
+ALTER MATERIALIZED VIEW cagg_owner_schema.cagg SET (timescaledb.materialized_only = false);
