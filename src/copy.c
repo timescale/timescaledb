@@ -1192,6 +1192,9 @@ copyfrom(CopyChunkState *ccstate, ParseState *pstate, Hypertable *ht, MemoryCont
 		if (insertMethod != buffer->method)
 		{
 			TSCopyMultiInsertInfoFlush(&multiInsertInfo, cis);
+
+			/* The flush can evict and free the current chunk insert state */
+			cis = ts_chunk_tuple_routing_find_chunk(ccstate->ctr, point);
 		}
 
 		/*
