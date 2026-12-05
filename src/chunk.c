@@ -3537,7 +3537,7 @@ chunk_update_catalog_tuple(ItemPointer tid, FormData_chunk *update)
  * from the catalog table is expected to first call this function. Refer to
  * chunk_update_catalog_tuple() for more details.
  */
-static bool
+static void
 lock_chunk_tuple(int32 chunk_id, ItemPointer tid, FormData_chunk *form)
 {
 	ScanTupLock scantuplock = {
@@ -3600,7 +3600,7 @@ lock_chunk_tuple(int32 chunk_id, ItemPointer tid, FormData_chunk *form)
 	}
 	ts_scan_iterator_close(&iterator);
 
-	return success;
+	Ensure(success, "chunk id %d not found", chunk_id);
 }
 
 /*
@@ -3722,10 +3722,8 @@ ts_chunk_clear_status(Chunk *chunk, int32 status)
 
 	FormData_chunk form;
 	ItemPointerData tid;
-	bool PG_USED_FOR_ASSERTS_ONLY found;
 
-	found = lock_chunk_tuple(chunk->fd.id, &tid, &form);
-	Assert(found);
+	lock_chunk_tuple(chunk->fd.id, &tid, &form);
 
 	/* applying the flags after locking the metadata tuple */
 	int32 old_status = form.status;
@@ -3758,10 +3756,8 @@ ts_chunk_add_status(Chunk *chunk, int32 status)
 	}
 	FormData_chunk form;
 	ItemPointerData tid;
-	bool PG_USED_FOR_ASSERTS_ONLY found;
 
-	found = lock_chunk_tuple(chunk->fd.id, &tid, &form);
-	Assert(found);
+	lock_chunk_tuple(chunk->fd.id, &tid, &form);
 
 	/* Somebody could update the status before we are able to lock it so check again */
 	if (ts_flags_are_set_32(form.status, CHUNK_STATUS_FROZEN))
@@ -3811,10 +3807,8 @@ ts_chunk_set_compressed(Chunk *chunk)
 
 	FormData_chunk form;
 	ItemPointerData tid;
-	bool PG_USED_FOR_ASSERTS_ONLY found;
 
-	found = lock_chunk_tuple(chunk->fd.id, &tid, &form);
-	Assert(found);
+	lock_chunk_tuple(chunk->fd.id, &tid, &form);
 
 	/* Somebody could update the status before we are able to lock it so check again */
 	if (ts_flags_are_set_32(form.status, CHUNK_STATUS_FROZEN))
@@ -3858,10 +3852,8 @@ ts_chunk_clear_compressed(Chunk *chunk)
 
 	FormData_chunk form;
 	ItemPointerData tid;
-	bool PG_USED_FOR_ASSERTS_ONLY found;
 
-	found = lock_chunk_tuple(chunk->fd.id, &tid, &form);
-	Assert(found);
+	lock_chunk_tuple(chunk->fd.id, &tid, &form);
 
 	/* Somebody could update the status before we are able to lock it so check again */
 	if (ts_flags_are_set_32(form.status, CHUNK_STATUS_FROZEN))
