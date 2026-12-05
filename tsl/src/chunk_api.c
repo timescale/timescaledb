@@ -394,6 +394,12 @@ validate_and_check_privileges_for_creating_chunk(Oid hyper_relid, Oid chunk_tabl
 						   OBJECT_TABLE /* only table is allowed */,
 						   get_rel_name(chunk_table_relid));
 		}
+
+		/* Like ATTACH PARTITION, require ownership of the hypertable too */
+		if (!object_ownercheck(RelationRelationId, hyper_relid, GetUserId()))
+		{
+			aclcheck_error(ACLCHECK_NOT_OWNER, OBJECT_TABLE, get_rel_name(hyper_relid));
+		}
 	}
 
 	AclResult acl_result = pg_class_aclcheck(hyper_relid, GetUserId(), ACL_INSERT);
