@@ -4621,12 +4621,6 @@ process_create_table_end(Node *parsetree)
 	}
 }
 
-static inline const char *
-typename_get_unqual_name(TypeName *tn)
-{
-	return strVal(llast(tn->names));
-}
-
 static void
 process_alter_column_type_start(ParseState *pstate, Hypertable *ht, AlterTableCmd *cmd)
 {
@@ -4711,8 +4705,6 @@ process_alter_column_type_start(ParseState *pstate, Hypertable *ht, AlterTableCm
 static void
 process_alter_column_type_end(Hypertable *ht, AlterTableCmd *cmd)
 {
-	ColumnDef *coldef = (ColumnDef *) cmd->def;
-	Oid new_type = TypenameGetTypid(typename_get_unqual_name(coldef->typeName));
 	Dimension *dim =
 		ts_hyperspace_get_mutable_dimension_by_name(ht->space, DIMENSION_TYPE_ANY, cmd->name);
 
@@ -4720,6 +4712,11 @@ process_alter_column_type_end(Hypertable *ht, AlterTableCmd *cmd)
 	{
 		return;
 	}
+
+	/* Use the column's actual type, not a lookup of the unqualified type name */
+	AttrNumber attnum = get_attnum(ht->main_table_relid, cmd->name);
+	Ensure(attnum != InvalidAttrNumber, "column \"%s\" not found", cmd->name);
+	Oid new_type = get_atttype(ht->main_table_relid, attnum);
 
 	ts_dimension_set_type(dim, new_type);
 	ts_process_utility_set_expect_chunk_modification(true);
