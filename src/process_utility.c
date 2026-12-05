@@ -496,7 +496,8 @@ check_table_in_rangevar_list(List *rvlist, Name schema_name, Name table_name)
 	{
 		RangeVar *rvar = lfirst_node(RangeVar, l);
 
-		if (strcmp(rvar->relname, NameStr(*table_name)) == 0 &&
+		/* Unqualified names never match; adding a duplicate entry is harmless */
+		if (rvar->schemaname != NULL && strcmp(rvar->relname, NameStr(*table_name)) == 0 &&
 			strcmp(rvar->schemaname, NameStr(*schema_name)) == 0)
 		{
 			return true;
