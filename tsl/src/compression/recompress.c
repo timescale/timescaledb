@@ -331,6 +331,7 @@ compress_chunk_populate_recompress_ctx(CompressionSettings *settings,
 			position = n + 1;
 			attname = ts_array_get_element_text(settings->fd.segmentby, position);
 			col_attno = get_attnum(chunk_rel->rd_id, attname);
+			Ensure(col_attno != InvalidAttrNumber, "column \"%s\" not found", attname);
 			recompress_ctx->current_segment[n].chunk_offset = AttrNumberGetAttrOffset(col_attno);
 			recompress_ctx->current_segment[n].segment_info =
 				segment_info_new(TupleDescAttr(RelationGetDescr(chunk_rel),
@@ -341,6 +342,7 @@ compress_chunk_populate_recompress_ctx(CompressionSettings *settings,
 			position = n - recompress_ctx->num_segmentby + 1;
 			attname = ts_array_get_element_text(settings->fd.orderby, position);
 			col_attno = get_attnum(chunk_rel->rd_id, attname);
+			Ensure(col_attno != InvalidAttrNumber, "column \"%s\" not found", attname);
 			recompress_ctx->current_segment[n].chunk_offset = AttrNumberGetAttrOffset(col_attno);
 		}
 		attr = TupleDescAttr(RelationGetDescr(chunk_rel),
