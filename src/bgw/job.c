@@ -1085,14 +1085,49 @@ ts_bgw_job_has_timeout(BgwJob *job)
 											IntervalPGetDatum(&zero_val)));
 }
 
+/* Add an interval to a timestamp, returning false instead of an error when out of range */
+bool
+ts_bgw_job_add_interval(TimestampTz ts, const Interval *interval, TimestampTz *result)
+{
+	MemoryContext oldctx = CurrentMemoryContext;
+	ResourceOwner oldowner = CurrentResourceOwner;
+	volatile bool ok = false;
+
+	BeginInternalSubTransaction("add job interval");
+	PG_TRY();
+	{
+		*result = DatumGetTimestampTz(DirectFunctionCall2(timestamptz_pl_interval,
+														  TimestampTzGetDatum(ts),
+														  IntervalPGetDatum(interval)));
+		ok = true;
+		ReleaseCurrentSubTransaction();
+	}
+	PG_CATCH();
+	{
+		RollbackAndReleaseCurrentSubTransaction();
+		MemoryContextSwitchTo(oldctx);
+		FlushErrorState();
+	}
+	PG_END_TRY();
+	MemoryContextSwitchTo(oldctx);
+	CurrentResourceOwner = oldowner;
+
+	return ok;
+}
+
 /* Return the timestamp at which to kill the job due to a timeout */
 TimestampTz
 ts_bgw_job_timeout_at(BgwJob *job, TimestampTz start_time)
 {
-	/* timestamptz plus interval */
-	return DatumGetTimestampTz(DirectFunctionCall2(timestamptz_pl_interval,
-												   TimestampTzGetDatum(start_time),
-												   IntervalPGetDatum(&job->fd.max_runtime)));
+	TimestampTz res;
+
+	/* Use no timeout when start time plus max_runtime is out of range */
+	if (!ts_bgw_job_add_interval(start_time, &job->fd.max_runtime, &res))
+	{
+		elog(LOG, "timeout for job %d is out of range: using no timeout", job->fd.id);
+		return DT_NOEND;
+	}
+	return res;
 }
 
 TS_FUNCTION_INFO_V1(ts_bgw_job_entrypoint);
@@ -1660,11 +1695,11 @@ ts_bgw_job_validate_schedule_interval(Interval *schedule_interval)
 
 	if (DatumGetInt32(DirectFunctionCall2(interval_cmp,
 										  IntervalPGetDatum(schedule_interval),
-										  IntervalPGetDatum(&zero))) < 0)
+										  IntervalPGetDatum(&zero))) <= 0)
 	{
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("schedule interval cannot be negative"),
+				 errmsg("schedule interval must be greater than zero"),
 				 errdetail("Fixed schedule jobs require a positive schedule interval.")));
 	}
 }
