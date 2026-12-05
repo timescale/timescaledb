@@ -2429,6 +2429,23 @@ compression_settings_set_manually_for_create(Hypertable *ht, CompressionSettings
 	ts_compression_settings_update(settings);
 }
 
+/* Error out if a compressed chunk column exists with a type other than typid */
+static void
+check_compressed_column_type(Oid compressed_relid, const char *attname, Oid typid)
+{
+	AttrNumber attno = get_attnum(compressed_relid, attname);
+
+	if (attno != InvalidAttrNumber && get_atttype(compressed_relid, attno) != typid)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("compressed chunk \"%s\" has column \"%s\" of another type",
+						get_rel_name(compressed_relid),
+						attname),
+				 errhint("Decompress the chunk before adding the column.")));
+	}
+}
+
 /* Add a column to a table that has compression enabled
  * This function specifically adds the column to the internal compression table.
  */
@@ -2444,6 +2461,10 @@ tsl_process_compress_table_add_column(Hypertable *ht, ColumnDef *orig_def)
 	List *chunks = ts_chunk_get_by_hypertable_id(ht->fd.id);
 	ListCell *lc;
 	Oid coloid = LookupTypeNameOid(NULL, orig_def->typeName, false);
+	/* differs from coloid for ADD COLUMN IF NOT EXISTS on an existing column */
+	Oid ht_coltype =
+		get_atttype(ht->main_table_relid, get_attnum(ht->main_table_relid, orig_def->colname));
+	Oid compresseddata_oid = ts_custom_type_cache_get(CUSTOM_TYPE_COMPRESSED_DATA)->type_oid;
 
 	foreach (lc, chunks)
 	{
@@ -2453,14 +2474,42 @@ tsl_process_compress_table_add_column(Hypertable *ht, ColumnDef *orig_def)
 		{
 			continue;
 		}
+		CompressionSettings *settings =
+			ts_compression_settings_get_by_compress_relid(compressed_relid);
+
+		/* never bind the column to leftover compressed columns of another type */
+		AttrNumber attno = get_attnum(compressed_relid, orig_def->colname);
+		if (attno != InvalidAttrNumber &&
+			get_atttype(compressed_relid, attno) != compresseddata_oid)
+		{
+			check_compressed_column_type(compressed_relid, orig_def->colname, ht_coltype);
+		}
+		List *meta_names = NIL;
+		int16 orderby_pos = ts_array_position(settings->fd.orderby, orig_def->colname);
+		if (orderby_pos > 0)
+		{
+			meta_names = list_make2(column_segment_min_name(orderby_pos),
+									column_segment_max_name(orderby_pos));
+		}
+		for (size_t i = 0; i < lengthof(sparse_index_types); i++)
+		{
+			meta_names =
+				lappend(meta_names,
+						compressed_column_metadata_name_v2(sparse_index_types[i],
+														   (const char **) &orig_def->colname,
+														   1));
+		}
+		foreach_ptr(char, meta_name, meta_names)
+		{
+			check_compressed_column_type(compressed_relid, meta_name, ht_coltype);
+		}
+
 		/* don't add column to this chunk if the chunk has the column already */
-		if (get_attnum(compressed_relid, orig_def->colname) != InvalidAttrNumber)
+		if (attno != InvalidAttrNumber)
 		{
 			continue;
 		}
 		ColumnDef *coldef = build_columndef_singlecolumn(orig_def->colname, coloid);
-		CompressionSettings *settings =
-			ts_compression_settings_get_by_compress_relid(compressed_relid);
 		add_column_to_compression_table(compressed_relid, settings, coldef);
 	}
 }

@@ -5560,7 +5560,8 @@ process_altertable_end_subcmd(Hypertable *ht, Node *parsetree, ObjectAddress *ob
 		default:
 			break;
 	}
-	if (ts_cm_functions->process_altertable_cmd)
+	/* column drops reach the columnstore code from the sql_drop event */
+	if (ts_cm_functions->process_altertable_cmd && cmd->subtype != AT_DropColumn)
 	{
 		ts_cm_functions->process_altertable_cmd(ht, cmd);
 	}
@@ -6670,6 +6671,22 @@ process_drop_table_column(EventTriggerDropTableColumn *obj)
 	if (ht)
 	{
 		process_altertable_drop_column(ht, obj->column);
+
+		/* skip when the whole table is dropped too */
+		if (ts_cm_functions->process_altertable_cmd &&
+			SearchSysCacheExists1(RELOID, ObjectIdGetDatum(obj->relid)))
+		{
+			AlterTableCmd cmd = {
+				.type = T_AlterTableCmd,
+				.subtype = AT_DropColumn,
+				.name = pstrdup(obj->column),
+			};
+
+			/* keep the compressed chunk changes out of the collected commands */
+			EventTriggerInhibitCommandCollection();
+			ts_cm_functions->process_altertable_cmd(ht, &cmd);
+			EventTriggerUndoInhibitCommandCollection();
+		}
 	}
 
 	ts_cache_release(&hcache);

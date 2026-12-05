@@ -2934,22 +2934,15 @@ SELECT _timescaledb_functions.create_compressed_chunk(:'CHUNK1', 'prebuilt', 0, 
 -------------------------------------------
  _timescaledb_internal._hyper_34_127_chunk
 
--- New column of compressed integers is added to 2nd chunk, 1st compressed chunk has new column of wrong type
-ALTER TABLE t_addcol ADD COLUMN wrongcol int DEFAULT 42;
-SELECT count(*) AS newcol_in_chunk2_compressed FROM pg_attribute WHERE attrelid = :'COMP2'::regclass AND attname = 'newcol';
- newcol_in_chunk2_compressed 
------------------------------
-                           0
-
--- decompress_chunk should detect that "wrongcol" has wrong type and print error message with non-internal error code
+-- Adding the column fails because the 1st compressed chunk has a column of wrong type
 \set ON_ERROR_STOP 0
-SELECT test_has_proper_errcode(format('SELECT count(decompress_chunk(%L))', :'CHUNK1'));
+SELECT test_has_proper_errcode('ALTER TABLE t_addcol ADD COLUMN wrongcol int DEFAULT 42');
  test_has_proper_errcode 
 -------------------------
  t
 
-SELECT count(decompress_chunk(:'CHUNK1'));
-ERROR:  compressed table type 'text' does not match decompressed table type 'integer' for segment-by column "wrongcol"
+ALTER TABLE t_addcol ADD COLUMN wrongcol int DEFAULT 42;
+ERROR:  compressed chunk "prebuilt" has column "wrongcol" of another type
 \set ON_ERROR_STOP 1
 drop table t_addcol cascade;
 -- Check that adding new column with metadata column name produces correct error message
@@ -3078,3 +3071,163 @@ SELECT count(*) FROM altered_cs;
 
 DROP TABLE altered_cs;
 DROP PROCEDURE test_altered_cs;
+-- column drops cascaded from other objects
+CREATE TABLE cascade_drop(time timestamptz NOT NULL, device int, b numeric,
+    g numeric GENERATED ALWAYS AS (b * 2) STORED, v numeric GENERATED ALWAYS AS (b + 1) STORED);
+SELECT create_hypertable('cascade_drop', 'time', create_default_indexes => false);
+     create_hypertable      
+----------------------------
+ (37,public,cascade_drop,t)
+
+ALTER TABLE cascade_drop SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'g, time');
+INSERT INTO cascade_drop(time, device, b) VALUES ('2025-01-01 00:00+00', 1, 1), ('2025-01-01 00:01+00', 1, 2);
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_drop') ch;
+ count 
+-------
+     1
+
+\set ON_ERROR_STOP 0
+-- orderby column removed through dependency
+ALTER TABLE cascade_drop DROP COLUMN b CASCADE;
+NOTICE:  drop cascades to 4 other objects
+ERROR:  cannot drop orderby or segmentby column from a hypertable with columnstore enabled
+\set ON_ERROR_STOP 1
+-- non-key generated columns removed through dependency
+SELECT count(decompress_chunk(ch)) FROM show_chunks('cascade_drop') ch;
+ count 
+-------
+     1
+
+ALTER TABLE cascade_drop SET (timescaledb.compress_orderby = 'time');
+NOTICE:  updated compression settings will only apply to future compressions
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_drop') ch;
+ count 
+-------
+     1
+
+ALTER TABLE cascade_drop DROP COLUMN b CASCADE;
+NOTICE:  drop cascades to 4 other objects
+SELECT attname FROM pg_attribute a, show_chunks('cascade_drop') ch, _timescaledb_catalog.compression_settings cs
+WHERE cs.relid = ch AND a.attrelid = cs.compress_relid AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY attname;
+        attname         
+------------------------
+ _ts_meta_count
+ _ts_meta_max_1
+ _ts_meta_min_1
+ _ts_meta_v2_first_time
+ _ts_meta_v2_last_time
+ device
+ time
+
+ALTER TABLE cascade_drop ADD COLUMN v int8;
+DELETE FROM cascade_drop WHERE v = 1;
+SELECT count(*) FROM cascade_drop;
+ count 
+-------
+     2
+
+DROP TABLE cascade_drop;
+-- column drops cascaded from DROP TYPE
+CREATE TYPE cascade_type AS ENUM ('a', 'b');
+CREATE TABLE cascade_type_drop(time timestamptz NOT NULL, device int, e cascade_type, s cascade_type);
+SELECT create_hypertable('cascade_type_drop', 'time', create_default_indexes => false);
+        create_hypertable        
+---------------------------------
+ (38,public,cascade_type_drop,t)
+
+ALTER TABLE cascade_type_drop SET (timescaledb.compress, timescaledb.compress_segmentby = 's',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cascade_type_drop VALUES ('2025-01-01 00:00+00', 1, 'a', 'a');
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_type_drop') ch;
+ count 
+-------
+     1
+
+\set ON_ERROR_STOP 0
+-- segmentby column removed through DROP TYPE
+DROP TYPE cascade_type CASCADE;
+NOTICE:  drop cascades to 5 other objects
+ERROR:  cannot drop orderby or segmentby column from a hypertable with columnstore enabled
+\set ON_ERROR_STOP 1
+-- segmentby column of a compressed chunk removed through DROP TYPE
+ALTER TABLE cascade_type_drop SET (timescaledb.compress_segmentby = 'device');
+NOTICE:  updated compression settings will only apply to future compressions
+\set ON_ERROR_STOP 0
+DROP TYPE cascade_type CASCADE;
+NOTICE:  drop cascades to 5 other objects
+ERROR:  cannot drop orderby or segmentby column from a chunk with columnstore enabled
+\set ON_ERROR_STOP 1
+SELECT count(decompress_chunk(ch)) FROM show_chunks('cascade_type_drop') ch;
+ count 
+-------
+     1
+
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_type_drop') ch;
+ count 
+-------
+     1
+
+DROP TYPE cascade_type CASCADE;
+NOTICE:  drop cascades to 4 other objects
+SELECT attname FROM pg_attribute a, show_chunks('cascade_type_drop') ch, _timescaledb_catalog.compression_settings cs
+WHERE cs.relid = ch AND a.attrelid = cs.compress_relid AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY attname;
+        attname         
+------------------------
+ _ts_meta_count
+ _ts_meta_max_1
+ _ts_meta_min_1
+ _ts_meta_v2_first_time
+ _ts_meta_v2_last_time
+ device
+ time
+
+SELECT count(*) FROM cascade_type_drop;
+ count 
+-------
+     1
+
+DROP TABLE cascade_type_drop;
+-- ADD COLUMN IF NOT EXISTS on an existing orderby column
+CREATE TABLE cascade_ine(time timestamptz NOT NULL, device int, v int);
+SELECT create_hypertable('cascade_ine', 'time', create_default_indexes => false);
+     create_hypertable     
+---------------------------
+ (39,public,cascade_ine,t)
+
+ALTER TABLE cascade_ine SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cascade_ine VALUES ('2025-01-01 00:00+00', 1, 1);
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_ine') ch;
+ count 
+-------
+     1
+
+ALTER TABLE cascade_ine ADD COLUMN IF NOT EXISTS time int;
+NOTICE:  column "time" of relation "cascade_ine" already exists, skipping
+ALTER TABLE cascade_ine ADD COLUMN IF NOT EXISTS device text;
+NOTICE:  column "device" of relation "cascade_ine" already exists, skipping
+DROP TABLE cascade_ine;
+-- hypertable dropped together with the type of one of its columns
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE SCHEMA cascade_schema;
+CREATE TYPE cascade_schema.comp AS (a int);
+CREATE TABLE cascade_schema.ht(time timestamptz NOT NULL, device int, c cascade_schema.comp);
+SELECT create_hypertable('cascade_schema.ht', 'time', create_default_indexes => false);
+    create_hypertable     
+--------------------------
+ (40,cascade_schema,ht,t)
+
+ALTER TABLE cascade_schema.ht SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cascade_schema.ht VALUES ('2025-01-01 00:00+00', 1, ROW(1));
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_schema.ht') ch;
+ count 
+-------
+     1
+
+DROP SCHEMA cascade_schema CASCADE;
+NOTICE:  drop cascades to 3 other objects
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
