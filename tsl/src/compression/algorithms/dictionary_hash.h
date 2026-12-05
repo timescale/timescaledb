@@ -13,15 +13,13 @@
  * `simple8b_rle`).
  */
 #include <postgres.h>
-#include <funcapi.h>
+#include <utils/datum.h>
 #include <utils/typcache.h>
-
-#include "compat/compat.h"
 
 typedef struct HashMeta
 {
-	FunctionCallInfo hash_info;
-	FunctionCallInfo eq_info;
+	int16 typlen;
+	bool typbyval;
 } HashMeta;
 
 typedef struct DictionaryHashItem
@@ -50,46 +48,39 @@ static bool datum_eq(dictionary_hash *tb, Datum a, Datum b);
 #define SH_DECLARE
 #include "lib/simplehash.h"
 
+/*
+ * Dictionary entries are keyed by the binary image of the value, not by the
+ * type's = operator. Values the operator treats as equal can still differ, for
+ * example interval '1 mon' and '30 days' or jsonb '1.0' and '1.00', and sharing
+ * an entry would decompress all of them to the first one seen. The image hash
+ * and comparison both detoast varlena inputs and ignore whether the header is
+ * short or long, so identical images always hash the same.
+ */
 static uint32
 datum_hash(dictionary_hash *tb, Datum key)
 {
 	HashMeta *meta = (HashMeta *) tb->private_data;
-	FunctionCallInfo fcinfo = meta->hash_info;
-	Datum value;
 
-	FC_SET_ARG(fcinfo, 0, key);
-	fcinfo->isnull = false;
-
-	value = FunctionCallInvoke(fcinfo);
-	Assert(!fcinfo->isnull);
-
-	return DatumGetUInt32(value);
+	return datum_image_hash(key, meta->typbyval, meta->typlen);
 }
 
 static bool
 datum_eq(dictionary_hash *tb, Datum a, Datum b)
 {
 	HashMeta *meta = (HashMeta *) tb->private_data;
-	FunctionCallInfo fcinfo = meta->eq_info;
-	Datum value;
 
-	FC_SET_ARG(fcinfo, 0, a);
-	FC_SET_ARG(fcinfo, 1, b);
-	fcinfo->isnull = false;
-
-	value = FunctionCallInvoke(fcinfo);
-	Assert(!fcinfo->isnull);
-
-	return DatumGetBool(value);
+	return datum_image_eq(a, b, meta->typbyval, meta->typlen);
 }
 
 static dictionary_hash *
 dictionary_hash_alloc(TypeCacheEntry *tentry)
 {
 	HashMeta *meta = palloc(sizeof(*meta));
-	Oid collation = InvalidOid;
-	collation = tentry->typcollation;
 
+	/*
+	 * datum_hash() and datum_eq() do not use the type's hash function or =
+	 * operator, but the dictionary stays limited to types that have both.
+	 */
 	if (tentry->hash_proc_finfo.fn_addr == NULL || tentry->eq_opr_finfo.fn_addr == NULL)
 	{
 		elog(ERROR,
@@ -97,16 +88,8 @@ dictionary_hash_alloc(TypeCacheEntry *tentry)
 			 "equality function");
 	}
 
-	/* May be more correct to get collation defined on the column, which may be different than the
-	 * collation defined on the type (what we're currently using). We need to think about
-	 * backwards compatibility, and different collations. Should only affect compression ratios
-	 * anyway.
-	 */
-	meta->eq_info = HEAP_FCINFO(2);
-	InitFunctionCallInfoData(*meta->eq_info, &tentry->eq_opr_finfo, 2, collation, NULL, NULL);
-
-	meta->hash_info = HEAP_FCINFO(2);
-	InitFunctionCallInfoData(*meta->hash_info, &tentry->hash_proc_finfo, 1, collation, NULL, NULL);
+	meta->typlen = tentry->typlen;
+	meta->typbyval = tentry->typbyval;
 
 	return dictionary_create(CurrentMemoryContext, 10, meta);
 }

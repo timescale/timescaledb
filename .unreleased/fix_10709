@@ -1,0 +1,1 @@
+Fixes: #10709 Fix dictionary compression replacing values with equal but different ones, such as interval '1 mon' with '30 days'
