@@ -158,7 +158,8 @@ check_chunk_alter_table_operation_allowed(Oid relid, AlterTableStmt *stmt)
 
 	chunk = ts_chunk_get_by_relid(relid, false /* fail_if_not_found */);
 
-	if (chunk != NULL)
+	/* Columnstore relations are not chunks but need the same restrictions */
+	if (chunk != NULL || ts_relation_is_compressed_chunk_relation(relid))
 	{
 		bool all_allowed = true;
 		ListCell *lc;
@@ -192,7 +193,7 @@ check_chunk_alter_table_operation_allowed(Oid relid, AlterTableStmt *stmt)
 				case AT_AddConstraint:
 				{
 					/* if this is an OSM chunk, block the operation */
-					if (chunk->fd.osm_chunk)
+					if (chunk != NULL && chunk->fd.osm_chunk)
 					{
 						ereport(ERROR,
 								(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
@@ -203,7 +204,7 @@ check_chunk_alter_table_operation_allowed(Oid relid, AlterTableStmt *stmt)
 				case AT_DropConstraint:
 				{
 					/* if this is an OSM chunk, block the operation */
-					if (chunk->fd.osm_chunk)
+					if (chunk != NULL && chunk->fd.osm_chunk)
 					{
 						ereport(ERROR,
 								(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
@@ -212,7 +213,7 @@ check_chunk_alter_table_operation_allowed(Oid relid, AlterTableStmt *stmt)
 
 					Assert(cmd->name);
 
-					for (int i = 0; i < chunk->cube->num_slices; i++)
+					for (int i = 0; chunk != NULL && i < chunk->cube->num_slices; i++)
 					{
 						char dim_check_name[NAMEDATALEN];
 
@@ -2547,7 +2548,7 @@ process_rename_column(ProcessUtilityArgs *args, Cache *hcache, Oid relid, Rename
 	{
 		Chunk *chunk = ts_chunk_get_by_relid(relid, false);
 
-		if (chunk)
+		if (chunk || ts_relation_is_compressed_chunk_relation(relid))
 		{
 			ereport(ERROR,
 					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
@@ -2954,6 +2955,7 @@ process_rename(ProcessUtilityArgs *args)
 			process_rename_table(args, hcache, relid, stmt);
 			break;
 		case OBJECT_COLUMN:
+		case OBJECT_ATTRIBUTE:
 			result = process_rename_column(args, hcache, relid, stmt);
 			break;
 		case OBJECT_INDEX:
