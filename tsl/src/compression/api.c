@@ -547,6 +547,9 @@ compress_chunk_impl(Oid hypertable_relid, Oid chunk_relid, CompressionSettings *
 
 	before_size = ts_relation_size_impl(cxt.srcht_chunk->fd.relid);
 
+	/* Run index expressions as the table owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(ts_rel_get_owner(chunk_relid), 0, &secctx);
 	cstat = compress_chunk(cxt.srcht_chunk->fd.relid, compress_chunk_relid, insert_options);
 	after_size = ts_relation_size_impl(compress_chunk_relid);
 
@@ -554,6 +557,7 @@ compress_chunk_impl(Oid hypertable_relid, Oid chunk_relid, CompressionSettings *
 	{
 		ts_chunk_column_stats_calculate(cxt.srcht, cxt.srcht_chunk);
 	}
+	ts_security_context_exit(&secctx);
 
 	if (new_compressed_chunk)
 	{
@@ -703,7 +707,11 @@ decompress_chunk_impl(Chunk *uncompressed_chunk, bool if_compressed)
 	/* Throw error if chunk has invalid status for operation */
 	ts_chunk_validate_chunk_status_for_operation(chunk_state_after_lock, CHUNK_DECOMPRESS, true);
 
+	/* Run index expressions as the table owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(ts_rel_get_owner(uncompressed_chunk->fd.relid), 0, &secctx);
 	decompress_chunk(compressed_relid, uncompressed_chunk->fd.relid);
+	ts_security_context_exit(&secctx);
 
 	/* Delete the compressed chunk */
 	ts_compression_chunk_size_delete(uncompressed_chunk->fd.id);
@@ -1257,8 +1265,14 @@ tsl_move_to_columnstore(PG_FUNCTION_ARGS)
 		PG_RETURN_VOID();
 	}
 
+	/* Run index expressions as the table owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(ts_rel_get_owner(chunk_relid), 0, &secctx);
+	bool moved = can_use_move_to_columnstore(chunk) && move_to_columnstore_impl(chunk);
+	ts_security_context_exit(&secctx);
+
 	/* Try the DML path first, fall back to regular compression if not usable */
-	if (!can_use_move_to_columnstore(chunk) || !move_to_columnstore_impl(chunk))
+	if (!moved)
 	{
 		if (fallback)
 		{
@@ -1345,7 +1359,11 @@ tsl_rebuild_sparse_index(PG_FUNCTION_ARGS)
 		PG_RETURN_VOID();
 	}
 
+	/* Run index expressions as the table owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(ts_rel_get_owner(chunk_relid), 0, &secctx);
 	rebuild_sparse_index_impl(chunk, force);
+	ts_security_context_exit(&secctx);
 	PG_RETURN_VOID();
 }
 
@@ -1387,9 +1405,13 @@ get_compressed_chunk_index_for_recompression(Chunk *uncompressed_chunk)
 
 	CompressionSettings *settings = ts_compression_settings_get(uncompressed_chunk->fd.relid);
 
+	/* Load index definitions as the table owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(compressed_chunk_rel->rd_rel->relowner, 0, &secctx);
 	CatalogIndexState indstate = CatalogOpenIndexes(compressed_chunk_rel);
 	Oid index_oid = get_compressed_chunk_index(indstate, settings);
 	CatalogCloseIndexes(indstate);
+	ts_security_context_exit(&secctx);
 	table_close(compressed_chunk_rel, NoLock);
 	table_close(uncompressed_chunk_rel, NoLock);
 
