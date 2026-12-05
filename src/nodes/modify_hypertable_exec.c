@@ -2753,13 +2753,13 @@ ExecModifyTable(CustomScanState *cs_node, PlanState *pstate)
 
 			/* do tuple routing in short lived memory context */
 			MemoryContext oldctx = MemoryContextSwitchTo(estate->es_per_tuple_exprcontext->ecxt_per_tuple_memory);
-			Point *point = ts_hyperspace_calculate_point(ctr->hypertable->space, hypertable_slot);
+			Point *point = ts_hyperspace_calculate_point(ctr->hypertable->space, ts_chunk_tuple_routing_hypertable_slot(ctr, hypertable_slot));
 
 			/* Find or create the insert state matching the point */
 			ctr->cis = ts_chunk_tuple_routing_find_chunk(ctr, point);
 			error_on_compressed_unique_conflict_update(ctr);
 			bool update_counter = ctr->cis->onConflictAction == ONCONFLICT_UPDATE;
-			ts_chunk_tuple_routing_decompress_for_insert(ctr->cis, ctr->root_rri, hypertable_slot, ctr->estate, update_counter);
+			ts_chunk_tuple_routing_decompress_for_insert(ctr, ctr->cis, hypertable_slot, update_counter);
 			MemoryContextSwitchTo(oldctx);
 
 			/* ON CONFLICT DO NOTHING optimization for columnstore */

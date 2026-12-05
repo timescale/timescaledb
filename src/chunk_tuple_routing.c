@@ -5,7 +5,9 @@
  */
 #include <postgres.h>
 #include <access/tableam.h>
+#include <executor/tuptable.h>
 #include <storage/lockdefs.h>
+#include <utils/relcache.h>
 #include <utils/rls.h>
 
 #include "chunk_insert_state.h"
@@ -41,6 +43,25 @@ ts_chunk_tuple_routing_create(EState *estate, Hypertable *ht, ResultRelInfo *rri
 	 */
 	ctr->single_chunk_insert = ht->main_table_relid != RelationGetRelid(rri->ri_RelationDesc);
 
+	/*
+	 * Map chunk-layout rows to the hypertable layout for routing. No lock
+	 * needed since column changes on the hypertable also lock the chunk.
+	 */
+	if (ctr->single_chunk_insert)
+	{
+		Relation ht_rel = RelationIdGetRelation(ht->main_table_relid);
+		Ensure(RelationIsValid(ht_rel), "could not open hypertable %u", ht->main_table_relid);
+		TupleDesc ht_desc = RelationGetDescr(ht_rel);
+
+		ctr->chunk_to_hyper_map =
+			convert_tuples_by_name(RelationGetDescr(rri->ri_RelationDesc), ht_desc);
+		if (ctr->chunk_to_hyper_map)
+		{
+			ctr->hyper_slot = MakeSingleTupleTableSlot(ht_desc, &TTSOpsVirtual);
+		}
+		RelationClose(ht_rel);
+	}
+
 	ctr->subspace = ts_subspace_store_init(ctr->hypertable->space,
 										   estate->es_query_cxt,
 										   ts_guc_max_open_chunks_per_insert);
@@ -53,7 +74,23 @@ ts_chunk_tuple_routing_destroy(ChunkTupleRouting *ctr)
 {
 	ts_subspace_store_free(ctr->subspace);
 
+	if (ctr->hyper_slot)
+	{
+		ExecDropSingleTupleTableSlot(ctr->hyper_slot);
+	}
+
 	pfree(ctr);
+}
+
+TupleTableSlot *
+ts_chunk_tuple_routing_hypertable_slot(ChunkTupleRouting *ctr, TupleTableSlot *slot)
+{
+	if (ctr->chunk_to_hyper_map == NULL)
+	{
+		return slot;
+	}
+
+	return execute_attr_map_slot(ctr->chunk_to_hyper_map->attrMap, slot, ctr->hyper_slot);
 }
 
 static void
@@ -227,10 +264,11 @@ ts_chunk_tuple_routing_find_chunk(ChunkTupleRouting *ctr, Point *point)
 }
 
 extern void
-ts_chunk_tuple_routing_decompress_for_insert(ChunkInsertState *cis, ResultRelInfo *root_rri,
-											 TupleTableSlot *slot, EState *estate,
-											 bool update_counter)
+ts_chunk_tuple_routing_decompress_for_insert(ChunkTupleRouting *ctr, ChunkInsertState *cis,
+											 TupleTableSlot *slot, bool update_counter)
 {
+	EState *estate = ctr->estate;
+
 	if (!cis->chunk_compressed || (cis->cached_decompression_state &&
 								   !cis->cached_decompression_state->has_primary_or_unique_index))
 	{
@@ -244,7 +282,12 @@ ts_chunk_tuple_routing_decompress_for_insert(ChunkInsertState *cis, ResultRelInf
 	 * postgres can do proper constraint checking.
 	 */
 
-	ts_cm_functions->init_decompress_state_for_insert(cis, slot);
+	if (cis->cached_decompression_state == NULL)
+	{
+		ts_cm_functions
+			->init_decompress_state_for_insert(cis,
+											   ts_chunk_tuple_routing_hypertable_slot(ctr, slot));
+	}
 
 	/* If we are dealing with generated stored columns, generate the values
 	 * so can use it for uniqueness checks.
@@ -254,9 +297,11 @@ ts_chunk_tuple_routing_decompress_for_insert(ChunkInsertState *cis, ResultRelInf
 		resultRelationDesc->rd_att->constr->has_generated_stored)
 	{
 		slot->tts_tableOid = RelationGetRelid(resultRelationDesc);
-		ExecComputeStoredGenerated(root_rri, estate, slot, CMD_INSERT);
+		ExecComputeStoredGenerated(ctr->root_rri, estate, slot, CMD_INSERT);
 	}
-	ts_cm_functions->decompress_batches_for_insert(cis, slot);
+	ts_cm_functions->decompress_batches_for_insert(cis,
+												   ts_chunk_tuple_routing_hypertable_slot(ctr,
+																						  slot));
 
 	/* mark rows visible */
 	if (update_counter)
