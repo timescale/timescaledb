@@ -27,6 +27,14 @@ FROM :TEST_TABLE
 ORDER BY time DESC
 LIMIT 1;
 
+-- operation that inverts order
+:PREFIX
+SELECT time
+FROM :TEST_TABLE
+ORDER BY '2000-01-07' - time DESC
+LIMIT 1;
+
+
 -- test query with ORDER BY column not in targetlist
 :PREFIX
 SELECT pg_typeof(device_id),
