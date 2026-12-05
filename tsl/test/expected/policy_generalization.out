@@ -332,3 +332,84 @@ SELECT delete_job(:noconf_job);
 
 DROP MATERIALIZED VIEW test_cagg_noconf_daily;
 DROP TABLE test_cagg_noconf;
+-- add_policies/alter_policies with a hypertable retention job without drop_after
+CREATE TABLE test_ht_noconf(time TIMESTAMPTZ NOT NULL, value DOUBLE PRECISION);
+SELECT create_hypertable('test_ht_noconf', 'time');
+      create_hypertable       
+------------------------------
+ (10,public,test_ht_noconf,t)
+
+CREATE MATERIALIZED VIEW test_ht_noconf_daily WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 day', time) AS bucket, avg(value) FROM test_ht_noconf GROUP BY 1 WITH NO DATA;
+SELECT add_job('_timescaledb_functions.policy_retention', '1h') AS ht_noconf_job \gset
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:ht_noconf_job, 'test_ht_noconf');
+ alter_job_set_hypertable_id 
+-----------------------------
+                        1015
+
+SELECT timescaledb_experimental.add_policies('test_ht_noconf_daily', refresh_start_offset => INTERVAL '10 days', refresh_end_offset => INTERVAL '1 day');
+ add_policies 
+--------------
+ t
+
+SELECT timescaledb_experimental.alter_policies('test_ht_noconf_daily', refresh_start_offset => INTERVAL '12 days');
+ alter_policies 
+----------------
+ t
+
+SELECT timescaledb_experimental.remove_all_policies('test_ht_noconf_daily');
+ remove_all_policies 
+---------------------
+ t
+
+SELECT delete_job(:ht_noconf_job);
+ delete_job 
+------------
+ 
+
+SELECT add_job('_timescaledb_functions.policy_retention', '1h', config => '{}') AS ht_noconf_job \gset
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:ht_noconf_job, 'test_ht_noconf');
+ alter_job_set_hypertable_id 
+-----------------------------
+                        1018
+
+SELECT timescaledb_experimental.add_policies('test_ht_noconf_daily', refresh_start_offset => INTERVAL '12 days', refresh_end_offset => INTERVAL '1 day');
+ add_policies 
+--------------
+ t
+
+SELECT timescaledb_experimental.remove_all_policies('test_ht_noconf_daily');
+ remove_all_policies 
+---------------------
+ t
+
+SELECT delete_job(:ht_noconf_job);
+ delete_job 
+------------
+ 
+
+SELECT add_job('_timescaledb_functions.policy_retention', '1h',
+    config => pg_catalog.format('{"hypertable_id": %s}', id)::jsonb) AS ht_noconf_job
+FROM _timescaledb_catalog.hypertable WHERE table_name = 'test_ht_noconf' \gset
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:ht_noconf_job, 'test_ht_noconf');
+ alter_job_set_hypertable_id 
+-----------------------------
+                        1020
+
+SELECT timescaledb_experimental.add_policies('test_ht_noconf_daily');
+ add_policies 
+--------------
+ f
+
+SELECT timescaledb_experimental.remove_all_policies('test_ht_noconf_daily');
+ remove_all_policies 
+---------------------
+ f
+
+SELECT delete_job(:ht_noconf_job);
+ delete_job 
+------------
+ 
+
+DROP MATERIALIZED VIEW test_ht_noconf_daily;
+DROP TABLE test_ht_noconf;

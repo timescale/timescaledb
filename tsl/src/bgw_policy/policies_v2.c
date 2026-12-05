@@ -162,10 +162,17 @@ validate_and_create_policies(policies_info all_policies, bool if_exists)
 		}
 		else
 		{
-			drop_after_HT = interval_to_int64(
-				IntervalPGetDatum(ts_jsonb_get_interval_field(orig_ht_reten_job->fd.config,
-															  POL_RETENTION_CONF_KEY_DROP_AFTER)),
-				INTERVALOID);
+			Interval *interval = ts_jsonb_get_interval_field(orig_ht_reten_job->fd.config,
+															 POL_RETENTION_CONF_KEY_DROP_AFTER);
+			/* Skip the overlap check when the retention job has no drop_after */
+			if (interval == NULL)
+			{
+				orig_ht_reten_job = NULL;
+			}
+			else
+			{
+				drop_after_HT = interval_to_int64(IntervalPGetDatum(interval), INTERVALOID);
+			}
 		}
 	}
 
