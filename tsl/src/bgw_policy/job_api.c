@@ -768,6 +768,48 @@ get_hypertable_from_oid(Cache **hcache, Oid table_oid)
 	return hypertable;
 }
 
+/* Error if the hypertable already has a job of a policy that allows one job per hypertable */
+static void
+check_single_policy_job(BgwJob *job, int32 hypertable_id)
+{
+	static const char *const single_policies[] = {
+		POLICY_RETENTION_PROC_NAME,
+		POLICY_COMPRESSION_PROC_NAME,
+		POLICY_COMPACTION_PROC_NAME,
+		"policy_reorder",
+	};
+
+	if (namestrcmp(&job->fd.proc_schema, FUNCTIONS_SCHEMA_NAME) != 0)
+	{
+		return;
+	}
+
+	for (size_t i = 0; i < lengthof(single_policies); i++)
+	{
+		ListCell *lc;
+
+		if (namestrcmp(&job->fd.proc_name, single_policies[i]) != 0)
+		{
+			continue;
+		}
+
+		foreach (lc,
+				 ts_bgw_job_find_by_proc_and_hypertable_id(single_policies[i],
+														   FUNCTIONS_SCHEMA_NAME,
+														   hypertable_id))
+		{
+			BgwJob *other = lfirst(lc);
+
+			if (other->fd.id != job->fd.id)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_DUPLICATE_OBJECT),
+						 errmsg("hypertable already has a job for \"%s\"", single_policies[i])));
+			}
+		}
+	}
+}
+
 Datum
 job_alter_set_hypertable_id(PG_FUNCTION_ARGS)
 {
@@ -789,6 +831,7 @@ job_alter_set_hypertable_id(PG_FUNCTION_ARGS)
 	{
 		ht = get_hypertable_from_oid(&hcache, table_oid);
 		ts_hypertable_permissions_check(ht->main_table_relid, GetUserId());
+		check_single_policy_job(job, ht->fd.id);
 	}
 
 	job->fd.hypertable_id = (ht != NULL ? ht->fd.id : 0);

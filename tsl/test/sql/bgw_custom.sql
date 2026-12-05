@@ -899,3 +899,15 @@ SELECT add_job('_timescaledb_functions.policy_refresh_continuous_aggregate', '1h
 SELECT scheduled FROM alter_job(:job_cagg_name, scheduled => false);
 \set ON_ERROR_STOP 1
 SELECT delete_job(:job_cagg_name);
+
+-- alter_job_set_hypertable_id allows only one job per hypertable for single-job policies
+CREATE TABLE single_policy_ht(time timestamptz NOT NULL, value int) WITH (tsdb.hypertable);
+SELECT add_retention_policy('single_policy_ht', INTERVAL '1 month') AS single_policy_job \gset
+SELECT add_job('_timescaledb_functions.policy_retention', '1h') AS single_policy_extra \gset
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:single_policy_extra, 'single_policy_ht');
+\set ON_ERROR_STOP 1
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:single_policy_job, 'single_policy_ht') = :single_policy_job;
+SELECT delete_job(:single_policy_extra);
+SELECT remove_retention_policy('single_policy_ht');
+DROP TABLE single_policy_ht;

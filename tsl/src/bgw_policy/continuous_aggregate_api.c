@@ -433,7 +433,16 @@ interval_to_int64(Datum interval, Oid type)
 		{
 			const int64 max = ts_time_get_max(TIMESTAMPTZOID);
 			const int64 min = ts_time_get_min(TIMESTAMPTZOID);
-			INT128 bigres = interval_to_int128(DatumGetIntervalP(interval));
+			INT128 bigres;
+
+			if (DatumGetPointer(interval) == NULL)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+						 errmsg("interval value must not be NULL")));
+			}
+
+			bigres = interval_to_int128(DatumGetIntervalP(interval));
 
 			if (int128_compare(bigres, int64_to_int128(max)) >= 0)
 			{
