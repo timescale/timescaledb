@@ -1,0 +1,1 @@
+Fixes: #11301 Fix crash after a partitioning column is dropped through DROP TYPE CASCADE

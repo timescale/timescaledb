@@ -167,3 +167,30 @@ SELECT hypertable_name from timescaledb_information.hypertables WHERE hypertable
 SELECT ddl_function();
 SELECT hypertable_name from timescaledb_information.hypertables WHERE hypertable_name='func_table';
 
+
+-- dropping a type must not drop a partitioning column through CASCADE
+CREATE TYPE ddl_color AS ENUM ('red', 'green');
+CREATE DOMAIN ddl_dom AS int;
+CREATE TABLE cascade_test(time timestamptz NOT NULL, color ddl_color, dev ddl_dom, value int);
+SELECT table_name FROM create_hypertable('cascade_test', 'time');
+SELECT column_name FROM add_dimension('cascade_test', 'color', number_partitions => 2);
+SELECT column_name FROM add_dimension('cascade_test', 'dev', number_partitions => 2);
+INSERT INTO cascade_test VALUES ('2025-01-01', 'red', 1, 1);
+\set ON_ERROR_STOP 0
+DROP TYPE ddl_color CASCADE;
+DROP DOMAIN ddl_dom CASCADE;
+\set ON_ERROR_STOP 1
+SELECT column_name FROM _timescaledb_catalog.dimension d
+JOIN _timescaledb_catalog.hypertable h ON h.id = d.hypertable_id
+WHERE h.table_name = 'cascade_test' ORDER BY d.id;
+-- whole-row comparison against the hypertable
+DELETE FROM cascade_test t WHERE t = ROW('2025-01-01'::timestamptz, 'red'::ddl_color, 1::ddl_dom, 1)::cascade_test;
+SELECT count(*) FROM cascade_test;
+-- dropping a type used by a regular column still works
+CREATE TYPE ddl_other AS ENUM ('a');
+ALTER TABLE cascade_test ADD COLUMN other ddl_other;
+DROP TYPE ddl_other CASCADE;
+SELECT attname FROM pg_attribute WHERE attrelid = 'cascade_test'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum;
+DROP TABLE cascade_test;
+DROP TYPE ddl_color;
+DROP DOMAIN ddl_dom;
