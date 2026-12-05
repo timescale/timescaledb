@@ -275,16 +275,21 @@ ts_chunk_rewrite_cleanup(PG_FUNCTION_ARGS)
 
 				tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(chunk_relid));
 
+				/* Fall back to the owner of the new relation if the original is gone */
+				if (!HeapTupleIsValid(tuple))
+				{
+					tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(new_relid));
+				}
+
 				if (HeapTupleIsValid(tuple))
 				{
 					ownerid = ((Form_pg_class) GETSTRUCT(tuple))->relowner;
+					ReleaseSysCache(tuple);
 				}
-
-				ReleaseSysCache(tuple);
 
 				/*
 				 * Only clean an entry if the user has the privileges of the owner of the relation.
-				 * Also clean up if the relation doesn't exist anymore (relowner is InvalidOid).
+				 * Also clean up if neither relation exists anymore (relowner is InvalidOid).
 				 */
 				if (!OidIsValid(ownerid) || has_privs_of_role(userid, ownerid))
 				{
