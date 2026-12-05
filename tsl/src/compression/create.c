@@ -58,6 +58,7 @@
 #include "guc.h"
 #include "hypertable.h"
 #include "hypertable_cache.h"
+#include "indexing.h"
 #include "jsonb_utils.h"
 #include "trigger.h"
 #include "ts_catalog/array_utils.h"
@@ -2176,7 +2177,7 @@ compression_setting_sparse_index_get_default(Hypertable *ht, CompressionSettings
 	{
 		Oid index_oid = lfirst_oid(lc);
 		Relation index_rel = index_open(index_oid, AccessShareLock);
-		IndexInfo *index_info = BuildIndexInfo(index_rel);
+		IndexInfo *index_info = ts_indexing_build_index_info_as_owner(index_rel);
 		index_close(index_rel, NoLock);
 
 		/*

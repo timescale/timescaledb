@@ -892,3 +892,27 @@ select current_user;
 select tableoid::regclass, count(*), min(v), max(v) from split_owner group by 1 order by 1;
 drop table split_owner;
 drop function split_owner_check(timestamptz);
+
+-- split_chunk loads hypertable index expressions as the table owner
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+create function split_owner_pred() returns bool
+language plpgsql immutable as $$
+begin
+  if current_user <> 'default_perm_user' then
+    raise exception 'function run as %', current_user;
+  end if;
+  return true;
+end $$;
+create table split_owner(time timestamptz not null, val int);
+select create_hypertable('split_owner', by_range('time', interval '1 day'), create_default_indexes => false);
+create index split_owner_pred_idx on split_owner(val) where split_owner_pred();
+insert into split_owner
+select '2024-01-01 00:00+00'::timestamptz + i * interval '1 hour', i from generate_series(0, 23) i;
+select show_chunks('split_owner') chunk_to_split \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+call split_chunk(:'chunk_to_split', split_at => '2024-01-01 12:00+00'::timestamptz);
+select current_user;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+select tableoid::regclass, count(*) from split_owner group by 1 order by 1;
+drop table split_owner;
+drop function split_owner_pred();

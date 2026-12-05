@@ -72,3 +72,26 @@ vacuum analyze sparse;
 
 explain (buffers off, costs off) select * from sparse where Abcdef012345678_Bbcdef012345678_Cbcdef012345678_Dbcdef0 = 1;
 
+
+-- Default sparse index settings load index expressions as the table owner
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+create function sparse_owner_pred() returns bool
+language plpgsql immutable as $$
+begin
+  if current_user <> 'default_perm_user' then
+    raise exception 'function run as %', current_user;
+  end if;
+  return true;
+end $$;
+create table sparse_owner(ts int, value float);
+select create_hypertable('sparse_owner', 'ts', associated_schema_name => 'public');
+insert into sparse_owner select x, x from generate_series(1, 100) x;
+create index sparse_owner_idx on sparse_owner(value) where sparse_owner_pred();
+alter table sparse_owner set (timescaledb.compress, timescaledb.order_by = 'ts desc');
+\c :TEST_DBNAME :ROLE_SUPERUSER
+select count(compress_chunk(x)) from show_chunks('sparse_owner') x;
+select current_user;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+select count(*) from sparse_owner;
+drop table sparse_owner;
+drop function sparse_owner_pred();

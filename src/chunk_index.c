@@ -222,7 +222,7 @@ chunk_relation_index_create(Relation htrel, Relation template_indexrel, Relation
 							bool isconstraint, Oid index_tablespace, const char *indexname,
 							uint16 constr_flags)
 {
-	IndexInfo *indexinfo = BuildIndexInfo(template_indexrel);
+	IndexInfo *indexinfo = ts_indexing_build_index_info_as_owner(template_indexrel);
 	int32 hypertable_id;
 	bool skip_mapping = false;
 
@@ -607,14 +607,15 @@ chunk_index_duplicate_index(Oid chunk_index_oid, Relation dest_chunk_rel, Oid in
 	Oid new_chunk_indexrelid;
 
 	constraint_oid = get_index_constraint(chunk_index_oid);
-	new_chunk_indexrelid = chunk_index_create_from_indexinfo(INVALID_HYPERTABLE_ID,
-															 chunk_index_rel,
-															 dest_chunk_rel,
-															 BuildIndexInfo(chunk_index_rel),
-															 OidIsValid(constraint_oid),
-															 index_tablespace,
-															 NULL,
-															 0);
+	new_chunk_indexrelid =
+		chunk_index_create_from_indexinfo(INVALID_HYPERTABLE_ID,
+										  chunk_index_rel,
+										  dest_chunk_rel,
+										  ts_indexing_build_index_info_as_owner(chunk_index_rel),
+										  OidIsValid(constraint_oid),
+										  index_tablespace,
+										  NULL,
+										  0);
 
 	index_close(chunk_index_rel, NoLock);
 	return new_chunk_indexrelid;
