@@ -59,99 +59,17 @@ static const char *test_job_type_names[_MAX_TEST_JOB_TYPE] = {
 	[TEST_JOB_TYPE_JOB_4] = "bgw_test_job_4",
 };
 
-/* this is copied from the job_stat/ts_get_next_scheduled_execution_slot */
 extern Datum
 ts_test_next_scheduled_execution_slot(PG_FUNCTION_ARGS)
 {
-	Interval *schedule_interval = PG_GETARG_INTERVAL_P(0);
-	TimestampTz finish_time = PG_GETARG_TIMESTAMPTZ(1);
-	TimestampTz initial_start = PG_GETARG_TIMESTAMPTZ(2);
-	text *timezone = PG_ARGISNULL(3) ? NULL : PG_GETARG_TEXT_PP(3);
+	BgwJob job = { 0 };
 
-	Datum timebucket_fini, timebucket_init, result;
-	Datum schedint_datum = IntervalPGetDatum(schedule_interval);
-	Interval one_month = {
-		.day = 0,
-		.time = 0,
-		.month = 1,
-	};
+	job.fd.fixed_schedule = true;
+	job.fd.schedule_interval = *PG_GETARG_INTERVAL_P(0);
+	job.fd.initial_start = PG_GETARG_TIMESTAMPTZ(2);
+	job.fd.timezone = PG_ARGISNULL(3) ? NULL : PG_GETARG_TEXT_PP(3);
 
-	if (schedule_interval->month > 0)
-	{
-		if (timezone == NULL)
-		{
-			timebucket_init = DirectFunctionCall2(ts_timestamptz_bucket,
-												  schedint_datum,
-												  TimestampTzGetDatum(initial_start));
-			timebucket_fini = DirectFunctionCall2(ts_timestamptz_bucket,
-												  schedint_datum,
-												  TimestampTzGetDatum(finish_time));
-		}
-		else
-		{
-			char *tz = text_to_cstring(timezone);
-			timebucket_fini = DirectFunctionCall3(ts_timestamptz_timezone_bucket,
-												  schedint_datum,
-												  TimestampTzGetDatum(finish_time),
-												  CStringGetTextDatum(tz));
-
-			timebucket_init = DirectFunctionCall3(ts_timestamptz_timezone_bucket,
-												  schedint_datum,
-												  TimestampTzGetDatum(initial_start),
-												  CStringGetTextDatum(tz));
-		}
-		/* always the next bucket */
-		timebucket_fini =
-			DirectFunctionCall2(timestamptz_pl_interval, timebucket_fini, schedint_datum);
-		/* get the number of months between them */
-		Datum year_init =
-			DirectFunctionCall2(timestamptz_part, CStringGetTextDatum("year"), timebucket_init);
-		Datum year_fini =
-			DirectFunctionCall2(timestamptz_part, CStringGetTextDatum("year"), timebucket_fini);
-
-		Datum month_init =
-			DirectFunctionCall2(timestamptz_part, CStringGetTextDatum("month"), timebucket_init);
-		Datum month_fini =
-			DirectFunctionCall2(timestamptz_part, CStringGetTextDatum("month"), timebucket_fini);
-
-		/* convert everything to months */
-		float8 month_diff = (DatumGetFloat8(year_fini) * 12) + DatumGetFloat8(month_fini) -
-							((DatumGetFloat8(year_init) * 12) + DatumGetFloat8(month_init));
-
-		Datum months_to_add = DirectFunctionCall2(interval_mul,
-												  IntervalPGetDatum(&one_month),
-												  Float8GetDatum(month_diff));
-		result = DirectFunctionCall2(timestamptz_pl_interval,
-									 TimestampTzGetDatum(initial_start),
-									 months_to_add);
-	}
-	else
-	{
-		if (timezone == NULL)
-		{
-			/* it is safe to use the origin in time_bucket calculation */
-			timebucket_fini = DirectFunctionCall3(ts_timestamptz_bucket,
-												  schedint_datum,
-												  TimestampTzGetDatum(finish_time),
-												  TimestampTzGetDatum(initial_start));
-			result = timebucket_fini;
-		}
-		else
-		{
-			char *tz = text_to_cstring(timezone);
-			timebucket_fini = DirectFunctionCall4(ts_timestamptz_timezone_bucket,
-												  schedint_datum,
-												  TimestampTzGetDatum(finish_time),
-												  CStringGetTextDatum(tz),
-												  TimestampTzGetDatum(initial_start));
-			result = timebucket_fini;
-		}
-	}
-	while (DatumGetTimestampTz(result) <= finish_time)
-	{
-		result = DirectFunctionCall2(timestamptz_pl_interval, result, schedint_datum);
-	}
-	return result;
+	PG_RETURN_TIMESTAMPTZ(ts_get_next_scheduled_execution_slot(&job, PG_GETARG_TIMESTAMPTZ(1)));
 }
 
 extern Datum

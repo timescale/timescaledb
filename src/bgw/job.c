@@ -728,6 +728,19 @@ bgw_job_tuple_update_by_id(TupleInfo *ti, void *const data)
 	Datum old_schedule_interval =
 		slot_getattr(ti->slot, Anum_bgw_job_schedule_interval, &isnull[0]);
 	Assert(!isnull[0]);
+	bool old_fixed_schedule =
+		DatumGetBool(slot_getattr(ti->slot, Anum_bgw_job_fixed_schedule, &isnull[0]));
+	Assert(!isnull[0]);
+
+	/* Validate the schedule interval when it or the fixed schedule setting changes */
+	if (updated_job->fd.fixed_schedule &&
+		(!old_fixed_schedule ||
+		 !DatumGetBool(DirectFunctionCall2(interval_eq,
+										   old_schedule_interval,
+										   IntervalPGetDatum(&updated_job->fd.schedule_interval)))))
+	{
+		ts_bgw_job_validate_schedule_interval(&updated_job->fd.schedule_interval);
+	}
 
 	/* when we update the schedule interval, modify the next start time as well*/
 	if (!DatumGetBool(DirectFunctionCall2(interval_eq,
@@ -1641,6 +1654,18 @@ ts_bgw_job_validate_schedule_interval(Interval *schedule_interval)
 				 errmsg("month intervals cannot have day or time component"),
 				 errdetail("Fixed schedule jobs do not support such schedule intervals."),
 				 errhint("Express the interval in terms of days or time instead.")));
+	}
+
+	Interval zero = { 0 };
+
+	if (DatumGetInt32(DirectFunctionCall2(interval_cmp,
+										  IntervalPGetDatum(schedule_interval),
+										  IntervalPGetDatum(&zero))) < 0)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("schedule interval cannot be negative"),
+				 errdetail("Fixed schedule jobs require a positive schedule interval.")));
 	}
 }
 

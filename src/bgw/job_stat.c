@@ -6,6 +6,7 @@
 #include <postgres.h>
 
 #include <access/xact.h>
+#include <common/int.h>
 #include <math.h>
 #include <stdlib.h>
 #include <utils/builtins.h>
@@ -197,6 +198,14 @@ typedef struct
 	BgwJob *job;
 } JobResultCtx;
 
+/* Length of a day and time interval with days counted as 24 hours */
+static bool
+interval_period(const Interval *interval, int64 *period)
+{
+	return !pg_mul_s64_overflow(interval->day, USECS_PER_DAY, period) &&
+		   !pg_add_s64_overflow(*period, interval->time, period);
+}
+
 /*
  * logic is the following
  * Ideally we would return
@@ -293,9 +302,31 @@ ts_get_next_scheduled_execution_slot(BgwJob *job, TimestampTz finish_time)
 			result = timebucket_fini;
 		}
 	}
+	/* Step by a fixed length when day and time have opposite signs so DST cannot cancel the step */
+	Interval fixed_step = { 0 };
+	Interval *schedint = &job->fd.schedule_interval;
+	if (schedint->month == 0 &&
+		((schedint->day > 0 && schedint->time < 0) || (schedint->day < 0 && schedint->time > 0)) &&
+		interval_period(schedint, &fixed_step.time))
+	{
+		schedint_datum = IntervalPGetDatum(&fixed_step);
+	}
+
 	while (DatumGetTimestampTz(result) <= finish_time)
 	{
-		result = DirectFunctionCall2(timestamptz_pl_interval, result, schedint_datum);
+		Datum next = DirectFunctionCall2(timestamptz_pl_interval, result, schedint_datum);
+
+		CHECK_FOR_INTERRUPTS();
+
+		if (DatumGetTimestampTz(next) <= DatumGetTimestampTz(result))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("schedule interval of job %d does not advance the next start",
+							job->fd.id),
+					 errhint("Use alter_job to set a positive schedule interval.")));
+		}
+		result = next;
 	}
 	return DatumGetTimestampTz(result);
 }
