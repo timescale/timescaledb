@@ -1491,7 +1491,7 @@ SELECT compress_chunk(c, recompress => true) FROM show_chunks('t_addcol') c;
 drop table t_addcol cascade;
 drop FUNCTION test_has_proper_errcode cascade;
 
--- Compression rejects a columnstore table whose columns were changed by the owner
+-- Compression rejects a columnstore table whose columns were changed in restoring mode
 \c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
 CREATE TABLE altered_cs(time timestamptz NOT NULL, device int, v int, t text, u text)
 WITH (tsdb.hypertable, tsdb.segmentby='device', tsdb.orderby='time',
@@ -1512,7 +1512,9 @@ BEGIN
     IF bloom IS NOT NULL THEN
         alter_cmd := pg_catalog.replace(alter_cmd, '_ts_meta_v2_bloomh_t', pg_catalog.quote_ident(bloom));
     END IF;
+    PERFORM pg_catalog.set_config('timescaledb.restoring', 'on', true);
     EXECUTE pg_catalog.format('ALTER TABLE %s %s', comp, alter_cmd);
+    PERFORM pg_catalog.set_config('timescaledb.restoring', 'off', true);
     INSERT INTO altered_cs VALUES ('2025-01-01 00:01+00', 1, 2, 'b', 'b');
     BEGIN
         PERFORM compress_chunk(chunk);
@@ -1531,6 +1533,7 @@ BEGIN
     END;
 END
 $$;
+\c :TEST_DBNAME :ROLE_SUPERUSER
 CALL test_altered_cs('ALTER COLUMN _ts_meta_count TYPE bigint');
 CALL test_altered_cs('ALTER COLUMN _ts_meta_count TYPE text');
 CALL test_altered_cs('DROP COLUMN _ts_meta_count');
@@ -1550,6 +1553,7 @@ CALL test_altered_cs('DROP COLUMN device');
 SELECT count(*) FROM altered_cs;
 DROP TABLE altered_cs;
 DROP PROCEDURE test_altered_cs;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
 
 -- column drops cascaded from other objects
 CREATE TABLE cascade_drop(time timestamptz NOT NULL, device int, b numeric,
@@ -1625,3 +1629,24 @@ INSERT INTO cascade_schema.ht VALUES ('2025-01-01 00:00+00', 1, ROW(1));
 SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_schema.ht') ch;
 DROP SCHEMA cascade_schema CASCADE;
 \c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+
+-- column changes on columnstore relations are blocked
+CREATE TABLE cs_alter(time timestamptz NOT NULL, device text, v int);
+SELECT create_hypertable('cs_alter', 'time', create_default_indexes => false);
+ALTER TABLE cs_alter SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cs_alter VALUES ('2025-01-01 00:00+00', 'd1', 1);
+SELECT count(compress_chunk(ch)) FROM show_chunks('cs_alter') ch;
+SELECT cs.compress_relid AS cs_alter_rel FROM _timescaledb_catalog.compression_settings cs, show_chunks('cs_alter') ch
+WHERE cs.relid = ch \gset
+\set ON_ERROR_STOP 0
+ALTER TABLE :cs_alter_rel ALTER COLUMN device TYPE bigint USING 1;
+ALTER TABLE :cs_alter_rel ALTER COLUMN _ts_meta_count TYPE bigint;
+ALTER TABLE :cs_alter_rel DROP COLUMN device;
+ALTER TABLE :cs_alter_rel ADD COLUMN x int;
+ALTER TABLE :cs_alter_rel RENAME COLUMN v TO device2;
+ALTER TYPE :cs_alter_rel RENAME ATTRIBUTE v TO device2;
+\set ON_ERROR_STOP 1
+ALTER TABLE :cs_alter_rel ALTER COLUMN device SET STATISTICS 100;
+SELECT * FROM cs_alter WHERE device = 'd1';
+DROP TABLE cs_alter;
