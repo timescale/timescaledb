@@ -6,6 +6,7 @@ set(TEST_FILES
     baserel_cache.sql
     catalog_check.sql
     chunk_publication.sql
+    chunk_publication_ddl_events.sql
     chunk_utils.sql
     chunks.sql
     cluster.sql
