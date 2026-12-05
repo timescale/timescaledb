@@ -231,8 +231,18 @@ ts_cache_fetch(Cache *cache, CacheQuery *query)
 
 		if (action == HASH_ENTER)
 		{
+			/* Remove the half-built entry if creation fails */
+			PG_TRY();
+			{
+				query->result = cache->create_entry(cache, query);
+			}
+			PG_CATCH();
+			{
+				hash_search(cache->htab, cache->get_key(query), HASH_REMOVE, NULL);
+				PG_RE_THROW();
+			}
+			PG_END_TRY();
 			cache->stats.numelements++;
-			query->result = cache->create_entry(cache, query);
 		}
 	}
 
