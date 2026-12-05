@@ -322,3 +322,43 @@ SELECT compress_chunk(:'COLMISS_CHUNK', recompress => true);
 SELECT decompress_chunk(:'COLMISS_CHUNK');
 \set ON_ERROR_STOP 1
 DROP TABLE colmiss;
+
+-- DML on a compressed chunk checks the types of the columnstore columns
+-- it filters on after changes in restoring mode
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE dmltype(time timestamptz NOT NULL, device int, value int, UNIQUE (time, device))
+    WITH (tsdb.hypertable, tsdb.segmentby = 'device', tsdb.orderby = 'time',
+    tsdb.sparse_index = 'bloom(value)');
+INSERT INTO dmltype VALUES ('2025-01-01 00:00:00+00', 1, 1), ('2025-01-01 01:00:00+00', 1, 2);
+SELECT count(compress_chunk(ch)) FROM show_chunks('dmltype') ch;
+SELECT s.compress_relid AS "DMLTYPE_COMPRESSED" FROM show_chunks('dmltype') ch
+JOIN _timescaledb_catalog.compression_settings s ON s.relid = ch \gset
+SELECT attname AS "DMLTYPE_BLOOM" FROM pg_attribute
+WHERE attrelid = :'DMLTYPE_COMPRESSED'::regclass AND attname LIKE '_ts_meta_v2_bloom%' \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+\set ON_ERROR_STOP 0
+-- segmentby column with a varlena type
+SET timescaledb.restoring TO on;
+ALTER TABLE :DMLTYPE_COMPRESSED ALTER COLUMN device TYPE text;
+RESET timescaledb.restoring;
+INSERT INTO dmltype VALUES ('2025-01-01 00:00:00+00', 1, 3);
+UPDATE dmltype SET value = 4 WHERE device = 1;
+DELETE FROM dmltype WHERE device = 1;
+SET timescaledb.restoring TO on;
+ALTER TABLE :DMLTYPE_COMPRESSED ALTER COLUMN device TYPE int USING device::int;
+-- min/max metadata columns with a varlena type
+ALTER TABLE :DMLTYPE_COMPRESSED ALTER COLUMN _ts_meta_min_1 TYPE text;
+ALTER TABLE :DMLTYPE_COMPRESSED ALTER COLUMN _ts_meta_max_1 TYPE text;
+RESET timescaledb.restoring;
+INSERT INTO dmltype VALUES ('2025-01-01 00:00:00+00', 1, 3);
+UPDATE dmltype SET value = 4 WHERE time = '2025-01-01 00:00:00+00';
+DELETE FROM dmltype WHERE time = '2025-01-01 00:00:00+00';
+SET timescaledb.restoring TO on;
+ALTER TABLE :DMLTYPE_COMPRESSED ALTER COLUMN _ts_meta_min_1 TYPE timestamptz USING _ts_meta_min_1::timestamptz;
+ALTER TABLE :DMLTYPE_COMPRESSED ALTER COLUMN _ts_meta_max_1 TYPE timestamptz USING _ts_meta_max_1::timestamptz;
+-- bloom filter column with a by-value type
+ALTER TABLE :DMLTYPE_COMPRESSED ALTER COLUMN :DMLTYPE_BLOOM TYPE int8 USING 12345;
+RESET timescaledb.restoring;
+DELETE FROM dmltype WHERE value = 1;
+\set ON_ERROR_STOP 1
+DROP TABLE dmltype;

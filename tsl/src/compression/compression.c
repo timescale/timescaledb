@@ -995,6 +995,96 @@ check_compressed_column(const TupleDesc out_desc, AttrNumber attno, const char *
 	}
 }
 
+/* Check the type of a columnstore table column if it exists. */
+static void
+check_compressed_column_if_present(const TupleDesc desc, Oid relid, const char *name,
+								   Oid expected_type)
+{
+	AttrNumber attno = get_attnum(relid, name);
+
+	if (AttributeNumberIsValid(attno))
+	{
+		check_compressed_column(desc, attno, name, expected_type);
+	}
+}
+
+/* Check the types of the columnstore table columns that DML reads before decompression. */
+void
+validate_compressed_chunk_columns(const CompressionSettings *settings, Relation chunk_rel,
+								  Relation compressed_rel)
+{
+	TupleDesc chunk_desc = RelationGetDescr(chunk_rel);
+	TupleDesc compressed_desc = RelationGetDescr(compressed_rel);
+	Oid chunk_relid = RelationGetRelid(chunk_rel);
+	Oid compressed_relid = RelationGetRelid(compressed_rel);
+	Oid compressed_data_type = ts_custom_type_cache_get(CUSTOM_TYPE_COMPRESSED_DATA)->type_oid;
+	Oid bloom_type = ts_custom_type_cache_get(CUSTOM_TYPE_BLOOM1)->type_oid;
+	char bloom_name_prefix[NAMEDATALEN];
+
+	check_compressed_column(compressed_desc,
+							get_attnum(compressed_relid, COMPRESSION_COLUMN_METADATA_COUNT_NAME),
+							COMPRESSION_COLUMN_METADATA_COUNT_NAME,
+							INT4OID);
+
+	for (int i = 0; i < chunk_desc->natts; i++)
+	{
+		Form_pg_attribute attr = TupleDescAttr(chunk_desc, i);
+
+		if (attr->attisdropped)
+		{
+			continue;
+		}
+
+		if (ts_array_is_member(settings->fd.segmentby, NameStr(attr->attname)))
+		{
+			check_compressed_column_if_present(compressed_desc,
+											   compressed_relid,
+											   NameStr(attr->attname),
+											   attr->atttypid);
+			continue;
+		}
+
+		check_compressed_column_if_present(compressed_desc,
+										   compressed_relid,
+										   NameStr(attr->attname),
+										   compressed_data_type);
+
+		const char *meta_types[] = { "min", "max" };
+		for (size_t j = 0; j < lengthof(meta_types); j++)
+		{
+			AttrNumber meta_attno = compressed_column_metadata_attno(settings,
+																	 chunk_relid,
+																	 attr->attnum,
+																	 compressed_relid,
+																	 meta_types[j]);
+			if (AttributeNumberIsValid(meta_attno))
+			{
+				check_compressed_column(compressed_desc, meta_attno, meta_types[j], attr->atttypid);
+			}
+		}
+	}
+
+	/* single and composite bloom filter columns */
+	snprintf(bloom_name_prefix,
+			 sizeof(bloom_name_prefix),
+			 "%sv2_%s_",
+			 COMPRESSION_COLUMN_METADATA_PREFIX,
+			 bloom1_column_prefix);
+	for (int i = 0; i < compressed_desc->natts; i++)
+	{
+		Form_pg_attribute attr = TupleDescAttr(compressed_desc, i);
+
+		if (!attr->attisdropped &&
+			strncmp(NameStr(attr->attname), bloom_name_prefix, strlen(bloom_name_prefix)) == 0)
+		{
+			check_compressed_column(compressed_desc,
+									attr->attnum,
+									bloom1_column_prefix,
+									bloom_type);
+		}
+	}
+}
+
 static void
 build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 				 const TupleDesc out_desc, PerColumn **pcolumns, int16 **pmap,

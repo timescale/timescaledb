@@ -476,6 +476,8 @@ extern BulkWriter *bulk_writer_alloc(Relation out_rel, int insert_options);
 extern void bulk_writer_close(BulkWriter *writer);
 extern RowDecompressor build_decompressor(const TupleDesc in_desc, const TupleDesc out_desc,
 										  Oid in_oid, Oid out_oid);
+extern void validate_compressed_chunk_columns(const CompressionSettings *settings,
+											  Relation chunk_rel, Relation compressed_rel);
 
 extern void row_decompressor_set_compressed_tuple(RowDecompressor *decompressor,
 												  HeapTuple compressed_tuple);
