@@ -1435,6 +1435,12 @@ tsl_estimate_compressed_batch_size(PG_FUNCTION_ARGS)
 
 	ts_feature_flag_check(FEATURE_HYPERTABLE_COMPRESSION);
 
+	/* Only compressed chunks have a trusted _ts_meta_count column */
+	if (!ts_relation_is_compressed_chunk_relation(relid))
+	{
+		PG_RETURN_FLOAT8((float8) TARGET_COMPRESSED_BATCH_SIZE);
+	}
+
 	float8 approx_batch_size = (float8) ts_columnar_estimate_compressed_batch_size(relid);
 
 	PG_RETURN_FLOAT8(approx_batch_size);
