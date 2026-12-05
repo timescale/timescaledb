@@ -420,7 +420,7 @@ policy_retention_read_and_validate_config(Jsonb *config, PolicyRetentionData *po
 }
 
 bool
-policy_refresh_cagg_execute(int32 job_id, Jsonb *config)
+policy_refresh_cagg_execute(int32 job_id, Jsonb *config, bool atomic)
 {
 	PolicyContinuousAggData policy_data;
 
@@ -506,12 +506,15 @@ policy_refresh_cagg_execute(int32 job_id, Jsonb *config)
 
 		if (chunkid_lst)
 		{
-			if (ActiveSnapshotSet())
+			/* A procedure caller has an SPI connection that must survive the commits */
+			bool use_spi_commit = !atomic && SPI_inside_nonatomic_context();
+
+			if (!atomic && !use_spi_commit && ActiveSnapshotSet())
 			{
 				PopActiveSnapshot();
 			}
 
-			/* Process each chunk in its own transaction */
+			/* Process each chunk in its own transaction unless the caller is atomic */
 			ListCell *lc;
 			foreach (lc, chunkid_lst)
 			{
@@ -529,8 +532,19 @@ policy_refresh_cagg_execute(int32 job_id, Jsonb *config)
 					 ts_chunk_get_table_name(chunk));
 
 				PopActiveSnapshot();
-				CommitTransactionCommand();
-				StartTransactionCommand();
+				if (atomic)
+				{
+					CommandCounterIncrement();
+				}
+				else if (use_spi_commit)
+				{
+					SPI_commit_and_chain();
+				}
+				else
+				{
+					CommitTransactionCommand();
+					StartTransactionCommand();
+				}
 			}
 		}
 	}
