@@ -514,7 +514,8 @@ job_alter(PG_FUNCTION_ARGS)
 	 * There is probably a better place to do this, but we choose to do this here since we need
 	 * access to the job_id, which we don't have inside the `policy_check` function called above.
 	 */
-	if (namestrcmp(&job->fd.proc_name, POLICY_REFRESH_CAGG_PROC_NAME) == 0)
+	if (namestrcmp(&job->fd.proc_schema, FUNCTIONS_SCHEMA_NAME) == 0 &&
+		namestrcmp(&job->fd.proc_name, POLICY_REFRESH_CAGG_PROC_NAME) == 0)
 	{
 		int32 materialization_id =
 			policy_continuous_aggregate_get_mat_hypertable_id(job->fd.config);

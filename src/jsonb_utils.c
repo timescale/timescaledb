@@ -227,6 +227,11 @@ ts_jsonb_get_str_field(const Jsonb *jsonb, const char *key)
 	LOCAL_FCINFO(fcinfo, 2);
 	Datum result;
 
+	if (jsonb == NULL)
+	{
+		return NULL;
+	}
+
 	InitFunctionCallInfoData(*fcinfo, NULL, 2, InvalidOid, NULL, NULL);
 
 	FC_SET_ARG(fcinfo, 0, PointerGetDatum(jsonb));

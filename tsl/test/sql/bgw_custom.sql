@@ -886,3 +886,16 @@ SELECT extra FROM custom_log ORDER BY extra;
 SELECT delete_job(:job_commit);
 DROP FUNCTION run_job_func;
 DROP TABLE custom_log;
+
+-- Alter jobs named like the refresh policy that have no config
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE PROCEDURE policy_refresh_continuous_aggregate(job_id int, config jsonb) LANGUAGE plpgsql AS $$ BEGIN END $$;
+SELECT add_job('public.policy_refresh_continuous_aggregate', '1h') AS job_cagg_name \gset
+SELECT scheduled FROM alter_job(:job_cagg_name, scheduled => false);
+SELECT delete_job(:job_cagg_name);
+DROP PROCEDURE policy_refresh_continuous_aggregate;
+SELECT add_job('_timescaledb_functions.policy_refresh_continuous_aggregate', '1h') AS job_cagg_name \gset
+\set ON_ERROR_STOP 0
+SELECT scheduled FROM alter_job(:job_cagg_name, scheduled => false);
+\set ON_ERROR_STOP 1
+SELECT delete_job(:job_cagg_name);
