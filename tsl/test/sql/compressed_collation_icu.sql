@@ -121,3 +121,26 @@ drop table t_nocase, t10297, t10297_segmentby, t10297_orderby, t10297_dml, t1029
 drop collation noaccent;
 drop collation nocase;
 
+
+-- DELETE on a compressed chunk does not prune batches with a bloom filter for a non-deterministic collation
+create collation nocase_dml (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+create table bloom_nocase (ts int not null, t text, tc text collate nocase_dml);
+select count(*) from create_hypertable('bloom_nocase', 'ts', create_default_indexes => false);
+insert into bloom_nocase select x, 'val' || x, 'val' || x from generate_series(1, 10000) x;
+alter table bloom_nocase set (timescaledb.compress, timescaledb.orderby = 'ts',
+    timescaledb.compress_index = 'bloom(t), bloom(tc)');
+select count(compress_chunk(ch)) from show_chunks('bloom_nocase') ch;
+begin;
+delete from bloom_nocase where tc = 'VAL43';
+delete from bloom_nocase where t = 'VAL44' collate nocase_dml;
+select count(*) from bloom_nocase;
+rollback;
+set timescaledb.enable_dml_bloom_filter = off;
+begin;
+delete from bloom_nocase where tc = 'VAL43';
+delete from bloom_nocase where t = 'VAL44' collate nocase_dml;
+select count(*) from bloom_nocase;
+rollback;
+reset timescaledb.enable_dml_bloom_filter;
+drop table bloom_nocase;
+drop collation nocase_dml;

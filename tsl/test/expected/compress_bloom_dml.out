@@ -242,3 +242,138 @@ DELETE FROM dml_test WHERE foo = 1002;
                Rows Removed by Filter: 999
 
 ROLLBACK;
+-- Bloom filters are not used for predicates with constants of a different type than the column
+create table dml_xtype(ts int, t text, v varchar, f4 float4, d date, i int);
+select create_hypertable('dml_xtype', 'ts', create_default_indexes=>false);
+WARNING:  column type "character varying" used for "v" does not follow best practices
+   create_hypertable    
+------------------------
+ (2,public,dml_xtype,t)
+
+insert into dml_xtype
+select x, case when x % 1000 = 0 then current_user::text else 'DDDD' || x end,
+    'v' || x, (x % 100) + 0.5, '2024-01-01'::date + x % 100, x
+from generate_series(1, 10000) x;
+alter table dml_xtype set (
+    timescaledb.compress,
+    timescaledb.order_by='ts',
+    timescaledb.compress_index = 'bloom(t), bloom(v), bloom(f4), bloom(d), bloom(i)');
+select count(compress_chunk(x)) from show_chunks('dml_xtype') x;
+ count 
+-------
+     1
+
+SET timescaledb.enable_dml_bloom_filter = on;
+BEGIN;
+DELETE FROM dml_xtype WHERE t = 'DDDDDDDD'::name;
+DELETE FROM dml_xtype WHERE t = current_user;
+DELETE FROM dml_xtype WHERE f4 = 1.5::float8;
+DELETE FROM dml_xtype WHERE d = '2024-01-03'::timestamp;
+DELETE FROM dml_xtype WHERE d = '2024-01-04'::timestamptz;
+UPDATE dml_xtype SET ts = ts WHERE f4 = 2.5::float8;
+SELECT count(*) FROM dml_xtype;
+ count 
+-------
+  9690
+
+ROLLBACK;
+SET timescaledb.enable_dml_bloom_filter = off;
+BEGIN;
+DELETE FROM dml_xtype WHERE t = 'DDDDDDDD'::name;
+DELETE FROM dml_xtype WHERE t = current_user;
+DELETE FROM dml_xtype WHERE f4 = 1.5::float8;
+DELETE FROM dml_xtype WHERE d = '2024-01-03'::timestamp;
+DELETE FROM dml_xtype WHERE d = '2024-01-04'::timestamptz;
+UPDATE dml_xtype SET ts = ts WHERE f4 = 2.5::float8;
+SELECT count(*) FROM dml_xtype;
+ count 
+-------
+  9690
+
+ROLLBACK;
+-- Bloom filters are still used for binary coercible and integer constants
+SET timescaledb.enable_dml_bloom_filter = on;
+BEGIN;
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_xtype WHERE v = 'v42'::text;
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 10
+   Compressed batches filtered: 9
+   Batches decompressed: 1
+   Tuples decompressed: 1000
+   Batches checked by bloom: 10
+   Batches pruned by bloom: 9
+   ->  Delete on dml_xtype (actual rows=0.00 loops=1)
+         Delete on _hyper_2_2_chunk dml_xtype_1
+         ->  Seq Scan on _hyper_2_2_chunk dml_xtype_1 (actual rows=1.00 loops=1)
+               Filter: ((v)::text = 'v42'::text)
+               Rows Removed by Filter: 999
+
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_xtype WHERE i = 43::int8;
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 9
+   Compressed batches filtered: 9
+   Batches checked by bloom: 9
+   Batches pruned by bloom: 9
+   ->  Delete on dml_xtype (actual rows=0.00 loops=1)
+         Delete on _hyper_2_2_chunk dml_xtype_1
+         ->  Seq Scan on _hyper_2_2_chunk dml_xtype_1 (actual rows=1.00 loops=1)
+               Filter: (i = '43'::bigint)
+               Rows Removed by Filter: 998
+
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_xtype WHERE i = 4294967340::int8;
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 9
+   Compressed batches filtered: 8
+   Batches filtered after decompression: 1
+   Batches checked by bloom: 9
+   Batches pruned by bloom: 8
+   Batches bloom false positives: 1
+   ->  Delete on dml_xtype (actual rows=0.00 loops=1)
+         Delete on _hyper_2_2_chunk dml_xtype_1
+         ->  Seq Scan on _hyper_2_2_chunk dml_xtype_1 (actual rows=0.00 loops=1)
+               Filter: (i = '4294967340'::bigint)
+               Rows Removed by Filter: 998
+
+ROLLBACK;
+RESET timescaledb.enable_dml_bloom_filter;
+-- Bloom filters work for constants passed by value
+SET timescaledb.enable_dml_bloom_filter = on;
+BEGIN;
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_xtype WHERE i = 42;
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 10
+   Compressed batches filtered: 9
+   Batches decompressed: 1
+   Tuples decompressed: 1000
+   Batches checked by bloom: 10
+   Batches pruned by bloom: 9
+   ->  Delete on dml_xtype (actual rows=0.00 loops=1)
+         Delete on _hyper_2_2_chunk dml_xtype_1
+         ->  Seq Scan on _hyper_2_2_chunk dml_xtype_1 (actual rows=1.00 loops=1)
+               Filter: (i = 42)
+               Rows Removed by Filter: 999
+
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM dml_xtype WHERE d = '2024-01-03'::date;
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 9
+   Batches decompressed: 9
+   Tuples decompressed: 9000
+   Batches checked by bloom: 9
+   ->  Delete on dml_xtype (actual rows=0.00 loops=1)
+         Delete on _hyper_2_2_chunk dml_xtype_1
+         ->  Seq Scan on _hyper_2_2_chunk dml_xtype_1 (actual rows=100.00 loops=1)
+               Filter: (d = '01-03-2024'::date)
+               Rows Removed by Filter: 9899
+
+ROLLBACK;
+RESET timescaledb.enable_dml_bloom_filter;

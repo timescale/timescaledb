@@ -160,6 +160,7 @@ typedef struct EqualityPredicate
 {
 	AttrNumber attno; /* column attno in uncompressed chunk */
 	Datum constvalue; /* the constant value from WHERE col = <value> */
+	Oid consttype;	  /* type of the constant value */
 } EqualityPredicate;
 
 /*
@@ -1155,6 +1156,28 @@ decompress_batches_scan(Relation in_rel, Relation out_rel, Relation index_rel,
 
 	struct decompress_batches_stats stats = { 0 };
 
+	/* Use the upsert bloom only when the slot column types match the hasher */
+	bool use_upsert_bloom = false;
+	if (insert_slot != NULL && cdst->bloom_hasher != NULL)
+	{
+		TupleDesc insert_desc = insert_slot->tts_tupleDescriptor;
+		Oid value_type_oids[MAX_BLOOM_FILTER_COLUMNS];
+		int col_idx = 0;
+		int attnum = -1;
+		use_upsert_bloom = true;
+		while ((attnum = bms_next_member(cdst->bloom_insert_attnums, attnum)) >= 0)
+		{
+			if (attnum > insert_desc->natts)
+			{
+				use_upsert_bloom = false;
+				break;
+			}
+			value_type_oids[col_idx++] = TupleDescAttr(insert_desc, attnum - 1)->atttypid;
+		}
+		use_upsert_bloom =
+			use_upsert_bloom && bloom1_hasher_accepts_types(cdst->bloom_hasher, value_type_oids);
+	}
+
 	/*
 	 * initialize stats related fields of the compressor, so it can be
 	 * used even if the decompression is skipped by the bloom filter or
@@ -1297,7 +1320,7 @@ decompress_batches_scan(Relation in_rel, Relation out_rel, Relation index_rel,
 		row_decompressor_set_compressed_tuple(&decompressor, compressed_tuple);
 
 		/* Bloom pre-filtering for UPSERT conflict detection */
-		if (insert_slot != NULL && cdst->bloom_hasher != NULL)
+		if (use_upsert_bloom)
 		{
 			Datum bloom_datum =
 				decompressor.compressed_datums[AttrNumberGetAttrOffset(cdst->upsert_bloom_attnum)];
@@ -2238,28 +2261,16 @@ process_predicates(Chunk *ch, CompressionSettings *settings, List *predicates,
 
 				/*
 				 * Collect equality predicates for the post-loop
-				 * bloom filter matching pass.
+				 * bloom filter matching pass. The bloom filter hashes bytes
+				 * and cannot match a case or accent variant.
 				 */
 				if (op_strategy == BTEqualStrategyNumber && !arg_value->constisnull &&
-					ts_guc_enable_dml_bloom_filter)
+					ts_guc_enable_dml_bloom_filter && collation_is_deterministic(collation))
 				{
 					EqualityPredicate *ep = palloc(sizeof(EqualityPredicate));
 					ep->attno = var->varattno;
-#ifdef USE_FLOAT8_BYVAL
+					ep->consttype = arg_value->consttype;
 					ep->constvalue = arg_value->constvalue;
-#else
-					if (arg_value->constbyval)
-					{
-						ep->constvalue = Int64GetDatum(arg_value->constvalue);
-					}
-					else
-					{
-						ep->constvalue = datumCopy(arg_value->constvalue,
-												   arg_value->constbyval,
-												   arg_value->constlen);
-					}
-#endif
-
 					eq_preds = lappend(eq_preds, ep);
 				}
 
@@ -2542,12 +2553,13 @@ process_predicates(Chunk *ch, CompressionSettings *settings, List *predicates,
 			 * the order used during compression.
 			 */
 			Oid type_oids[MAX_BLOOM_FILTER_COLUMNS];
+			Oid value_type_oids[MAX_BLOOM_FILTER_COLUMNS];
 			NullableDatum values[MAX_BLOOM_FILTER_COLUMNS];
 			int col_idx = 0;
 			int attnum = -1;
 			while ((attnum = bms_next_member(bloom_attnos, attnum)) >= 0)
 			{
-				type_oids[col_idx] = get_atttype(ch->fd.relid, attnum);
+				Oid column_type = get_atttype(ch->fd.relid, attnum);
 
 				/* Find the matching equality predicate for this attnum */
 				foreach_ptr(EqualityPredicate, ep, eq_preds)
@@ -2556,6 +2568,8 @@ process_predicates(Chunk *ch, CompressionSettings *settings, List *predicates,
 					{
 						values[col_idx].value = ep->constvalue;
 						values[col_idx].isnull = false;
+						value_type_oids[col_idx] = ep->consttype;
+						type_oids[col_idx] = bloom1_hash_type(column_type, ep->consttype);
 						break;
 					}
 				}
@@ -2563,6 +2577,14 @@ process_predicates(Chunk *ch, CompressionSettings *settings, List *predicates,
 			}
 
 			Bloom1Hasher *hasher = bloom1_hasher_create(type_oids, num_columns);
+
+			/* Skip blooms whose predicate values are not of the column type */
+			if (!bloom1_hasher_accepts_types(hasher, value_type_oids))
+			{
+				pfree(hasher);
+				continue;
+			}
+
 			uint64 hash = hasher->hash_values(hasher, values);
 
 			/* Resolve bloom metadata column attno in compressed chunk */
