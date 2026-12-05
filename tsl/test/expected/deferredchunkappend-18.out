@@ -1411,3 +1411,29 @@ SELECT val FROM func_metrics WHERE dca_has_access(3, val) ORDER BY time DESC LIM
    1
 
 RESET timescaledb.debug_require_deferred_chunk_append;
+-- Chunks can live in a schema where the reader has no USAGE privilege. Reading
+-- through the hypertable must follow inheritance permissions and not require
+-- access to the chunk schema directly.
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE SCHEMA dca_chunks;
+CREATE TABLE metrics_chunk_schema (time timestamptz NOT NULL, value float8)
+  WITH (tsdb.hypertable, tsdb.partition_column = 'time', tsdb.chunk_interval = '1 day',
+        tsdb.associated_schema = 'dca_chunks', tsdb.columnstore = false);
+INSERT INTO metrics_chunk_schema
+SELECT '2020-01-01'::timestamptz + g * interval '6 hours', g
+FROM generate_series(0, 7) g;
+GRANT SELECT ON metrics_chunk_schema TO :ROLE_DEFAULT_PERM_USER_2;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER_2
+SET timescaledb.enable_deferred_chunk_append TO on;
+SET timescaledb.debug_require_deferred_chunk_append TO 'require';
+SELECT count(*) = 3 AS ok FROM (SELECT value FROM metrics_chunk_schema ORDER BY time DESC LIMIT 3) x;
+ ok 
+----
+ t
+
+RESET timescaledb.debug_require_deferred_chunk_append;
+\c :TEST_DBNAME :ROLE_SUPERUSER
+DROP TABLE metrics_chunk_schema;
+DROP SCHEMA dca_chunks;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+SET timescaledb.enable_deferred_chunk_append TO on;
