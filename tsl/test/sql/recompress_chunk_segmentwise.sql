@@ -614,3 +614,30 @@ FROM show_chunks('uncompressed_index') c;
 DROP TABLE uncompressed_index;
 
 
+-- expression and partial indexes on the compressed chunk are maintained
+CREATE TABLE compressed_expr_index (time timestamptz not null, device int, value float);
+SELECT create_hypertable('compressed_expr_index', 'time');
+ALTER TABLE compressed_expr_index SET (timescaledb.compress, timescaledb.compress_segmentby = 'device');
+INSERT INTO compressed_expr_index SELECT '2024-01-01', d, d FROM generate_series(1, 4) d;
+SELECT compress_chunk(c) FROM show_chunks('compressed_expr_index') c;
+SELECT compressed_chunk_schema || '.' || compressed_chunk_name AS "COMPRESSED_CHUNK"
+FROM compressed_chunk_info_view WHERE hypertable_name = 'compressed_expr_index' \gset
+CREATE INDEX compressed_expr_index_expr ON :COMPRESSED_CHUNK ((device * 10));
+CREATE INDEX compressed_expr_index_partial ON :COMPRESSED_CHUNK (device) WHERE device > 4;
+INSERT INTO compressed_expr_index SELECT '2024-01-01 01:00', d, d FROM generate_series(1, 6) d;
+SELECT compress_chunk(c) FROM show_chunks('compressed_expr_index') c;
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+SELECT device FROM :COMPRESSED_CHUNK WHERE device * 10 = 50;
+SELECT device FROM :COMPRESSED_CHUNK WHERE device > 4 ORDER BY device;
+RESET enable_seqscan;
+RESET enable_bitmapscan;
+SELECT count(*) FROM compressed_expr_index;
+
+-- exclusion constraints on the compressed chunk raise an error
+ALTER TABLE :COMPRESSED_CHUNK ADD CONSTRAINT compressed_expr_index_excl EXCLUDE USING btree (device WITH =) WHERE (device > 6);
+INSERT INTO compressed_expr_index VALUES ('2024-01-01 02:00', 7, 7);
+\set ON_ERROR_STOP 0
+SELECT compress_chunk(c) FROM show_chunks('compressed_expr_index') c;
+\set ON_ERROR_STOP 1
+DROP TABLE compressed_expr_index;
