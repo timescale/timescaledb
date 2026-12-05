@@ -86,6 +86,7 @@ if(CMAKE_BUILD_TYPE MATCHES Debug)
     cagg_granular_refresh_batch_races.spec
     cagg_granular_refresh_cleanup_races.spec
     cagg_granular_refresh_disable_races.spec
+    cagg_granular_refresh_reenable_race.spec
     cagg_granular_refresh_seqnum_race.spec
     cagg_granular_refresh_precommit_abort.spec)
 endif()

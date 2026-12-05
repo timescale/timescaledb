@@ -5,6 +5,7 @@
  */
 #include <postgres.h>
 
+#include <catalog/pg_type.h>
 #include <executor/spi.h>
 #include <fmgr.h>
 #include <lib/stringinfo.h>
@@ -65,14 +66,12 @@ typedef struct MaterializationContext
 	int nargs;
 	/*
 	 * Tenant-scoped materialization: when tenant_column is non-NULL, only rows
-	 * whose tenant_column matches a tracked tenant (for raw_hypertable_id /
-	 * tenant_seqnum, overlapping this range) are re-materialized.
+	 * whose tenant_column is in tenant_list are re-materialized.
 	 */
 	bool tenant_scoped;
 	const char *tenant_column;	/* cagg group-by column used as the tenant key */
 	const char *tenant_coltype; /* its SQL type name, for the decode cast */
-	int32 raw_hypertable_id;
-	int32 tenant_seqnum;
+	ArrayType *tenant_list;		/* text[] of tracked tenants for this range */
 	/* What this materialization wrote and removed, filled in as the plans run */
 	uint64 rows_materialized;
 	uint64 rows_deleted;
@@ -144,19 +143,20 @@ static void free_materialization_plans(MaterializationContext *context);
 static void execute_materializations(MaterializationContext *context);
 
 /*
- * Extra bind parameters appended for a tenant-scoped INSERT/DELETE on top of
- * the base $1/$2 time range: $3 raw hypertable id, $4 seqnum, $5/$6 the
- * internal (int8) range used by the tracking-overlap subquery.
+ * Extra bind parameter appended for a tenant-scoped INSERT/DELETE on top of
+ * the base $1/$2 time range: $3 the tenant list.
  */
-#define MAT_TENANT_EXTRA_NARGS 4
+#define MAT_TENANT_EXTRA_NARGS 1
 
 /* API to update materializations from refresh code */
 void
-continuous_agg_update_materialization(
-	Hypertable *mat_ht, const ContinuousAgg *cagg, SchemaAndName partial_view,
-	SchemaAndName materialization_table, const NameData *time_column_name,
-	InternalTimeRange materialization_range, const char *tenant_column, const char *tenant_coltype,
-	int32 raw_hypertable_id, int32 tenant_seqnum, MaterializationStats *stats)
+continuous_agg_update_materialization(Hypertable *mat_ht, const ContinuousAgg *cagg,
+									  SchemaAndName partial_view,
+									  SchemaAndName materialization_table,
+									  const NameData *time_column_name,
+									  InternalTimeRange materialization_range,
+									  const char *tenant_column, const char *tenant_coltype,
+									  ArrayType *tenant_list, MaterializationStats *stats)
 {
 	MaterializationContext context = {
 		.mat_ht = mat_ht,
@@ -170,8 +170,7 @@ continuous_agg_update_materialization(
 		.tenant_scoped = (tenant_column != NULL),
 		.tenant_column = tenant_column,
 		.tenant_coltype = tenant_coltype,
-		.raw_hypertable_id = raw_hypertable_id,
-		.tenant_seqnum = tenant_seqnum,
+		.tenant_list = tenant_list,
 	};
 
 	/* Lock down search_path */
@@ -474,12 +473,16 @@ has_direct_compress_on_cagg_refresh_enabled(MaterializationContext *context)
 /*
  * Build the tenant-scoping predicate, or "" when not tenant-scoped.
  *
- * Restricts to rows whose tenant column matches a tracked tenant for this
- * (raw hypertable, seqnum) whose tracked range overlaps the materialization
- * range. The tracked tenant_id text holds the canonical text form of the tenant
- * key, so it is cast back to the column type; the column (alias.<col>) is left
- * bare so an index on it can be used. Params: $1/$2 are the time range (outer),
- * $3 = raw hypertable id, $4 = seqnum, $5/$6 = the internal (int8) range.
+ * Restricts to rows whose tenant column is in the tenant list ($3), read once
+ * for the range so the DELETE and the INSERT scope to the same tenants. The
+ * list holds the canonical text form of each tenant key, so it is cast back to
+ * the column type; the column (alias.<col>) is left bare so an index on it can
+ * be used. $1/$2 are the time range.
+ *
+ * The list is unnested inside a sublink rather than compared as ANY($3): the
+ * planner then sees a Param of unknown length instead of a constant array.
+ * With the exact length of a long list it prefers the time index with the list
+ * as a filter, which reads every tenant's rows in the range.
  *
  * The tenant list is wrapped in ARRAY() to keep the predicate a qual on the
  * tenant column. The planner can then push it into the aggregating partial view,
@@ -499,10 +502,7 @@ build_tenant_predicate(MaterializationContext *context, const char *alias)
 
 	initStringInfo(&buf);
 	appendStringInfo(&buf,
-					 " AND %s.%s = ANY (ARRAY(SELECT tt.tenant_id::%s "
-					 "FROM _timescaledb_catalog.continuous_aggs_tenant_tracking tt "
-					 "WHERE tt.hypertable_id = $3 AND tt.seqnum = $4 "
-					 "AND tt.min_timestamp < $6 AND tt.max_timestamp >= $5))",
+					 " AND %s.%s = ANY (ARRAY(SELECT t::%s FROM unnest($3) AS t))",
 					 alias,
 					 quote_identifier(context->tenant_column),
 					 context->tenant_coltype);
@@ -687,13 +687,10 @@ create_materialization_plan_argtypes(MaterializationContext *context,
 	argtypes[0] = context->materialization_range.type;
 	argtypes[1] = context->materialization_range.type;
 
-	/* Tenant-scoped INSERT/DELETE add: $3 raw ht id, $4 seqnum, $5/$6 int8 range. */
+	/* Tenant-scoped INSERT/DELETE add $3, the tenant list. */
 	if (context->tenant_scoped)
 	{
-		argtypes[2] = INT4OID;
-		argtypes[3] = INT4OID;
-		argtypes[4] = INT8OID;
-		argtypes[5] = INT8OID;
+		argtypes[2] = TEXTARRAYOID;
 	}
 
 	return argtypes;
@@ -745,17 +742,11 @@ create_materialization_plan_args(MaterializationContext *context, Materializatio
 	(*nulls)[0] = false;
 	(*nulls)[1] = false;
 
-	/* Tenant-scoped INSERT/DELETE add: $3 raw ht id, $4 seqnum, $5/$6 int8 range. */
+	/* Tenant-scoped INSERT/DELETE add $3, the tenant list. */
 	if (context->tenant_scoped)
 	{
-		(*values)[2] = Int32GetDatum(context->raw_hypertable_id);
-		(*values)[3] = Int32GetDatum(context->tenant_seqnum);
-		(*values)[4] = Int64GetDatum(context->internal_materialization_range.start);
-		(*values)[5] = Int64GetDatum(context->internal_materialization_range.end);
+		(*values)[2] = PointerGetDatum(context->tenant_list);
 		(*nulls)[2] = false;
-		(*nulls)[3] = false;
-		(*nulls)[4] = false;
-		(*nulls)[5] = false;
 	}
 }
 
