@@ -136,3 +136,23 @@ SELECT add_retention_policy('test_retention_null', INTERVAL '1 year') AS ret_nul
 SELECT alter_job(:ret_null_job_id, config_merge => '{"drop_after": null}');
 \set ON_ERROR_STOP 1
 DROP TABLE test_retention_null;
+
+-- alter_policies rejects policy jobs without config
+CREATE TABLE test_cagg_noconf(time TIMESTAMPTZ NOT NULL, value DOUBLE PRECISION);
+SELECT create_hypertable('test_cagg_noconf', 'time');
+CREATE MATERIALIZED VIEW test_cagg_noconf_daily WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 day', time) AS bucket, avg(value) FROM test_cagg_noconf GROUP BY 1 WITH NO DATA;
+SELECT add_job('_timescaledb_functions.policy_compression', '1h') AS noconf_job \gset
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:noconf_job, 'test_cagg_noconf_daily');
+\set ON_ERROR_STOP 0
+SELECT timescaledb_experimental.alter_policies('test_cagg_noconf_daily', refresh_start_offset => INTERVAL '12 days');
+\set ON_ERROR_STOP 1
+SELECT delete_job(:noconf_job);
+SELECT add_job('_timescaledb_functions.policy_retention', '1h') AS noconf_job \gset
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:noconf_job, 'test_cagg_noconf_daily');
+\set ON_ERROR_STOP 0
+SELECT timescaledb_experimental.alter_policies('test_cagg_noconf_daily', refresh_start_offset => INTERVAL '12 days');
+\set ON_ERROR_STOP 1
+SELECT delete_job(:noconf_job);
+DROP MATERIALIZED VIEW test_cagg_noconf_daily;
+DROP TABLE test_cagg_noconf;
