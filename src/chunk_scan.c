@@ -93,7 +93,12 @@ ts_chunk_scan_by_chunk_ids(const Hyperspace *hs, const List *chunk_ids, unsigned
 		ts_chunk_scan_iterator_set_chunk_id(&chunk_it, chunk_id);
 		ts_scan_iterator_start_or_restart_scan(&chunk_it);
 		ti = ts_scan_iterator_next(&chunk_it);
-		Assert(ti != NULL);
+		if (ti == NULL)
+		{
+			/* Chunk was detached while we waited for the lock */
+			UnlockRelationOid(chunk_reloid, AccessShareLock);
+			continue;
+		}
 		Chunk *chunk = MemoryContextAllocZero(orig_mcxt, sizeof(Chunk));
 
 		ts_chunk_formdata_fill(&chunk->fd, ti);

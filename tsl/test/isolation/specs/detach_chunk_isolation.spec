@@ -55,3 +55,6 @@ permutation "s1b" "s1_detach" "s2_show_num_chunks" "s3_drop_chunk" "s2_show_num_
 
 # Two sessions detaching the same chunk
 permutation "s1b" "s4b" "s1_detach" "s4_detach" "s1c" "s4c"
+
+# Select from the hypertable while detach_chunk holds the chunk lock
+permutation "s1b" "s1_detach" "s2_show_num_rows" "s1c" "s2_show_num_chunks"
