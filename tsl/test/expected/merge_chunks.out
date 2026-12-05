@@ -1924,3 +1924,47 @@ SELECT count(*) FROM show_chunks('merge_owner');
 
 DROP TABLE merge_owner;
 DROP FUNCTION merge_owner_check(timestamptz);
+-- Concurrent merge_chunks loads chunk index expressions as the table owner
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE SCHEMA merge_owner_chunks AUTHORIZATION :ROLE_DEFAULT_PERM_USER;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE FUNCTION merge_owner_pred() RETURNS bool
+LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF current_user <> 'default_perm_user' THEN
+    RAISE EXCEPTION 'index expression run as %', current_user;
+  END IF;
+  RETURN true;
+END $$;
+CREATE TABLE merge_owner(time timestamptz NOT NULL, device int);
+SELECT table_name FROM create_hypertable('merge_owner', 'time', chunk_time_interval => interval '1 day', associated_schema_name => 'merge_owner_chunks');
+ table_name  
+-------------
+ merge_owner
+
+INSERT INTO merge_owner
+SELECT '2024-01-01 00:00+00'::timestamptz + i * interval '1 hour', i % 3 FROM generate_series(0, 47) i;
+SELECT min(c)::regclass AS merge_owner_c1, max(c)::regclass AS merge_owner_c2 FROM show_chunks('merge_owner') c \gset
+CREATE INDEX merge_owner_pred_idx1 ON :merge_owner_c1(device) WHERE merge_owner_pred();
+CREATE INDEX merge_owner_pred_idx2 ON :merge_owner_c2(device) WHERE merge_owner_pred();
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CALL merge_chunks(:'merge_owner_c1', :'merge_owner_c2', concurrently => true);
+SELECT current_user;
+ current_user 
+--------------
+ super_user
+
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+SELECT count(*) FROM merge_owner;
+ count 
+-------
+    48
+
+SELECT count(*) FROM show_chunks('merge_owner');
+ count 
+-------
+     1
+
+DROP TABLE merge_owner;
+DROP FUNCTION merge_owner_pred();
+DROP SCHEMA merge_owner_chunks;

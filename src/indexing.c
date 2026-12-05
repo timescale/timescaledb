@@ -652,13 +652,13 @@ ts_index_matches(PG_FUNCTION_ARGS)
 }
 
 /* Build IndexInfo as the table owner since it can evaluate index expressions */
-static IndexInfo *
-indexing_build_index_info_as_owner(Relation indexrel, Relation rel)
+TSDLLEXPORT IndexInfo *
+ts_indexing_build_index_info_as_owner(Relation indexrel)
 {
 	TSSecurityContext sec_ctx;
 	IndexInfo *info;
 
-	ts_security_context_enter(rel->rd_rel->relowner, 0, &sec_ctx);
+	ts_security_context_enter(ts_rel_get_owner(indexrel->rd_index->indrelid), 0, &sec_ctx);
 	info = BuildIndexInfo(indexrel);
 	ts_security_context_exit(&sec_ctx);
 
@@ -683,8 +683,8 @@ ts_indexing_compare(Oid index1, Oid index2)
 						RelationGetRelationName(indexrel2))));
 	}
 
-	IndexInfo *info1 = indexing_build_index_info_as_owner(indexrel1, rel1);
-	IndexInfo *info2 = indexing_build_index_info_as_owner(indexrel2, rel2);
+	IndexInfo *info1 = ts_indexing_build_index_info_as_owner(indexrel1);
+	IndexInfo *info2 = ts_indexing_build_index_info_as_owner(indexrel2);
 
 	AttrMap *attmap = build_attrmap_by_name(RelationGetDescr(rel1), RelationGetDescr(rel2), false);
 

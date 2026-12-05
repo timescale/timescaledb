@@ -3681,7 +3681,7 @@ process_index_chunk(Hypertable *ht, Oid chunk_relid, void *arg)
 
 	chunk_rel = table_open(chunk_relid, ShareLock);
 	hypertable_index_rel = index_open(info->obj.objectId, AccessShareLock);
-	indexinfo = BuildIndexInfo(hypertable_index_rel);
+	indexinfo = ts_indexing_build_index_info_as_owner(hypertable_index_rel);
 
 	if (chunk_index_need_attnos_adjustment(info->extended_options.ht_desc,
 										   RelationGetDescr(chunk_rel)))
@@ -3769,7 +3769,7 @@ process_index_chunk_multitransaction(int32 hypertable_id, Oid chunk_relid, void 
 	if (!IS_OSM_CHUNK(chunk)) /*cannot create index on foreign OSM chunk */
 	{
 		hypertable_index_rel = index_open(info->obj.objectId, AccessShareLock);
-		indexinfo = BuildIndexInfo(hypertable_index_rel);
+		indexinfo = ts_indexing_build_index_info_as_owner(hypertable_index_rel);
 		if (chunk_index_need_attnos_adjustment(info->extended_options.ht_desc,
 											   RelationGetDescr(chunk_rel)))
 		{
