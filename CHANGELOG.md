@@ -83,6 +83,12 @@ This release is compatible with the latest PostgreSQL minor releases, 18.7, 17.1
 
 This release includes security fixes, performance improvements, and bug fixes since 2.31.0. As part of our ongoing proactive security reviews, this release includes a larger set of security fixes than usual. We recommend that you upgrade as soon as possible.
 
+**PostgreSQL Compatibility**
+
+TimescaleDB 2.32.0 supports PostgreSQL 18 up to 18.6, PostgreSQL 17 up to 17.11, and PostgreSQL 16 up to 16.15. These are the maximum compatible PostgreSQL minor versions for this TimescaleDB release.
+
+Before upgrading PostgreSQL to 18.7, 17.12, 16.16, or a newer minor release, first upgrade TimescaleDB to 2.32.1 or later, and then upgrade PostgreSQL. This PostgreSQL upgrade order is separate from the steps used to upgrade TimescaleDB from an earlier version to 2.32.0.
+
 **Loader Changes**
 For the loader changes take effect a PostgreSQL restart is required.
 
