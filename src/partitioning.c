@@ -139,14 +139,16 @@ partitioning_func_set_func_fmgr(PartitioningFunc *pf, Oid argtype, DimensionType
 		if (dimtype == DIMENSION_TYPE_CLOSED)
 		{
 			ereport(ERROR,
-					(errmsg("invalid partitioning function"),
+					(errcode(ERRCODE_INVALID_FUNCTION_DEFINITION),
+					 errmsg("invalid partitioning function"),
 					 errhint("A partitioning function for a closed (space) dimension "
 							 "must be IMMUTABLE and have the signature (anyelement) -> integer")));
 		}
 		else
 		{
 			ereport(ERROR,
-					(errmsg("invalid partitioning function"),
+					(errcode(ERRCODE_INVALID_FUNCTION_DEFINITION),
+					 errmsg("invalid partitioning function"),
 					 errhint("A partitioning function for a open (time) dimension "
 							 "must be IMMUTABLE, take one argument, and return a supported time "
 							 "type")));
