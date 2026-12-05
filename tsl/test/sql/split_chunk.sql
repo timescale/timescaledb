@@ -841,3 +841,39 @@ select count(*) from split_orderby where time < '2024-01-01 01:00+00';
 select count(*) from split_orderby where time >= '2024-01-01 01:00+00';
 select tableoid::regclass, count(*), min(time), max(time) from split_orderby group by 1 order by 1;
 drop table split_orderby;
+-- Test split of chunks whose column layout differs from the hypertable
+set role :ROLE_DEFAULT_PERM_USER;
+create table split_layout(dropme int, time timestamptz not null, value bigint);
+select create_hypertable('split_layout', 'time', chunk_time_interval => interval '1 week', create_default_indexes => false);
+alter table split_layout drop column dropme;
+insert into split_layout values
+    ('2024-01-04 01:00+00', 1),
+    ('2024-01-05 01:00+00', 2),
+    ('2024-01-08 01:00+00', 3),
+    ('2024-01-09 01:00+00', 4);
+select ch as chunk_to_split from show_chunks('split_layout') ch \gset
+call split_chunk(:'chunk_to_split', split_at => '2024-01-07 00:00+00');
+select tableoid::regclass as chunk, time, value from split_layout order by time;
+
+-- Same for a compressed chunk where the split point falls inside a segment
+alter table split_layout set (timescaledb.compress, timescaledb.compress_orderby = 'time');
+select ch as chunk_to_split from show_chunks('split_layout') ch order by ch limit 1 \gset
+call convert_to_columnstore(:'chunk_to_split');
+call split_chunk(:'chunk_to_split', split_at => '2024-01-04 12:00+00');
+select tableoid::regclass as chunk, time, value from split_layout order by time;
+
+-- Attached chunk with a different column order
+create table split_attach(time timestamptz not null, value bigint);
+select create_hypertable('split_attach', 'time', chunk_time_interval => interval '1 week', create_default_indexes => false);
+create table split_attach_tbl(value bigint, time timestamptz not null);
+insert into split_attach_tbl values
+    (1, '2024-01-04 01:00+00'),
+    (2, '2024-01-05 01:00+00'),
+    (3, '2024-01-08 01:00+00'),
+    (4, '2024-01-09 01:00+00');
+call attach_chunk('split_attach', 'split_attach_tbl', '{"time": ["2024-01-04 00:00+00", "2024-01-11 00:00+00"]}');
+call split_chunk('split_attach_tbl', split_at => '2024-01-07 00:00+00');
+select tableoid::regclass as chunk, time, value from split_attach order by time;
+
+drop table split_layout;
+drop table split_attach;
