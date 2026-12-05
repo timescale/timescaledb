@@ -273,7 +273,7 @@ policy_compression_add_internal(Oid user_rel_oid, Datum compress_after_datum,
 	if (dim && IS_TIMESTAMP_TYPE(ts_dimension_get_partition_type(dim)) &&
 		!user_defined_schedule_interval)
 	{
-		int64 hypertable_schedule_interval = dim->fd.interval_length / 2;
+		int64 hypertable_schedule_interval = Max(dim->fd.interval_length / 2, 1);
 
 		/* On hypertables with a small chunk_time_interval, schedule the compression job more often
 		 * than DEFAULT_MAX_SCHEDULE_PERIOD */

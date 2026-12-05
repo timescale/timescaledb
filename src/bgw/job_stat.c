@@ -444,6 +444,18 @@ calculate_next_start_on_failure(TimestampTz finish_time, int consecutive_failure
 
 		res = DatumGetTimestampTz(
 			DirectFunctionCall2(timestamptz_pl_interval, TimestampTzGetDatum(last_finish), ival));
+
+		/* for fixed_schedules, we make sure that if the calculated next_start time
+		 * surpasses the next scheduled slot, then next_start will be set to the value
+		 * of the next scheduled slot, so we don't get off track */
+		if (job->fd.fixed_schedule)
+		{
+			TimestampTz next_slot = ts_get_next_scheduled_execution_slot(job, finish_time);
+			if (res > next_slot)
+			{
+				res = next_slot;
+			}
+		}
 		res_set = true;
 		ReleaseCurrentSubTransaction();
 		MemoryContextSwitchTo(oldctx);
@@ -466,22 +478,17 @@ calculate_next_start_on_failure(TimestampTz finish_time, int consecutive_failure
 	Assert(CurrentMemoryContext == oldctx);
 	if (!res_set)
 	{
-		TimestampTz nowt;
-		/* job->fd_retry_period is a valid non-null value */
-		nowt = ts_timer_get_current_timestamp();
-		res = DatumGetTimestampTz(DirectFunctionCall2(timestamptz_pl_interval,
-													  TimestampTzGetDatum(nowt),
-													  IntervalPGetDatum(&job->fd.retry_period)));
-	}
-	/* for fixed_schedules, we make sure that if the calculated next_start time
-	 * surpasses the next scheduled slot, then next_start will be set to the value
-	 * of the next scheduled slot, so we don't get off track */
-	if (job->fd.fixed_schedule)
-	{
-		TimestampTz next_slot = ts_get_next_scheduled_execution_slot(job, finish_time);
-		if (res > next_slot)
+		TimestampTz nowt = ts_timer_get_current_timestamp();
+		TimestampTz retry_at;
+
+		/* Wait the minimum time when now plus retry_period is out of range */
+		if (ts_bgw_job_add_interval(nowt, &job->fd.retry_period, &retry_at))
 		{
-			res = next_slot;
+			res = retry_at;
+		}
+		else
+		{
+			res = TimestampTzPlusMilliseconds(nowt, MIN_WAIT_AFTER_CRASH_MS);
 		}
 	}
 	return res;
