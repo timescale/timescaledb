@@ -34,6 +34,7 @@
 #include "ts_catalog/array_utils.h"
 #include "ts_catalog/catalog.h"
 #include "ts_catalog/compression_chunk_size.h"
+#include "utils.h"
 /*
  * The split_chunk() procedure currently only supports two-way split.
  */
@@ -961,6 +962,8 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 
 	/* Chunk already locked, so use NoLock */
 	srcrel = table_open(relid, NoLock);
+	Oid owner = srcrel->rd_rel->relowner;
+	TSSecurityContext secctx;
 
 	Oid amoid = srcrel->rd_rel->relam;
 
@@ -1004,7 +1007,10 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 	 */
 	if (ts_chunk_is_compressed(chunk) && compressed_chunk_uses_missing_values(srcrel))
 	{
+		/* Run index expressions as the table owner */
+		ts_security_context_enter(owner, 0, &secctx);
 		rebuild_compressed_chunk(ts_chunk_get_by_relid(relid, true));
+		ts_security_context_exit(&secctx);
 		chunk = ts_chunk_get_by_relid(relid, true);
 	}
 
@@ -1116,8 +1122,11 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 
 		if (NULL != dim->partitioning)
 		{
+			/* Run the partitioning function as the table owner */
+			ts_security_context_enter(owner, 0, &secctx);
 			dim_datum =
 				ts_partitioning_func_apply(dim->partitioning, C_COLLATION_OID, split_at_datum);
+			ts_security_context_exit(&secctx);
 		}
 		else
 		{
@@ -1210,6 +1219,9 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 	SplitRelationInfo csplit_relations[SPLIT_FACTOR] = {};
 	SplitRelationInfo *compressed_split_relations = NULL;
 
+	/* Run partitioning functions and index expressions as the table owner */
+	ts_security_context_enter(owner, 0, &secctx);
+
 	/* Split and rewrite the compressed relation first, if one exists. */
 	if (OidIsValid(new_compressed_relid))
 	{
@@ -1253,6 +1265,8 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 
 	/* Now split the non-compressed relation */
 	split_relation(srcrel, &sp, SPLIT_FACTOR, split_relations);
+
+	ts_security_context_exit(&secctx);
 
 	ts_cache_release(&hcache);
 

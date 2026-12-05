@@ -1067,3 +1067,33 @@ DROP FUNCTION merge_func_concurrently();
 DROP FUNCTION merge_func_two_chunks();
 DROP PROCEDURE merge_proc_concurrently();
 DROP TABLE merge_func;
+
+-- Rebuilding compressed data for merge_chunks runs index expressions as the
+-- table owner
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE FUNCTION merge_owner_check(t timestamptz) RETURNS timestamptz
+LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF current_user <> 'default_perm_user' THEN
+    RAISE EXCEPTION 'index expression run as %', current_user;
+  END IF;
+  RETURN t;
+END $$;
+CREATE TABLE merge_owner(time timestamptz NOT NULL, device int);
+SELECT table_name FROM create_hypertable('merge_owner', 'time', chunk_time_interval => interval '1 day');
+CREATE INDEX merge_owner_expr ON merge_owner(merge_owner_check(time));
+INSERT INTO merge_owner
+SELECT '2024-01-01 00:00+00'::timestamptz + i * interval '1 hour', i % 3 FROM generate_series(0, 47) i;
+ALTER TABLE merge_owner SET (timescaledb.compress, timescaledb.compress_segmentby = 'device', timescaledb.compress_orderby = 'time');
+SELECT count(compress_chunk(c)) FROM show_chunks('merge_owner') c;
+ALTER TABLE merge_owner ADD COLUMN v int DEFAULT 7;
+SELECT min(c) AS merge_owner_c1, max(c) AS merge_owner_c2 FROM show_chunks('merge_owner') c \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+SET timescaledb.enable_in_memory_recompression TO off;
+CALL merge_chunks(:'merge_owner_c1', :'merge_owner_c2');
+RESET timescaledb.enable_in_memory_recompression;
+SELECT current_user;
+SELECT count(*), min(v), max(v) FROM merge_owner;
+SELECT count(*) FROM show_chunks('merge_owner');
+DROP TABLE merge_owner;
+DROP FUNCTION merge_owner_check(timestamptz);

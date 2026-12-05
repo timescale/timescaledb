@@ -841,3 +841,54 @@ select count(*) from split_orderby where time < '2024-01-01 01:00+00';
 select count(*) from split_orderby where time >= '2024-01-01 01:00+00';
 select tableoid::regclass, count(*), min(time), max(time) from split_orderby group by 1 order by 1;
 drop table split_orderby;
+
+-- split_chunk runs the partitioning function as the table owner
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+create function split_owner_check(t timestamptz) returns timestamptz
+language plpgsql immutable as $$
+begin
+  if current_user <> 'default_perm_user' then
+    raise exception 'function run as %', current_user;
+  end if;
+  return t;
+end $$;
+create table split_owner(time timestamptz not null, val int);
+select create_hypertable('split_owner', by_range('time', interval '1 day', partition_func => 'split_owner_check'));
+insert into split_owner
+select '2024-01-01 00:00+00'::timestamptz + i * interval '1 hour', i from generate_series(0, 23) i;
+select show_chunks('split_owner') chunk_to_split \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+call split_chunk(:'chunk_to_split', split_at => '2024-01-01 12:00+00'::timestamptz);
+select current_user;
+select tableoid::regclass, count(*) from split_owner group by 1 order by 1;
+drop table split_owner;
+drop function split_owner_check(timestamptz);
+
+-- Rebuilding compressed data for split_chunk runs index expressions as the
+-- table owner
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+create function split_owner_check(t timestamptz) returns timestamptz
+language plpgsql immutable as $$
+begin
+  if current_user <> 'default_perm_user' then
+    raise exception 'function run as %', current_user;
+  end if;
+  return t;
+end $$;
+create table split_owner(time timestamptz not null, device int);
+select create_hypertable('split_owner', by_range('time', interval '1 day'));
+create index split_owner_expr on split_owner(split_owner_check(time));
+insert into split_owner
+select '2024-01-01 00:00+00'::timestamptz + i * interval '1 hour', i % 3 from generate_series(0, 23) i;
+alter table split_owner set (timescaledb.compress, timescaledb.compress_segmentby = 'device', timescaledb.compress_orderby = 'time');
+select count(compress_chunk(c)) from show_chunks('split_owner') c;
+alter table split_owner add column v int default 7;
+select show_chunks('split_owner') chunk_to_split \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+set timescaledb.enable_in_memory_recompression to off;
+call split_chunk(:'chunk_to_split', split_at => '2024-01-01 12:00+00'::timestamptz);
+reset timescaledb.enable_in_memory_recompression;
+select current_user;
+select tableoid::regclass, count(*), min(v), max(v) from split_owner group by 1 order by 1;
+drop table split_owner;
+drop function split_owner_check(timestamptz);
