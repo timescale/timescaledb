@@ -362,3 +362,90 @@ RESET timescaledb.restoring;
 DELETE FROM dmltype WHERE value = 1;
 \set ON_ERROR_STOP 1
 DROP TABLE dmltype;
+
+-- create_compressed_chunk rejects metadata columns the settings do not require
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE metaext(time timestamptz NOT NULL, device int, value text)
+    WITH (tsdb.hypertable, tsdb.segmentby = 'device', tsdb.orderby = 'time',
+    tsdb.sparse_index = '');
+INSERT INTO metaext VALUES ('2025-01-01 00:00:00+00', 1, 'a'), ('2025-01-01 01:00:00+00', 1, 'b');
+SELECT ch AS "METAEXT_CHUNK" FROM show_chunks('metaext') ch \gset
+SELECT compress_chunk(:'METAEXT_CHUNK');
+SELECT compress_relid AS "METAEXT_COMPRESSED" FROM _timescaledb_catalog.compression_settings WHERE relid = :'METAEXT_CHUNK'::regclass \gset
+CREATE TABLE metaext_extra (LIKE :METAEXT_COMPRESSED);
+INSERT INTO metaext_extra SELECT * FROM :METAEXT_COMPRESSED;
+ALTER TABLE metaext_extra ADD COLUMN _ts_meta_v2_min_value int8;
+CREATE TABLE metaext_valid (LIKE :METAEXT_COMPRESSED);
+INSERT INTO metaext_valid SELECT * FROM :METAEXT_COMPRESSED;
+SELECT decompress_chunk(:'METAEXT_CHUNK');
+\set VERBOSITY default
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.create_compressed_chunk(
+    :'METAEXT_CHUNK'::regclass, 'metaext_extra'::regclass,
+    8192, 8192, 16384, 8192, 8192, 16384, 2, 1
+);
+\set ON_ERROR_STOP 1
+\set VERBOSITY terse
+SELECT _timescaledb_functions.create_compressed_chunk(
+    :'METAEXT_CHUNK'::regclass, 'metaext_valid'::regclass,
+    8192, 8192, 16384, 8192, 8192, 16384, 2, 1
+);
+-- metadata columns with another type, like in tables attached by older versions
+\c :TEST_DBNAME :ROLE_SUPERUSER
+SET timescaledb.restoring TO on;
+ALTER TABLE metaext_valid ADD COLUMN _ts_meta_v2_min_value int8, ADD COLUMN _ts_meta_v2_max_value int8;
+ALTER TABLE metaext_valid ADD COLUMN _ts_meta_v2_min_renamed int8;
+RESET timescaledb.restoring;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+\set VERBOSITY default
+\set ON_ERROR_STOP 0
+SELECT * FROM metaext WHERE value > 'a' ORDER BY time;
+-- renaming a column onto an existing metadata column
+ALTER TABLE metaext RENAME COLUMN value TO renamed;
+\set ON_ERROR_STOP 1
+\set VERBOSITY terse
+DROP TABLE metaext;
+DROP TABLE metaext_extra;
+
+-- create_compressed_chunk only attaches tables outside inheritance trees
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE plainrel(time timestamptz NOT NULL, device int, value text)
+    WITH (tsdb.hypertable, tsdb.segmentby = 'device', tsdb.orderby = 'time');
+INSERT INTO plainrel VALUES ('2025-01-01 00:00:00+00', 1, 'a');
+SELECT ch AS "PLAINREL_CHUNK" FROM show_chunks('plainrel') ch \gset
+SELECT compress_chunk(:'PLAINREL_CHUNK');
+SELECT compress_relid AS "PLAINREL_COMPRESSED" FROM _timescaledb_catalog.compression_settings WHERE relid = :'PLAINREL_CHUNK'::regclass \gset
+CREATE TABLE plainrel_parent (LIKE :PLAINREL_COMPRESSED);
+CREATE TABLE plainrel_inherits () INHERITS (plainrel_parent);
+CREATE TABLE plainrel_haschild (LIKE :PLAINREL_COMPRESSED);
+CREATE TABLE plainrel_child () INHERITS (plainrel_haschild);
+CREATE TABLE plainrel_partitioned (LIKE :PLAINREL_COMPRESSED) PARTITION BY LIST (device);
+CREATE TABLE plainrel_partition PARTITION OF plainrel_partitioned FOR VALUES IN (1);
+CREATE TYPE plainrel_type AS (_ts_meta_count int4);
+CREATE TABLE plainrel_typed OF plainrel_type;
+SELECT decompress_chunk(:'PLAINREL_CHUNK');
+\set VERBOSITY default
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.create_compressed_chunk(
+    :'PLAINREL_CHUNK'::regclass, 'plainrel_inherits'::regclass,
+    8192, 8192, 16384, 8192, 8192, 16384, 1, 1
+);
+SELECT _timescaledb_functions.create_compressed_chunk(
+    :'PLAINREL_CHUNK'::regclass, 'plainrel_haschild'::regclass,
+    8192, 8192, 16384, 8192, 8192, 16384, 1, 1
+);
+SELECT _timescaledb_functions.create_compressed_chunk(
+    :'PLAINREL_CHUNK'::regclass, 'plainrel_partition'::regclass,
+    8192, 8192, 16384, 8192, 8192, 16384, 1, 1
+);
+SELECT _timescaledb_functions.create_compressed_chunk(
+    :'PLAINREL_CHUNK'::regclass, 'plainrel_typed'::regclass,
+    8192, 8192, 16384, 8192, 8192, 16384, 1, 1
+);
+\set ON_ERROR_STOP 1
+\set VERBOSITY terse
+DROP TABLE plainrel, plainrel_parent CASCADE;
+DROP TABLE plainrel_haschild CASCADE;
+DROP TABLE plainrel_partitioned;
+DROP TABLE plainrel_typed;
+DROP TYPE plainrel_type;
