@@ -1,0 +1,1 @@
+Fixes: #11293 Run table owner functions as the owner in reorder_chunk, move_chunk, split_chunk and merge_chunks

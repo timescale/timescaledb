@@ -50,6 +50,7 @@
 #include "ts_catalog/chunk_rewrite.h"
 #include "ts_catalog/compression_chunk_size.h"
 #include "ts_catalog/compression_settings.h"
+#include "utils.h"
 
 typedef struct RelationMergeInfo
 {
@@ -1420,7 +1421,11 @@ chunk_merge_chunks(PG_FUNCTION_ARGS)
 			continue;
 		}
 
+		/* Run index expressions as the table owner */
+		TSSecurityContext secctx;
+		ts_security_context_enter(relinfo->rel->rd_rel->relowner, 0, &secctx);
 		rebuild_compressed_chunk(relinfo->chunk);
+		ts_security_context_exit(&secctx);
 
 		MemoryContext old_mcxt = MemoryContextSwitchTo(merge_cxt);
 		relinfo->chunk = ts_chunk_get_by_relid(relinfo->relid, true);
