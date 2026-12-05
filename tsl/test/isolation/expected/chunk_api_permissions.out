@@ -11,7 +11,7 @@ starting permutation: s1_begin s1_lock_hypertable s2_attach_own s1_commit
 step s1_begin: BEGIN;
 step s1_lock_hypertable: LOCK TABLE chunk_perm_ht IN SHARE MODE;
 step s2_attach_own: CALL attach_chunk('chunk_perm_ht', 'chunk_perm_own', jsonb_build_object('time', ARRAY[1577836800000000, 1577923200000000]));
-ERROR:  permission denied for table "chunk_perm_ht"
+ERROR:  must be owner of table chunk_perm_ht
 step s1_commit: COMMIT;
 
 starting permutation: s1_begin s1_lock_pg_catalog s2_attach_pg_catalog s1_commit
