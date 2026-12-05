@@ -194,3 +194,19 @@ SELECT attname FROM pg_attribute WHERE attrelid = 'cascade_test'::regclass AND a
 DROP TABLE cascade_test;
 DROP TYPE ddl_color;
 DROP DOMAIN ddl_dom;
+-- dimension type follows the column type for a schema-qualified type
+CREATE DOMAIN public.uuid AS bigint;
+CREATE TABLE alter_dim_type(time bigint NOT NULL, value int);
+SELECT table_name FROM create_hypertable('alter_dim_type', 'time', chunk_time_interval => 10);
+\set ON_ERROR_STOP 0
+ALTER TABLE alter_dim_type ALTER COLUMN time TYPE public.uuid;
+\set ON_ERROR_STOP 1
+SELECT d.column_type::regtype, a.atttypid::regtype
+FROM _timescaledb_catalog.dimension d
+JOIN _timescaledb_catalog.hypertable h ON h.id = d.hypertable_id
+JOIN pg_attribute a ON a.attrelid = 'alter_dim_type'::regclass AND a.attname = d.column_name
+WHERE h.table_name = 'alter_dim_type';
+INSERT INTO alter_dim_type VALUES (1, 1), (25, 2);
+SELECT * FROM alter_dim_type ORDER BY time;
+DROP TABLE alter_dim_type;
+DROP DOMAIN public.uuid;
