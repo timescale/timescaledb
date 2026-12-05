@@ -123,6 +123,12 @@ ts_hyperspace_get_dimension_by_attno(const Hyperspace *hs, DimensionType type, A
 {
 	int i;
 
+	/* Whole-row and system columns are never dimensions */
+	if (attno <= 0)
+	{
+		return NULL;
+	}
+
 	for (i = 0; i < hs->num_dimensions; i++)
 	{
 		const Dimension *dim = &hs->dimensions[i];
@@ -1013,6 +1019,14 @@ ts_hyperspace_calculate_point(const Hyperspace *hs, TupleTableSlot *slot)
 		Datum datum;
 		bool isnull;
 		Oid dimtype;
+
+		if (d->column_attno == InvalidAttrNumber)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_COLUMN),
+					 errmsg("partitioning column \"%s\" does not exist",
+							NameStr(d->fd.column_name))));
+		}
 
 		if (NULL != d->partitioning)
 		{

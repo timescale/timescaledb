@@ -3484,7 +3484,7 @@ is_granular_refresh_tracking_column(Hypertable *ht, const char *colname)
 }
 
 static void
-process_altertable_drop_column(Hypertable *ht, AlterTableCmd *cmd)
+process_altertable_drop_column(Hypertable *ht, const char *colname)
 {
 	int i;
 	bool dropped;
@@ -3493,7 +3493,7 @@ process_altertable_drop_column(Hypertable *ht, AlterTableCmd *cmd)
 	{
 		Dimension *dim = &ht->space->dimensions[i];
 
-		if (namestrcmp(&dim->fd.column_name, cmd->name) == 0)
+		if (namestrcmp(&dim->fd.column_name, colname) == 0)
 		{
 			ereport(ERROR,
 					(errcode(ERRCODE_INVALID_TABLE_DEFINITION),
@@ -3503,18 +3503,18 @@ process_altertable_drop_column(Hypertable *ht, AlterTableCmd *cmd)
 		}
 	}
 
-	if (is_granular_refresh_tracking_column(ht, cmd->name))
+	if (is_granular_refresh_tracking_column(ht, colname))
 	{
 		ereport(ERROR,
 				(errcode(ERRCODE_TS_OPERATION_NOT_SUPPORTED),
-				 errmsg("cannot drop column \"%s\" used to set up granular refresh", cmd->name),
+				 errmsg("cannot drop column \"%s\" used to set up granular refresh", colname),
 				 errdetail("Granular refresh on hypertable \"%s\" tracks changes using this "
 						   "column.",
 						   get_rel_name(ht->main_table_relid))));
 	}
 
 	/* Delete dimension range entries on this column, if any.  */
-	ts_chunk_column_stats_drop(ht, cmd->name, &dropped);
+	ts_chunk_column_stats_drop(ht, colname, &dropped);
 }
 
 /*
@@ -5044,7 +5044,7 @@ process_altertable_start_table(ProcessUtilityArgs *args)
 			case AT_DropColumn:
 				if (ht)
 				{
-					process_altertable_drop_column(ht, cmd);
+					process_altertable_drop_column(ht, cmd->name);
 				}
 				break;
 			case AT_AddConstraint:
@@ -6663,6 +6663,22 @@ process_drop_view(EventTriggerDropView *dropped_view)
 	ts_continuous_agg_drop(dropped_view->schema, dropped_view->view_name);
 }
 
+/* Catch column drops cascaded from other objects, e.g. DROP TYPE ... CASCADE */
+static void
+process_drop_table_column(EventTriggerDropTableColumn *obj)
+{
+	Cache *hcache;
+	Hypertable *ht =
+		ts_hypertable_cache_get_cache_and_entry(obj->relid, CACHE_FLAG_MISSING_OK, &hcache);
+
+	if (ht)
+	{
+		process_altertable_drop_column(ht, obj->column);
+	}
+
+	ts_cache_release(&hcache);
+}
+
 static void
 process_ddl_sql_drop(EventTriggerDropObject *obj, DropBehavior behavior)
 {
@@ -6682,6 +6698,9 @@ process_ddl_sql_drop(EventTriggerDropObject *obj, DropBehavior behavior)
 			break;
 		case EVENT_TRIGGER_DROP_VIEW:
 			process_drop_view((EventTriggerDropView *) obj);
+			break;
+		case EVENT_TRIGGER_DROP_TABLE_COLUMN:
+			process_drop_table_column((EventTriggerDropTableColumn *) obj);
 			break;
 		case EVENT_TRIGGER_DROP_FOREIGN_TABLE:
 		case EVENT_TRIGGER_DROP_FOREIGN_SERVER:
