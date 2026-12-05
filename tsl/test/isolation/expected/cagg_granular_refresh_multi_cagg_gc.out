@@ -1,0 +1,52 @@
+Parsed test spec with 4 sessions
+
+starting permutation: i_prime a_prime b_prime i_jan a_refresh1 i_mar a_refresh2 wp_enable b_refresh a_refresh3 wp_release b_check
+step i_prime: 
+    INSERT INTO conditions VALUES ('2020-06-01 00:00+00', 'sensor_prime', 9);
+
+step a_prime: 
+    CALL refresh_continuous_aggregate('cagg_a', '2019-01-01', '2021-01-01', options => jsonb_build_object('buckets_per_batch', 0));
+
+step b_prime: 
+    CALL refresh_continuous_aggregate('cagg_b', '2019-01-01', '2021-01-01', options => jsonb_build_object('buckets_per_batch', 0));
+
+step i_jan: 
+    INSERT INTO conditions VALUES ('2020-01-02 00:00+00', 'sensor_a', 1);
+
+step a_refresh1: 
+    CALL refresh_continuous_aggregate('cagg_a', '2020-01-01', '2020-01-11', options => jsonb_build_object('buckets_per_batch', 0));
+
+step i_mar: 
+    INSERT INTO conditions VALUES ('2020-03-01 00:00+00', 'sensor_b', 2);
+
+step a_refresh2: 
+    CALL refresh_continuous_aggregate('cagg_a', '2020-01-01', '2020-01-11', options => jsonb_build_object('buckets_per_batch', 0));
+
+step wp_enable: 
+    SELECT debug_waitpoint_enable('cagg_granular_refresh_before_materialization');
+
+debug_waitpoint_enable
+----------------------
+                      
+
+step b_refresh: 
+    CALL refresh_continuous_aggregate('cagg_b', '2020-01-01', '2020-01-11', options => jsonb_build_object('buckets_per_batch', 0));
+ <waiting ...>
+step a_refresh3: 
+    CALL refresh_continuous_aggregate('cagg_a', '2020-01-01', '2020-01-11', options => jsonb_build_object('buckets_per_batch', 0));
+
+step wp_release: 
+    SELECT debug_waitpoint_release('cagg_granular_refresh_before_materialization');
+
+debug_waitpoint_release
+-----------------------
+                       
+
+step b_refresh: <... completed>
+step b_check: 
+    SELECT sensor_id, bucket, avg FROM cagg_b WHERE bucket < '2020-02-01' ORDER BY sensor_id, bucket;
+
+sensor_id|bucket                      |avg
+---------+----------------------------+---
+sensor_a |Thu Jan 02 00:00:00 2020 UTC|  1
+
