@@ -137,6 +137,8 @@ static void create_segmentby_scankeys(CompressionSettings *settings, Relation in
 									  Relation compressed_chunk_rel, ScanKeyData *index_scankeys);
 static void create_orderby_scankeys(CompressionSettings *settings, Relation index_rel,
 									Relation compressed_chunk_rel, ScanKeyData *orderby_scankeys);
+static void recompress_chunk_segmentwise_rewrite(Chunk *uncompressed_chunk, bool fullrecompress);
+static bool recompress_chunk_in_memory_rewrite(Chunk *uncompressed_chunk, bool keep_settings);
 static void update_segmentby_scankeys(Datum *values, bool *isnulls, int num_segmentby,
 									  ScanKey index_scankeys, bool *key_byval, int16 *key_typlen);
 static void update_orderby_scankeys(Datum *values, bool *isnulls, int num_segmentby,
@@ -294,7 +296,11 @@ tsl_compact_chunk(PG_FUNCTION_ARGS)
 				 errmsg("max_batches must be greater than or equal to 0")));
 	}
 
+	/* Run index expressions as the table owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(ts_rel_get_owner(uncompressed_relid), 0, &secctx);
 	uncompressed_relid = compact_chunk_impl(chunk, max_batches);
+	ts_security_context_exit(&secctx);
 
 	PG_RETURN_OID(uncompressed_relid);
 }
@@ -461,9 +467,19 @@ void
 recompress_chunk_segmentwise_impl(Chunk *uncompressed_chunk,
 								  bool fullrecompress /* do full decompress/compress segmentwise */)
 {
-	Oid uncompressed_relid = uncompressed_chunk->fd.relid;
-
 	ts_hypertable_permissions_check(uncompressed_chunk->hypertable_relid, GetUserId());
+
+	/* Run index expressions as the table owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(ts_rel_get_owner(uncompressed_chunk->fd.relid), 0, &secctx);
+	recompress_chunk_segmentwise_rewrite(uncompressed_chunk, fullrecompress);
+	ts_security_context_exit(&secctx);
+}
+
+static void
+recompress_chunk_segmentwise_rewrite(Chunk *uncompressed_chunk, bool fullrecompress)
+{
+	Oid uncompressed_relid = uncompressed_chunk->fd.relid;
 
 	/*
 	 * only proceed if status in (3, 9, 11)
@@ -1804,6 +1820,17 @@ recompress_chunk_in_memory_impl(Chunk *uncompressed_chunk, bool keep_settings)
 
 	ts_hypertable_permissions_check(uncompressed_chunk->hypertable_relid, GetUserId());
 
+	/* Run index expressions as the table owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(ts_rel_get_owner(uncompressed_chunk->fd.relid), 0, &secctx);
+	bool recompressed = recompress_chunk_in_memory_rewrite(uncompressed_chunk, keep_settings);
+	ts_security_context_exit(&secctx);
+	return recompressed;
+}
+
+static bool
+recompress_chunk_in_memory_rewrite(Chunk *uncompressed_chunk, bool keep_settings)
+{
 	Ensure(ts_guc_enable_in_memory_recompression, "in-memory recompression functionality disabled");
 
 	if (!ts_chunk_is_compressed(uncompressed_chunk) || ts_chunk_is_frozen(uncompressed_chunk))
