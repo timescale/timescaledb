@@ -3992,6 +3992,9 @@ ts_chunk_drop_by_relid(Oid relid, DropBehavior behavior, int32 log_level)
 	/* Remove the chunk from the chunk table */
 	ts_chunk_delete_by_relid(relid, behavior);
 
+	/* Compressed relations have no chunk row, so clean up rewrite entries here */
+	ts_chunk_rewrite_delete(relid, false);
+
 	/* Drop the table */
 	performDeletion(&objaddr, behavior, 0);
 
