@@ -289,9 +289,12 @@ ts_create_table_parse_interval_value(WithClauseResult option, Oid column_type, O
 										   -1);
 			}
 			default:
-				Ensure(false,
-					   "unexpected column type %s for interval value",
-					   format_type_be(column_type));
+				/*
+				 * Unsupported column type, for example a domain. Leave the
+				 * interval unset so the dimension validation can reject the
+				 * column with a proper error.
+				 */
+				break;
 		}
 	}
 	*interval_type = InvalidOid;

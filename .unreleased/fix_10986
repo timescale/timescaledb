@@ -1,0 +1,1 @@
+Fixes: #10986 Fix assertion failure with tsdb.chunk_interval when the partitioning column type is not supported, such as a domain
