@@ -1650,3 +1650,45 @@ ALTER TYPE :cs_alter_rel RENAME ATTRIBUTE v TO device2;
 ALTER TABLE :cs_alter_rel ALTER COLUMN device SET STATISTICS 100;
 SELECT * FROM cs_alter WHERE device = 'd1';
 DROP TABLE cs_alter;
+
+-- columnstore relations cannot be dropped through a dependency cascade
+CREATE TABLE cs_cascade(time timestamptz NOT NULL, device text, v int);
+SELECT create_hypertable('cs_cascade', 'time', create_default_indexes => false);
+ALTER TABLE cs_cascade SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cs_cascade VALUES ('2025-01-01 00:00+00', 'd1', 1);
+SELECT count(compress_chunk(ch)) FROM show_chunks('cs_cascade') ch;
+SELECT cs.compress_relid AS cs_cascade_rel FROM _timescaledb_catalog.compression_settings cs, show_chunks('cs_cascade') ch
+WHERE cs.relid = ch \gset
+SELECT relname AS cs_cascade_relname FROM pg_class WHERE oid = :'cs_cascade_rel'::regclass \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE SCHEMA cs_cascade_schema AUTHORIZATION :ROLE_DEFAULT_PERM_USER;
+CREATE SCHEMA cs_assoc_schema AUTHORIZATION :ROLE_DEFAULT_PERM_USER;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+ALTER TABLE :cs_cascade_rel SET SCHEMA cs_cascade_schema;
+\set ON_ERROR_STOP 0
+DROP SCHEMA cs_cascade_schema CASCADE;
+\set ON_ERROR_STOP 1
+SELECT * FROM cs_cascade;
+\c :TEST_DBNAME :ROLE_SUPERUSER
+ALTER TABLE cs_cascade_schema.:cs_cascade_relname SET SCHEMA _timescaledb_internal;
+DROP SCHEMA cs_cascade_schema;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+SELECT count(decompress_chunk(ch)) FROM show_chunks('cs_cascade') ch;
+SELECT * FROM cs_cascade;
+DROP TABLE cs_cascade;
+
+-- dropping a schema with both the chunk and its columnstore relation works
+CREATE TABLE cs_assoc(time timestamptz NOT NULL, device text, v int);
+SELECT create_hypertable('cs_assoc', 'time', associated_schema_name => 'cs_assoc_schema',
+    create_default_indexes => false);
+ALTER TABLE cs_assoc SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cs_assoc VALUES ('2025-01-01 00:00+00', 'd1', 1);
+SELECT count(compress_chunk(ch)) FROM show_chunks('cs_assoc') ch;
+DROP SCHEMA cs_assoc_schema CASCADE;
+SELECT count(*) FROM show_chunks('cs_assoc');
+SELECT count(*) FROM _timescaledb_catalog.compression_settings cs
+WHERE NOT EXISTS (SELECT FROM pg_class c WHERE c.oid = cs.relid);
+SELECT * FROM cs_assoc;
+DROP TABLE cs_assoc;

@@ -6590,6 +6590,20 @@ process_drop_table(EventTriggerDropObject *obj, DropBehavior behavior)
 	EventTriggerDropRelation *table = (EventTriggerDropRelation *) obj;
 
 	Assert(obj->type == EVENT_TRIGGER_DROP_TABLE || obj->type == EVENT_TRIGGER_DROP_FOREIGN_TABLE);
+
+	/* Block indirect drops of a columnstore relation whose chunk still exists */
+	Oid chunk_relid = ts_relation_get_uncompressed_relid(table->relid);
+	if (OidIsValid(chunk_relid) && SearchSysCacheExists1(RELOID, ObjectIdGetDatum(chunk_relid)))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DEPENDENT_OBJECTS_STILL_EXIST),
+				 errmsg("cannot drop columnstore relation \"%s.%s\" of chunk \"%s\"",
+						table->schema,
+						table->name,
+						get_rel_name(chunk_relid)),
+				 errhint("Convert the chunk to rowstore or drop the chunk instead.")));
+	}
+
 	ts_chunk_delete_by_relid(table->relid, behavior);
 	ts_hypertable_delete_by_name(table->schema, table->name, table->relid);
 	/*
