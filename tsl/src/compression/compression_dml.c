@@ -2107,6 +2107,55 @@ get_batch_keys_for_unique_constraints(Relation relation)
 	return constraints;
 }
 
+static bool
+is_int_type(Oid typid)
+{
+	return typid == INT2OID || typid == INT4OID || typid == INT8OID;
+}
+
+/* Convert an integer datum to another integer type, truncating out of range values */
+static Datum
+int_datum_as_type(Datum value, Oid from_type, Oid to_type)
+{
+	int64 v;
+
+	switch (from_type)
+	{
+		case INT2OID:
+			v = DatumGetInt16(value);
+			break;
+		case INT4OID:
+			v = DatumGetInt32(value);
+			break;
+		default:
+			Assert(from_type == INT8OID);
+			v = DatumGetInt64(value);
+			break;
+	}
+
+	switch (to_type)
+	{
+		case INT2OID:
+			return Int16GetDatum((int16) v);
+		case INT4OID:
+			return Int32GetDatum((int32) v);
+		default:
+			Assert(to_type == INT8OID);
+			return Int64GetDatum(v);
+	}
+}
+
+/*
+ * Check that a constant of const_type can be hashed with the bloom hash of
+ * col_type. Mixed integer types work once converted to the column type.
+ */
+static bool
+bloom_hash_accepts_type(Oid const_type, Oid col_type)
+{
+	return IsBinaryCoercible(const_type, col_type) ||
+		   (is_int_type(const_type) && is_int_type(col_type));
+}
+
 /*
  * This method will evaluate the predicates, extract
  * left and right operands, check if any of the operands
@@ -2238,27 +2287,40 @@ process_predicates(Chunk *ch, CompressionSettings *settings, List *predicates,
 
 				/*
 				 * Collect equality predicates for the post-loop
-				 * bloom filter matching pass.
+				 * bloom filter matching pass. The constant is hashed with the
+				 * column type's hash, so only accept types it handles correctly.
 				 */
 				if (op_strategy == BTEqualStrategyNumber && !arg_value->constisnull &&
-					ts_guc_enable_dml_bloom_filter)
+					ts_guc_enable_dml_bloom_filter &&
+					bloom_hash_accepts_type(arg_value->consttype, var->vartype))
 				{
 					EqualityPredicate *ep = palloc(sizeof(EqualityPredicate));
 					ep->attno = var->varattno;
-#ifdef USE_FLOAT8_BYVAL
-					ep->constvalue = arg_value->constvalue;
-#else
-					if (arg_value->constbyval)
+					if (arg_value->consttype != var->vartype && is_int_type(arg_value->consttype) &&
+						is_int_type(var->vartype))
 					{
-						ep->constvalue = Int64GetDatum(arg_value->constvalue);
+						/* Convert integer constant to the column's integer type */
+						ep->constvalue = int_datum_as_type(arg_value->constvalue,
+														   arg_value->consttype,
+														   var->vartype);
 					}
 					else
 					{
-						ep->constvalue = datumCopy(arg_value->constvalue,
-												   arg_value->constbyval,
-												   arg_value->constlen);
-					}
+#ifdef USE_FLOAT8_BYVAL
+						ep->constvalue = arg_value->constvalue;
+#else
+						if (arg_value->constbyval)
+						{
+							ep->constvalue = Int64GetDatum(arg_value->constvalue);
+						}
+						else
+						{
+							ep->constvalue = datumCopy(arg_value->constvalue,
+													   arg_value->constbyval,
+													   arg_value->constlen);
+						}
 #endif
+					}
 
 					eq_preds = lappend(eq_preds, ep);
 				}

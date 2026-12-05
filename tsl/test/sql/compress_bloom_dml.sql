@@ -103,3 +103,40 @@ BEGIN;
 EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
 DELETE FROM dml_test WHERE foo = 1002;
 ROLLBACK;
+
+-- predicates with a constant of a different type than the column
+create table dml_cross_type(ts int, o text, b text, f float8);
+select create_hypertable('dml_cross_type', 'ts', create_default_indexes=>false);
+insert into dml_cross_type select x, 'o' || x, 'b' || x, x + 0.5 from generate_series(1, 1000) x;
+alter table dml_cross_type set (
+    timescaledb.compress,
+    timescaledb.order_by='o',
+    timescaledb.compress_index = 'bloom(b), minmax(f)');
+select count(compress_chunk(x)) from show_chunks('dml_cross_type') x;
+
+BEGIN;
+DELETE FROM dml_cross_type WHERE b = 'b500'::name RETURNING ts;
+DELETE FROM dml_cross_type WHERE b = current_user RETURNING ts;
+DELETE FROM dml_cross_type WHERE o = 'o600'::name RETURNING ts;
+DELETE FROM dml_cross_type WHERE o >= 'o998'::name RETURNING ts;
+DELETE FROM dml_cross_type WHERE f = 700.5::float4 RETURNING ts;
+DELETE FROM dml_cross_type WHERE f < 2::float4 RETURNING ts;
+UPDATE dml_cross_type SET ts = ts WHERE o = current_user RETURNING ts;
+ROLLBACK;
+
+-- integer constants of a different width than the column
+create table dml_int_cross(ts int, i8 bigint, i2 smallint);
+select create_hypertable('dml_int_cross', 'ts', create_default_indexes=>false);
+insert into dml_int_cross select x, x - 500, x - 500 from generate_series(1, 1000) x;
+alter table dml_int_cross set (
+    timescaledb.compress,
+    timescaledb.order_by='ts',
+    timescaledb.compress_index = 'bloom(i8), bloom(i2)');
+select count(compress_chunk(x)) from show_chunks('dml_int_cross') x;
+
+BEGIN;
+DELETE FROM dml_int_cross WHERE i8 = -1::int4 RETURNING ts;
+DELETE FROM dml_int_cross WHERE i8 = '4294967294'::oid::int4 RETURNING ts;
+DELETE FROM dml_int_cross WHERE i2 = -3::int8 RETURNING ts;
+DELETE FROM dml_int_cross WHERE i2 = 65532::int4 RETURNING ts;
+ROLLBACK;
