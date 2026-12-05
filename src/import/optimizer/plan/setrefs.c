@@ -75,6 +75,27 @@ ts_build_tlist_index(List *tlist)
 	return itlist;
 }
 
+/* Do not match junk target entries if "rejectjunk = true" */
+TargetEntry *
+ts_tlist_member(Expr *node, List *targetlist, bool rejectjunk)
+{
+	ListCell   *temp;
+
+	foreach(temp, targetlist)
+	{
+		TargetEntry *tlentry = (TargetEntry *) lfirst(temp);
+		if (rejectjunk && tlentry->resjunk)
+		{
+			continue;
+		}
+		if (equal(node, tlentry->expr))
+		{
+			return tlentry;
+		}
+	}
+	return NULL;
+}
+
 static Var *
 search_indexed_tlist_for_var(Var *var, ts_indexed_tlist *itlist, int newvarno, int rtoffset)
 {
@@ -118,7 +139,7 @@ search_indexed_tlist_for_non_var(Expr *node, ts_indexed_tlist *itlist, int newva
 	if (IsA(node, Const))
 		return NULL;
 
-	tle = tlist_member(node, itlist->tlist);
+	tle = ts_tlist_member(node, itlist->tlist, /* rejectjunk = */true);
 	if (tle)
 	{
 		/* Found a matching subplan output expression */
