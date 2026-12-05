@@ -375,6 +375,7 @@ init_decompress_state_for_insert(ChunkInsertState *cis, TupleTableSlot *slot)
 		cdst->compression_settings = compression_settings;
 
 		Relation in_rel = relation_open(compression_settings->fd.compress_relid, RowExclusiveLock);
+		validate_compressed_chunk_columns(compression_settings, cis->rel, in_rel);
 
 		Bitmapset *columns_with_null_check = NULL;
 		Bitmapset *key_columns = constraints->key_columns;
@@ -948,6 +949,7 @@ decompress_batches_for_update_delete(ModifyHypertableState *ht_state, Chunk *chu
 
 	chunk_rel = table_open(chunk->fd.relid, RowExclusiveLock);
 	comp_chunk_rel = table_open(settings->fd.compress_relid, RowExclusiveLock);
+	validate_compressed_chunk_columns(settings, chunk_rel, comp_chunk_rel);
 
 	if (index_filters)
 	{
