@@ -449,3 +449,23 @@ DROP TABLE plainrel_haschild CASCADE;
 DROP TABLE plainrel_partitioned;
 DROP TABLE plainrel_typed;
 DROP TYPE plainrel_type;
+
+-- create_compressed_chunk rejects temporary tables
+CREATE TABLE temprel(time timestamptz NOT NULL, device int, value text)
+    WITH (tsdb.hypertable, tsdb.segmentby = 'device', tsdb.orderby = 'time');
+INSERT INTO temprel VALUES ('2025-01-01 00:00:00+00', 1, 'a');
+SELECT ch AS "TEMPREL_CHUNK" FROM show_chunks('temprel') ch \gset
+SELECT compress_chunk(:'TEMPREL_CHUNK');
+SELECT compress_relid AS "TEMPREL_COMPRESSED" FROM _timescaledb_catalog.compression_settings WHERE relid = :'TEMPREL_CHUNK'::regclass \gset
+CREATE TEMP TABLE temprel_temp (LIKE :TEMPREL_COMPRESSED);
+INSERT INTO temprel_temp SELECT * FROM :TEMPREL_COMPRESSED;
+SELECT decompress_chunk(:'TEMPREL_CHUNK');
+\set VERBOSITY default
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.create_compressed_chunk(
+    :'TEMPREL_CHUNK'::regclass, 'temprel_temp'::regclass,
+    8192, 8192, 16384, 8192, 8192, 16384, 1, 1
+);
+\set ON_ERROR_STOP 1
+\set VERBOSITY terse
+DROP TABLE temprel, temprel_temp;
