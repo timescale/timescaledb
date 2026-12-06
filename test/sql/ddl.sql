@@ -228,3 +228,20 @@ INSERT INTO "customSchema".sp_dim VALUES (25, 2);
 SELECT * FROM "customSchema".sp_dim ORDER BY time;
 DROP TABLE "customSchema".sp_dim;
 DROP FUNCTION "customSchema".reset_path(int);
+-- ALTER TYPE cannot change columns of a typed hypertable or its chunks
+CREATE TYPE typed_ht_type AS (time int, device numeric, value int);
+CREATE TABLE typed_ht OF typed_ht_type (time NOT NULL);
+SELECT table_name FROM create_hypertable('typed_ht', 'time', chunk_time_interval => 10);
+SELECT column_name FROM add_dimension('typed_ht', 'device', number_partitions => 2);
+INSERT INTO typed_ht VALUES (1, 1.5, 1);
+\set ON_ERROR_STOP 0
+ALTER TYPE typed_ht_type ALTER ATTRIBUTE device TYPE bigint CASCADE;
+ALTER TYPE typed_ht_type ADD ATTRIBUTE extra int CASCADE;
+ALTER TYPE typed_ht_type DROP ATTRIBUTE value CASCADE;
+ALTER TYPE typed_ht_type RENAME ATTRIBUTE device TO dev CASCADE;
+ALTER TYPE typed_ht_type ALTER ATTRIBUTE device TYPE bigint;
+\set ON_ERROR_STOP 1
+INSERT INTO typed_ht VALUES (2, 2.5, 2);
+SELECT * FROM typed_ht ORDER BY time;
+DROP TABLE typed_ht;
+DROP TYPE typed_ht_type;
