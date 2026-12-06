@@ -134,3 +134,67 @@ step s3_select: SELECT * FROM hyper ORDER BY id;
 id|ts|val
 --+--+---
 
+
+starting permutation: s1_begin s1_delete s2_merge s1_commit s3_select s3_select_days
+step s1_begin: BEGIN;
+step s1_delete: DELETE FROM hyper WHERE id = 'a' RETURNING *;
+id|ts                      |val
+--+------------------------+---
+a |Tue Oct 27 08:53:48 2026|  1
+
+step s2_merge: 
+  MERGE INTO hyper h USING (VALUES ('a', '2026-10-29 10:00'::timestamp, 5)) s(id, ts, val) ON h.id = s.id
+  WHEN MATCHED THEN UPDATE SET val = s.val
+  WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.ts, s.val);
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_merge: <... completed>
+step s3_select: SELECT * FROM hyper ORDER BY id;
+id|ts                      |val
+--+------------------------+---
+a |Thu Oct 29 10:00:00 2026|  5
+
+step s3_select_days: 
+  SELECT * FROM hyper WHERE ts >= '2026-10-28' AND ts < '2026-10-29';
+  SELECT * FROM hyper WHERE ts >= '2026-10-29' AND ts < '2026-10-30';
+
+id|ts|val
+--+--+---
+
+id|ts                      |val
+--+------------------------+---
+a |Thu Oct 29 10:00:00 2026|  5
+
+
+starting permutation: s1_begin s1_delete s2_merge_two s1_commit s3_select s3_select_days
+step s1_begin: BEGIN;
+step s1_delete: DELETE FROM hyper WHERE id = 'a' RETURNING *;
+id|ts                      |val
+--+------------------------+---
+a |Tue Oct 27 08:53:48 2026|  1
+
+step s2_merge_two: 
+  MERGE INTO hyper h USING (VALUES ('b', '2026-10-28 10:00'::timestamp, 6), ('a', '2026-10-29 10:00'::timestamp, 5)) s(id, ts, val) ON h.id = s.id
+  WHEN MATCHED THEN UPDATE SET val = s.val
+  WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.ts, s.val);
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_merge_two: <... completed>
+step s3_select: SELECT * FROM hyper ORDER BY id;
+id|ts                      |val
+--+------------------------+---
+a |Thu Oct 29 10:00:00 2026|  5
+b |Wed Oct 28 10:00:00 2026|  6
+
+step s3_select_days: 
+  SELECT * FROM hyper WHERE ts >= '2026-10-28' AND ts < '2026-10-29';
+  SELECT * FROM hyper WHERE ts >= '2026-10-29' AND ts < '2026-10-30';
+
+id|ts                      |val
+--+------------------------+---
+b |Wed Oct 28 10:00:00 2026|  6
+
+id|ts                      |val
+--+------------------------+---
+a |Thu Oct 29 10:00:00 2026|  5
+
