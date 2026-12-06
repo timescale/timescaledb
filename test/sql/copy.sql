@@ -597,3 +597,21 @@ COPY copy_chunk_trigger FROM STDIN DELIMITER ',';
 \.
 RESET timescaledb.max_open_chunks_per_insert;
 SELECT * FROM copy_chunk_trigger ORDER BY time, value;
+
+-- Dropping a chunk with buffered COPY rows must fail
+CREATE TABLE copy_chunk_drop(time int NOT NULL, a int, b int8, c text);
+SELECT table_name FROM create_hypertable('copy_chunk_drop', 'time', chunk_time_interval => 10);
+INSERT INTO copy_chunk_drop VALUES (5, 0, 0, 'x');
+ALTER TABLE copy_chunk_drop DROP COLUMN a;
+CREATE FUNCTION copy_chunk_drop_fn(t int) RETURNS bool LANGUAGE plpgsql VOLATILE AS
+$$ BEGIN IF t = 25 THEN PERFORM drop_chunks('copy_chunk_drop', older_than => 10); END IF; RETURN true; END; $$;
+SET timescaledb.max_open_chunks_per_insert = 1;
+\set ON_ERROR_STOP 0
+COPY copy_chunk_drop(time, b, c) FROM STDIN DELIMITER ',' WHERE copy_chunk_drop_fn(time);
+5,1,y
+15,2,y
+25,3,y
+\.
+\set ON_ERROR_STOP 1
+RESET timescaledb.max_open_chunks_per_insert;
+SELECT * FROM copy_chunk_drop ORDER BY time;

@@ -1,0 +1,1 @@
+Fixes: #11319 Fix corrupt rows when a chunk with buffered rows is dropped during COPY
