@@ -1,0 +1,1 @@
+Fixes: #11315 Fix bloom filter pushdown for constants of another type

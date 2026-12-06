@@ -2169,17 +2169,6 @@ int_datum_as_type(Datum value, Oid from_type, Oid to_type)
 }
 
 /*
- * Check that a constant of const_type can be hashed with the bloom hash of
- * col_type. Mixed integer types work once converted to the column type.
- */
-static bool
-bloom_hash_accepts_type(Oid const_type, Oid col_type)
-{
-	return IsBinaryCoercible(const_type, col_type) ||
-		   (is_int_type(const_type) && is_int_type(col_type));
-}
-
-/*
  * This method will evaluate the predicates, extract
  * left and right operands, check if any of the operands
  * can be used for batch filtering and if so, it will
@@ -2317,7 +2306,7 @@ process_predicates(Chunk *ch, CompressionSettings *settings, List *predicates,
 				 */
 				if (op_strategy == BTEqualStrategyNumber && !arg_value->constisnull &&
 					ts_guc_enable_dml_bloom_filter &&
-					bloom_hash_accepts_type(arg_value->consttype, var->vartype) &&
+					bloom1_hash_accepts_type(arg_value->consttype, var->vartype) &&
 					collation_is_deterministic(collation))
 				{
 					EqualityPredicate *ep = palloc(sizeof(EqualityPredicate));
