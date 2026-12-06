@@ -106,6 +106,7 @@ typedef struct TSCopyMultiInsertBuffer
 	TupleDesc tupdesc;
 	TupleTableSlot *slots[MAX_BUFFERED_TUPLES]; /* Array to store tuples */
 	Point *point;								/* The point in space of this buffer */
+	Relation rel;								/* Chunk the tuples were built for */
 	BulkInsertState bistate;					/* BulkInsertState for this buffer */
 	int nused;									/* number of 'slots' containing tuples */
 	uint64 linenos[MAX_BUFFERED_TUPLES];		/* Line # of tuple in copy
@@ -235,6 +236,11 @@ TSCopyMultiInsertBufferInit(TSCopyMultiInsertInfo *miinfo, ChunkInsertState *cis
 	buffer->point = palloc(POINT_SIZE(point->num_coords));
 	memcpy(buffer->point, point, POINT_SIZE(point->num_coords));
 
+	/* Keep the chunk referenced so it cannot be dropped or altered while buffered. */
+	if (method != TS_CIM_SINGLE)
+	{
+		buffer->rel = RelationIdGetRelation(RelationGetRelid(cis->rel));
+	}
 	buffer->can_skip_constraints = can_skip_constraint_check(miinfo->ht, cis->rel->rd_att);
 
 	/*
@@ -436,6 +442,14 @@ TSCopyMultiInsertBufferFlush(TSCopyMultiInsertInfo *miinfo, TSCopyMultiInsertBuf
 	 */
 	ChunkInsertState *cis = ts_chunk_tuple_routing_find_chunk(miinfo->ccstate->ctr, buffer->point);
 
+	/* Buffered tuples must only go to the chunk they were built for. */
+	if (buffer->rel != NULL && RelationGetRelid(cis->rel) != RelationGetRelid(buffer->rel))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("chunk was dropped or changed during COPY")));
+	}
+
 	ResultRelInfo *resultRelInfo = cis->result_relation_info;
 
 	/*
@@ -585,6 +599,10 @@ TSCopyMultiInsertBufferCleanup(TSCopyMultiInsertInfo *miinfo, TSCopyMultiInsertB
 			break;
 	}
 
+	if (buffer->rel != NULL)
+	{
+		RelationClose(buffer->rel);
+	}
 	pfree(buffer->point);
 	pfree(buffer);
 }
