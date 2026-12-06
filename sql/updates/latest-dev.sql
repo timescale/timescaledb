@@ -401,6 +401,10 @@ BEGIN
     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = _integer_now_func_schema AND p.proname = _integer_now_func AND p.pronargs = 0;
 
+    IF FOUND AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc p WHERE p.oid = _funcid AND p.prokind = 'f' AND NOT p.proretset) THEN
+      RAISE EXCEPTION 'integer now function "%.%" must be a plain function that does not return a set', _integer_now_func_schema, _integer_now_func USING ERRCODE = 'TS601';
+    END IF;
+
     IF FOUND AND NOT pg_catalog.has_function_privilege(_owner, _funcid, 'EXECUTE') THEN
       RAISE EXCEPTION 'table owner "%" cannot execute integer now function "%.%"', _owner::regrole, _integer_now_func_schema, _integer_now_func USING ERRCODE = 'TS601';
     END IF;

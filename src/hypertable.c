@@ -2106,6 +2106,16 @@ integer_now_func_validate(Oid now_func_oid, Oid open_dim_type)
 
 	now_func = (Form_pg_proc) GETSTRUCT(tuple);
 
+	if (now_func->prokind != PROKIND_FUNCTION || now_func->proretset)
+	{
+		ReleaseSysCache(tuple);
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid custom time function"),
+				 errhint("A custom time function must be a plain function that does not return a "
+						 "set.")));
+	}
+
 	if ((now_func->provolatile != PROVOLATILE_IMMUTABLE &&
 		 now_func->provolatile != PROVOLATILE_STABLE) ||
 		now_func->pronargs != 0)
