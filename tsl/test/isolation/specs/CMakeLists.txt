@@ -35,7 +35,8 @@ list(
   concurrent_decompress_update.spec
   compression_read_committed_update.spec
   delete_job_deadlock.spec
-  chunk_skipping_enable_concurrent.spec)
+  chunk_skipping_enable_concurrent.spec
+  create_compressed_chunk_ddl.spec)
 
 if(CMAKE_BUILD_TYPE MATCHES Debug)
   list(APPEND TEST_TEMPLATES_MODULE ${TEST_TEMPLATES_MODULE_DEBUG})
