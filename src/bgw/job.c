@@ -22,6 +22,7 @@
 #include <postmaster/bgworker.h>
 #include <storage/ipc.h>
 #include <storage/lock.h>
+#include <storage/procarray.h>
 #include <tcop/tcopprot.h>
 #include <utils/acl.h>
 #include <utils/backend_status.h>
@@ -656,6 +657,20 @@ bgw_job_delete_scan(ScanKeyData *scankey, int32 job_id)
 }
 
 /*
+ * Send SIGINT to a job worker, skipping pg_cancel_backend's role check that
+ * fails for a worker that has no role set yet.
+ */
+void
+ts_bgw_job_cancel_worker(pid_t pid)
+{
+	/* A worker that just finished can still count as started */
+	if (BackendPidGetProc(pid) != NULL)
+	{
+		kill(pid, SIGINT);
+	}
+}
+
+/*
  * Cancel the background worker running the given job, identified by its
  * application_name. This is best-effort: if the worker is not found or
  * already exited, we simply do nothing.
@@ -671,7 +686,7 @@ cancel_worker_for_job(const char *appname)
 		if (beentry->st_databaseid == MyDatabaseId && beentry->st_appname[0] != '\0' &&
 			strcmp(beentry->st_appname, appname) == 0)
 		{
-			DirectFunctionCall1(pg_cancel_backend, Int32GetDatum(beentry->st_procpid));
+			ts_bgw_job_cancel_worker(beentry->st_procpid);
 			break;
 		}
 	}
