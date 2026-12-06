@@ -614,3 +614,48 @@ UPDATE _timescaledb_catalog.continuous_agg SET user_view_name = 'stale_tbl' WHER
 ALTER MATERIALIZED VIEW stale_tbl SET (timescaledb.materialized_only = true);
 CALL refresh_continuous_aggregate('stale_tbl', NULL, NULL);
 \set ON_ERROR_STOP 1
+
+-- sort pushdown skips a real-time cagg whose view definition was replaced
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE pushdown_ht(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('pushdown_ht', 'time');
+INSERT INTO pushdown_ht VALUES ('2025-01-01 00:00+00', 1), ('2025-01-02 00:00+00', 2);
+CREATE MATERIALIZED VIEW pushdown_cagg WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+    SELECT time_bucket('1 day', time) AS bucket, sum(value) AS v FROM pushdown_ht GROUP BY 1 WITH NO DATA;
+CREATE TABLE pushdown_t1(bucket timestamptz, v bigint);
+CREATE TABLE pushdown_t2(bucket timestamptz, v bigint);
+INSERT INTO pushdown_t1 VALUES ('2025-01-02 00:00+00', 2), ('2025-01-01 00:00+00', 1);
+INSERT INTO pushdown_t2 VALUES ('2025-01-01 00:00+00', 1);
+
+-- two plain relations in the view
+CREATE OR REPLACE VIEW pushdown_cagg AS SELECT a.bucket, a.v FROM pushdown_t1 a, pushdown_t2 b;
+SELECT * FROM pushdown_cagg ORDER BY bucket;
+
+-- UNION ALL without GROUP BY in the second branch
+CREATE OR REPLACE VIEW pushdown_cagg AS
+    SELECT bucket, v FROM pushdown_t1 UNION ALL SELECT bucket, v FROM pushdown_t2;
+SELECT * FROM pushdown_cagg ORDER BY bucket;
+
+-- UNION ALL with a time column type that differs from the view column
+CREATE OR REPLACE VIEW pushdown_cagg AS
+    SELECT bucket::timestamp, v FROM pushdown_t1
+    UNION ALL SELECT bucket, sum(v)::bigint FROM pushdown_t2 GROUP BY 1;
+SELECT * FROM pushdown_cagg ORDER BY bucket;
+
+-- UNION instead of UNION ALL
+CREATE OR REPLACE VIEW pushdown_cagg AS
+    SELECT bucket, v FROM pushdown_t1
+    UNION SELECT bucket, sum(v)::bigint FROM pushdown_t2 GROUP BY 1;
+SELECT * FROM pushdown_cagg ORDER BY bucket;
+
+-- ORDER BY in the first branch giving another column the same sort ref
+CREATE TABLE pushdown_dev_ht(time timestamptz NOT NULL, dev int, value int);
+SELECT table_name FROM create_hypertable('pushdown_dev_ht', 'time');
+CREATE MATERIALIZED VIEW pushdown_dev_cagg WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+    SELECT dev, time_bucket('1 day', time) AS bucket, sum(value) AS v FROM pushdown_dev_ht GROUP BY dev, bucket WITH NO DATA;
+CREATE TABLE pushdown_dev_t(dev int, bucket timestamptz, v bigint);
+INSERT INTO pushdown_dev_t VALUES (2, '2025-01-01 00:00+00', 1), (1, '2025-01-02 00:00+00', 2);
+CREATE OR REPLACE VIEW pushdown_dev_cagg AS
+    (SELECT dev, bucket, v FROM pushdown_dev_t ORDER BY dev)
+    UNION ALL SELECT dev, bucket, sum(v)::bigint FROM pushdown_dev_t GROUP BY bucket, dev;
+SELECT * FROM pushdown_dev_cagg ORDER BY bucket;
