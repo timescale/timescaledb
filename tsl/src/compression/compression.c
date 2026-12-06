@@ -2997,10 +2997,46 @@ decompress_single_column(RowDecompressor *decompressor, AttrNumber attno, bool *
 	}
 }
 
+/*
+ * Raise an error if a decompressed row has NULL in a column with a valid
+ * NOT NULL constraint. Virtual generated columns are always NULL in the heap.
+ */
+static void
+check_decompressed_not_null(RowDecompressor *decompressor, Relation rel, int n_batch_rows)
+{
+	for (int attno = 1; attno <= decompressor->out_desc->natts; attno++)
+	{
+		Form_pg_attribute att = TupleDescAttr(decompressor->out_desc, attno - 1);
+#if PG18_GE
+		bool notnull = TupleDescCompactAttr(decompressor->out_desc, attno - 1)->attnullability ==
+						   ATTNULLABLE_VALID &&
+					   att->attgenerated != ATTRIBUTE_GENERATED_VIRTUAL;
+#else
+		bool notnull = att->attnotnull;
+#endif
+
+		for (int row = 0; notnull && row < n_batch_rows; row++)
+		{
+			if (slot_attisnull(decompressor->decompressed_slots[row], attno))
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_NOT_NULL_VIOLATION),
+						 errmsg("null value in column \"%s\" of relation \"%s\" violates "
+								"not-null constraint",
+								NameStr(att->attname),
+								RelationGetRelationName(rel)),
+						 errtablecol(rel, attno)));
+			}
+		}
+	}
+}
+
 int
 row_decompressor_decompress_row_to_table(RowDecompressor *decompressor, BulkWriter *writer)
 {
 	const int n_batch_rows = decompress_batch(decompressor, NULL, 0);
+
+	check_decompressed_not_null(decompressor, writer->out_rel, n_batch_rows);
 
 	MemoryContext old_ctx = MemoryContextSwitchTo(decompressor->per_compressed_row_ctx);
 
