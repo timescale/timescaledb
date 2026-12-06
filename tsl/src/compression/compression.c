@@ -18,6 +18,7 @@
 #include <catalog/pg_am.h>
 #include <catalog/pg_index.h>
 #include <catalog/pg_opclass.h>
+#include <commands/trigger.h>
 #include <common/base64.h>
 #include <funcapi.h>
 #include <libpq/pqformat.h>
@@ -198,18 +199,35 @@ get_compressed_data_header(Datum data)
 	return header;
 }
 
+/* Check for open scans and pending trigger events in this session */
+static bool
+relation_in_use(Relation rel, int expected_refcnt)
+{
+	return rel->rd_refcnt != expected_refcnt || AfterTriggerPendingOnRel(RelationGetRelid(rel));
+}
+
 /* Truncate the relation WITHOUT applying triggers. This is the
  * main difference with ExecuteTruncate. Triggers aren't applied
  * because the data remains, just in compressed form. Also don't
  * restart sequences. Use the transactional branch through ExecuteTruncate.
  */
 static void
-truncate_relation(Oid table_oid)
+truncate_relation(Oid table_oid, int other_refcnt)
 {
 	/* Take an access exclusive lock now. Note that this may very well
 	 *  be a lock upgrade. */
 	Relation rel = table_open(table_oid, AccessExclusiveLock);
 	Oid toast_relid;
+
+	/* Reject uses that would keep pointing into the replaced storage */
+	if (relation_in_use(rel, 1 + other_refcnt))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_IN_USE),
+				 errmsg("cannot compress chunk \"%s\" because it is being used by active queries "
+						"in this session",
+						RelationGetRelationName(rel))));
+	}
 
 	CheckTableForSerializableConflictIn(rel);
 
@@ -300,7 +318,7 @@ calculate_reltuples_to_report(float4 reltuples)
 }
 
 CompressionStats
-compress_chunk(Oid in_table, Oid out_table, int insert_options)
+compress_chunk(Oid in_table, Oid out_table, int insert_options, int caller_refcnt)
 {
 	int n_keys;
 	ListCell *lc;
@@ -572,16 +590,23 @@ compress_chunk(Oid in_table, Oid out_table, int insert_options)
 		{
 			case COMPRESS_TRUNCATE_ONLY:
 				DEBUG_WAITPOINT("compression_done_before_truncate_uncompressed");
-				truncate_relation(in_table);
+				truncate_relation(in_table, 1 + caller_refcnt);
 				DEBUG_WAITPOINT("compression_done_after_truncate_uncompressed");
 				break;
 			case COMPRESS_TRUNCATE_OR_DELETE:
 				DEBUG_WAITPOINT("compression_done_before_truncate_or_delete_uncompressed");
+				/* Delete instead of truncate if this session still uses the chunk */
+				if (relation_in_use(in_rel, 1 + caller_refcnt))
+				{
+					delete_relation_rows(in_table);
+					DEBUG_WAITPOINT("compression_done_after_truncate_or_delete_uncompressed");
+					break;
+				}
 				while (true)
 				{
 					if (ConditionalLockRelation(in_rel, AccessExclusiveLock))
 					{
-						truncate_relation(in_table);
+						truncate_relation(in_table, 1 + caller_refcnt);
 						break;
 					}
 

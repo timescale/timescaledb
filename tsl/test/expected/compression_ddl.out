@@ -3356,3 +3356,105 @@ SELECT * FROM cs_assoc;
 ------+--------+---
 
 DROP TABLE cs_assoc;
+-- compressing a chunk that is in use in the same session fails
+CREATE TABLE cs_inuse(time timestamptz NOT NULL, device text, v int);
+SELECT create_hypertable('cs_inuse', 'time', create_default_indexes => false);
+   create_hypertable    
+------------------------
+ (44,public,cs_inuse,t)
+
+ALTER TABLE cs_inuse SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cs_inuse VALUES ('2025-01-01 00:00+00', 'd1', 1), ('2025-01-01 01:00+00', 'd1', 2);
+SELECT show_chunks('cs_inuse') AS cs_inuse_chunk \gset
+CREATE FUNCTION cs_inuse_compress() RETURNS bool LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM compress_chunk(ch) FROM show_chunks('cs_inuse') ch;
+    RETURN true;
+END $$;
+\set ON_ERROR_STOP 0
+BEGIN;
+DECLARE cs_inuse_cur CURSOR FOR SELECT * FROM :cs_inuse_chunk FOR UPDATE;
+FETCH 1 FROM cs_inuse_cur;
+             time             | device | v 
+------------------------------+--------+---
+ Tue Dec 31 16:00:00 2024 PST | d1     | 1
+
+SELECT compress_chunk(:'cs_inuse_chunk');
+ERROR:  cannot compress chunk "_hyper_44_153_chunk" because it is being used by active queries in this session
+ROLLBACK;
+DELETE FROM cs_inuse WHERE cs_inuse_compress();
+ERROR:  cannot compress chunk "_hyper_44_153_chunk" because it is being used by active queries in this session
+CREATE FUNCTION cs_inuse_trig() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+CREATE CONSTRAINT TRIGGER cs_inuse_deferred AFTER UPDATE ON cs_inuse
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cs_inuse_trig();
+BEGIN;
+UPDATE cs_inuse SET v = v;
+SELECT compress_chunk(:'cs_inuse_chunk');
+ERROR:  cannot compress chunk "_hyper_44_153_chunk" because it is being used by active queries in this session
+ROLLBACK;
+DROP TRIGGER cs_inuse_deferred ON cs_inuse;
+DROP FUNCTION cs_inuse_trig();
+\set ON_ERROR_STOP 1
+SELECT * FROM cs_inuse ORDER BY time;
+             time             | device | v 
+------------------------------+--------+---
+ Tue Dec 31 16:00:00 2024 PST | d1     | 1
+ Tue Dec 31 17:00:00 2024 PST | d1     | 2
+
+-- deleting the rows keeps the storage, so it works
+BEGIN;
+SET LOCAL timescaledb.compress_truncate_behaviour = truncate_disabled;
+DECLARE cs_inuse_cur CURSOR FOR SELECT * FROM :cs_inuse_chunk FOR UPDATE;
+FETCH 1 FROM cs_inuse_cur;
+             time             | device | v 
+------------------------------+--------+---
+ Tue Dec 31 16:00:00 2024 PST | d1     | 1
+
+SELECT count(compress_chunk(:'cs_inuse_chunk'));
+ count 
+-------
+     1
+
+CLOSE cs_inuse_cur;
+SELECT * FROM cs_inuse ORDER BY time;
+             time             | device | v 
+------------------------------+--------+---
+ Tue Dec 31 16:00:00 2024 PST | d1     | 1
+ Tue Dec 31 17:00:00 2024 PST | d1     | 2
+
+ROLLBACK;
+BEGIN;
+SET LOCAL timescaledb.compress_truncate_behaviour = truncate_or_delete;
+DECLARE cs_inuse_cur CURSOR FOR SELECT * FROM :cs_inuse_chunk FOR UPDATE;
+FETCH 1 FROM cs_inuse_cur;
+             time             | device | v 
+------------------------------+--------+---
+ Tue Dec 31 16:00:00 2024 PST | d1     | 1
+
+SELECT count(compress_chunk(:'cs_inuse_chunk'));
+ count 
+-------
+     1
+
+CLOSE cs_inuse_cur;
+SELECT * FROM cs_inuse ORDER BY time;
+             time             | device | v 
+------------------------------+--------+---
+ Tue Dec 31 16:00:00 2024 PST | d1     | 1
+ Tue Dec 31 17:00:00 2024 PST | d1     | 2
+
+ROLLBACK;
+SELECT count(compress_chunk(ch)) FROM show_chunks('cs_inuse') ch;
+ count 
+-------
+     1
+
+SELECT * FROM cs_inuse ORDER BY time;
+             time             | device | v 
+------------------------------+--------+---
+ Tue Dec 31 16:00:00 2024 PST | d1     | 1
+ Tue Dec 31 17:00:00 2024 PST | d1     | 2
+
+DROP TABLE cs_inuse;
+DROP FUNCTION cs_inuse_compress();

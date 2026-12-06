@@ -1692,3 +1692,55 @@ SELECT count(*) FROM _timescaledb_catalog.compression_settings cs
 WHERE NOT EXISTS (SELECT FROM pg_class c WHERE c.oid = cs.relid);
 SELECT * FROM cs_assoc;
 DROP TABLE cs_assoc;
+
+-- compressing a chunk that is in use in the same session fails
+CREATE TABLE cs_inuse(time timestamptz NOT NULL, device text, v int);
+SELECT create_hypertable('cs_inuse', 'time', create_default_indexes => false);
+ALTER TABLE cs_inuse SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cs_inuse VALUES ('2025-01-01 00:00+00', 'd1', 1), ('2025-01-01 01:00+00', 'd1', 2);
+SELECT show_chunks('cs_inuse') AS cs_inuse_chunk \gset
+CREATE FUNCTION cs_inuse_compress() RETURNS bool LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM compress_chunk(ch) FROM show_chunks('cs_inuse') ch;
+    RETURN true;
+END $$;
+\set ON_ERROR_STOP 0
+BEGIN;
+DECLARE cs_inuse_cur CURSOR FOR SELECT * FROM :cs_inuse_chunk FOR UPDATE;
+FETCH 1 FROM cs_inuse_cur;
+SELECT compress_chunk(:'cs_inuse_chunk');
+ROLLBACK;
+DELETE FROM cs_inuse WHERE cs_inuse_compress();
+CREATE FUNCTION cs_inuse_trig() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+CREATE CONSTRAINT TRIGGER cs_inuse_deferred AFTER UPDATE ON cs_inuse
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cs_inuse_trig();
+BEGIN;
+UPDATE cs_inuse SET v = v;
+SELECT compress_chunk(:'cs_inuse_chunk');
+ROLLBACK;
+DROP TRIGGER cs_inuse_deferred ON cs_inuse;
+DROP FUNCTION cs_inuse_trig();
+\set ON_ERROR_STOP 1
+SELECT * FROM cs_inuse ORDER BY time;
+-- deleting the rows keeps the storage, so it works
+BEGIN;
+SET LOCAL timescaledb.compress_truncate_behaviour = truncate_disabled;
+DECLARE cs_inuse_cur CURSOR FOR SELECT * FROM :cs_inuse_chunk FOR UPDATE;
+FETCH 1 FROM cs_inuse_cur;
+SELECT count(compress_chunk(:'cs_inuse_chunk'));
+CLOSE cs_inuse_cur;
+SELECT * FROM cs_inuse ORDER BY time;
+ROLLBACK;
+BEGIN;
+SET LOCAL timescaledb.compress_truncate_behaviour = truncate_or_delete;
+DECLARE cs_inuse_cur CURSOR FOR SELECT * FROM :cs_inuse_chunk FOR UPDATE;
+FETCH 1 FROM cs_inuse_cur;
+SELECT count(compress_chunk(:'cs_inuse_chunk'));
+CLOSE cs_inuse_cur;
+SELECT * FROM cs_inuse ORDER BY time;
+ROLLBACK;
+SELECT count(compress_chunk(ch)) FROM show_chunks('cs_inuse') ch;
+SELECT * FROM cs_inuse ORDER BY time;
+DROP TABLE cs_inuse;
+DROP FUNCTION cs_inuse_compress();
