@@ -801,16 +801,12 @@ pushdown_op_to_segment_meta_bloom1(QualPushdownContext *context, OpExpr *orig_op
 	Assert(pushed_down_rightop != NULL);
 
 	/*
-	 * We can have cross-type equality operator, but in this case the our hashes
-	 * or Postgres hashes for the respective types are guaranteed to have the
-	 * same result for both types, so we don't need any type conversion here.
-	 * The only special case is composite types. The right-hand constant would
-	 * have the anonymous type "record" and would be compared polymorphically
-	 * at runtime with the record_eq() function. However, this type doesn't have
-	 * an extended hash function. Just refuse to work with it.
+	 * The value is hashed with the bloom hash of its own type, so it must hash
+	 * like the column type. This also refuses the anonymous "record" type,
+	 * which has no extended hash function.
 	 */
 	const Oid compared_type = exprType((Node *) pushed_down_rightop);
-	if (compared_type == RECORDOID)
+	if (!bloom1_hash_accepts_type(compared_type, var->vartype))
 	{
 		context->can_pushdown = false;
 		return orig_opexpr;
@@ -928,6 +924,14 @@ pushdown_saop_bloom1(QualPushdownContext *context, ScalarArrayOpExpr *orig_saop)
 		return orig_saop;
 	}
 	Assert(pushed_down_rightop != NULL);
+
+	/* The array elements must hash like the column type. */
+	const Oid elem_type = get_element_type(exprType((Node *) pushed_down_rightop));
+	if (!bloom1_hash_accepts_type(elem_type, var_with_segment_meta->vartype))
+	{
+		context->can_pushdown = false;
+		return orig_saop;
+	}
 
 	/*
 	 * var = any(array) implies bloom1_contains_any(var_bloom, array).
@@ -1188,7 +1192,9 @@ pushdown_composite_blooms(PlannerInfo *root, QualPushdownContext *context)
 		Oid op_oid = InvalidOid;
 		Var *var =
 			extract_var_for_composite_bloom(castNode(OpExpr, ri->clause), context, &value, &op_oid);
-		if (var != NULL && value != NULL)
+		/* The value must hash like the column type. */
+		if (var != NULL && value != NULL &&
+			bloom1_hash_accepts_type(exprType((Node *) value), var->vartype))
 		{
 			var_attnos = bms_add_member(var_attnos, var->varattno);
 			attno_to_value[var->varattno] = value;
