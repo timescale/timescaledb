@@ -121,8 +121,6 @@ static planner_hook_type prev_planner_hook;
 static set_rel_pathlist_hook_type prev_set_rel_pathlist_hook;
 static build_simple_rel_hook_type prev_get_relation_info_hook;
 static create_upper_paths_hook_type prev_create_upper_paths_hook;
-static void cagg_reorder_groupby_clause(RangeTblEntry *subq_rte, Index rtno, List *outer_sortcl,
-										List *outer_tlist);
 
 /*
  * We mark range table entries (RTEs) in a query with TS_CTE_EXPAND if we'd like
@@ -447,7 +445,6 @@ preprocess_query(Node *node, PreprocessQueryContext *context)
 		Query *prev_query;
 		Cache *hcache = planner_hcache_get();
 		ListCell *lc;
-		Index rti = 1;
 		bool ret;
 
 		if (ts_guc_enable_foreign_key_propagation)
@@ -462,16 +459,6 @@ preprocess_query(Node *node, PreprocessQueryContext *context)
 
 			switch (rte->rtekind)
 			{
-				case RTE_SUBQUERY:
-					if (ts_guc_enable_optimizations && ts_guc_enable_cagg_reorder_groupby &&
-						query->commandType == CMD_SELECT)
-					{
-						/* applicable to selects on continuous aggregates */
-						List *outer_tlist = query->targetList;
-						List *outer_sortcl = query->sortClause;
-						cagg_reorder_groupby_clause(rte, rti, outer_sortcl, outer_tlist);
-					}
-					break;
 				case RTE_RELATION:
 					/* This lookup will warm the cache with all hypertables in the query */
 					ht = ts_hypertable_cache_get_entry(hcache, rte->relid, CACHE_FLAG_MISSING_OK);
@@ -499,7 +486,6 @@ preprocess_query(Node *node, PreprocessQueryContext *context)
 				default:
 					break;
 			}
-			rti++;
 		}
 		prev_query = context->current_query;
 		context->current_query = query;
@@ -2220,132 +2206,6 @@ bool
 ts_contains_external_param(Node *node)
 {
 	return contains_external_param_walker(node, NULL);
-}
-
-static List *
-fill_missing_groupclause(List *new_groupclause, List *orig_groupclause)
-{
-	if (new_groupclause != NIL)
-	{
-		ListCell *gl;
-		foreach (gl, orig_groupclause)
-		{
-			SortGroupClause *gc = lfirst_node(SortGroupClause, gl);
-
-			if (list_member_ptr(new_groupclause, gc))
-			{
-				continue; /* already in list */
-			}
-			new_groupclause = lappend(new_groupclause, gc);
-		}
-	}
-	return new_groupclause;
-}
-
-static bool
-check_cagg_view_rte(RangeTblEntry *rte)
-{
-	ContinuousAgg *cagg = NULL;
-	ListCell *rtlc;
-	bool found = false;
-	Query *viewq = rte->subquery;
-	Assert(rte->rtekind == RTE_SUBQUERY);
-
-	if (list_length(viewq->rtable) != 3) /* a view has 3 entries */
-	{
-		return false;
-	}
-
-	/* should cache this information for cont. aggregates */
-	foreach (rtlc, viewq->rtable)
-	{
-		RangeTblEntry *rte = lfirst_node(RangeTblEntry, rtlc);
-
-		if (!OidIsValid(rte->relid))
-		{
-			break;
-		}
-
-		cagg = ts_continuous_agg_find_by_relid(rte->relid);
-		if (cagg != NULL)
-		{
-			found = true;
-		}
-	}
-	return found;
-}
-
-/* Note that it modifies the passed in Query
-* select * from (select a, b, max(c), min(d) from ...
-				 group by a, b)
-  order by b;
-* is transformed as
-* SELECT * from (select a, b, max(c), min(d) from ..
-*                 group by B desc, A  <------ note the change in order here
-*              )
-*  order by b desc;
-*  we transform only if order by is a subset of group-by
-* transformation is applicable only to continuous aggregates
-* Parameters:
-* subq_rte - rte for subquery (inner query that will be modified)
-* outer_sortcl -- outer query's sort clause
-* outer_tlist - outer query's target list
-*/
-static void
-cagg_reorder_groupby_clause(RangeTblEntry *subq_rte, Index rtno, List *outer_sortcl,
-							List *outer_tlist)
-{
-	bool not_found = true;
-	Query *subq;
-	ListCell *lc;
-	Assert(subq_rte->rtekind == RTE_SUBQUERY);
-	subq = subq_rte->subquery;
-	if (outer_sortcl && subq->groupClause && subq->sortClause == NIL &&
-		check_cagg_view_rte(subq_rte))
-	{
-		List *new_groupclause = NIL;
-		/* we are going to modify this. so make a copy and use it
-		 if we replace */
-		List *subq_groupclause_copy = copyObject(subq->groupClause);
-		foreach (lc, outer_sortcl)
-		{
-			SortGroupClause *outer_sc = (SortGroupClause *) lfirst(lc);
-			TargetEntry *outer_tle = get_sortgroupclause_tle(outer_sc, outer_tlist);
-			not_found = true;
-			if (IsA(outer_tle->expr, Var) && ((Index) ((Var *) outer_tle->expr)->varno == rtno))
-			{
-				int outer_attno = ((Var *) outer_tle->expr)->varattno;
-				TargetEntry *subq_tle = list_nth(subq->targetList, outer_attno - 1);
-				if (subq_tle->ressortgroupref > 0)
-				{
-					/* get group clause corresponding to this */
-					SortGroupClause *subq_gclause =
-						get_sortgroupref_clause(subq_tle->ressortgroupref, subq_groupclause_copy);
-					subq_gclause->sortop = outer_sc->sortop;
-					subq_gclause->nulls_first = outer_sc->nulls_first;
-#if PG18_GE
-					/* Track sort direction in SortGroupClause
-					 * https://github.com/postgres/postgres/commit/0d2aa4d4
-					 */
-					subq_gclause->reverse_sort = outer_sc->reverse_sort;
-#endif
-					Assert(subq_gclause->eqop == outer_sc->eqop);
-					new_groupclause = lappend(new_groupclause, subq_gclause);
-					not_found = false;
-				}
-			}
-			if (not_found)
-			{
-				break;
-			}
-		}
-		/* all order by found in group by clause */
-		if (new_groupclause != NIL && not_found == false)
-		{
-			/* use new groupby clause for this subquery/view */
-			subq->groupClause = fill_missing_groupclause(new_groupclause, subq_groupclause_copy);
-		}
-	}
 }
 
 /*
