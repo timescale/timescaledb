@@ -1,0 +1,1 @@
+Fixes: #11323 Fix split_chunk routing rows by the wrong column when the chunk column order differs from the hypertable

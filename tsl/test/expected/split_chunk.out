@@ -1525,3 +1525,61 @@ select count(*) from split_meta;
     12
 
 drop table split_meta;
+-- Splitting a chunk created after a hypertable column was dropped
+create table split_dropped(dropme int, time timestamptz not null, val bigint);
+select create_hypertable('split_dropped', by_range('time', interval '1 day'), create_default_indexes => false);
+ create_hypertable 
+-------------------
+ (15,t)
+
+alter table split_dropped drop column dropme;
+insert into split_dropped
+select '2024-01-01 00:00+00'::timestamptz + i * interval '1 hour', 0 from generate_series(0, 23) i;
+select show_chunks('split_dropped') chunk_to_split \gset
+call split_chunk(:'chunk_to_split', split_at => '2024-01-01 12:00+00'::timestamptz);
+select tableoid::regclass, count(*), min(time), max(time) from split_dropped group by 1 order by 1;
+                 tableoid                 | count |             min              |             max              
+------------------------------------------+-------+------------------------------+------------------------------
+ _timescaledb_internal._hyper_15_42_chunk |    12 | Sun Dec 31 16:00:00 2023 PST | Mon Jan 01 03:00:00 2024 PST
+ _timescaledb_internal._hyper_15_43_chunk |    12 | Mon Jan 01 04:00:00 2024 PST | Mon Jan 01 15:00:00 2024 PST
+
+alter table split_dropped set (timescaledb.compress, timescaledb.compress_orderby = 'time');
+select show_chunks('split_dropped') chunk_to_split limit 1 \gset
+select compress_chunk(:'chunk_to_split');
+              compress_chunk              
+------------------------------------------
+ _timescaledb_internal._hyper_15_42_chunk
+
+call split_chunk(:'chunk_to_split', split_at => '2024-01-01 06:00+00'::timestamptz);
+select tableoid::regclass, count(*), min(time), max(time) from split_dropped group by 1 order by 1;
+                 tableoid                 | count |             min              |             max              
+------------------------------------------+-------+------------------------------+------------------------------
+ _timescaledb_internal._hyper_15_42_chunk |     6 | Sun Dec 31 16:00:00 2023 PST | Sun Dec 31 21:00:00 2023 PST
+ _timescaledb_internal._hyper_15_43_chunk |    12 | Mon Jan 01 04:00:00 2024 PST | Mon Jan 01 15:00:00 2024 PST
+ _timescaledb_internal._hyper_15_44_chunk |     6 | Sun Dec 31 22:00:00 2023 PST | Mon Jan 01 03:00:00 2024 PST
+
+drop table split_dropped;
+-- Splitting an attached chunk with a different column order
+create table split_attach(time timestamptz not null, val bigint);
+select create_hypertable('split_attach', by_range('time', interval '1 week'), create_default_indexes => false);
+ create_hypertable 
+-------------------
+ (16,t)
+
+create table split_attach_tbl(val bigint, time timestamptz not null);
+insert into split_attach_tbl values
+    (1, '2024-01-04 01:00+00'),
+    (2, '2024-01-05 01:00+00'),
+    (3, '2024-01-08 01:00+00'),
+    (4, '2024-01-09 01:00+00');
+call attach_chunk('split_attach', 'split_attach_tbl', '{"time": ["2024-01-04 00:00+00", "2024-01-11 00:00+00"]}');
+call split_chunk('split_attach_tbl', split_at => '2024-01-07 00:00+00'::timestamptz);
+select tableoid::regclass, time, val from split_attach order by time;
+      tableoid      |             time             | val 
+--------------------+------------------------------+-----
+ split_attach_tbl   | Wed Jan 03 17:00:00 2024 PST |   1
+ split_attach_tbl   | Thu Jan 04 17:00:00 2024 PST |   2
+ _hyper_16_46_chunk | Sun Jan 07 17:00:00 2024 PST |   3
+ _hyper_16_46_chunk | Mon Jan 08 17:00:00 2024 PST |   4
+
+drop table split_attach;

@@ -933,3 +933,33 @@ call split_chunk(:'chunk_to_split', split_at => '2024-01-01 18:00+00'::timestamp
 select tableoid::regclass, device, count(*), min(time), max(time) from split_meta group by 1, 2 order by 1, 2;
 select count(*) from split_meta;
 drop table split_meta;
+
+-- Splitting a chunk created after a hypertable column was dropped
+create table split_dropped(dropme int, time timestamptz not null, val bigint);
+select create_hypertable('split_dropped', by_range('time', interval '1 day'), create_default_indexes => false);
+alter table split_dropped drop column dropme;
+insert into split_dropped
+select '2024-01-01 00:00+00'::timestamptz + i * interval '1 hour', 0 from generate_series(0, 23) i;
+select show_chunks('split_dropped') chunk_to_split \gset
+call split_chunk(:'chunk_to_split', split_at => '2024-01-01 12:00+00'::timestamptz);
+select tableoid::regclass, count(*), min(time), max(time) from split_dropped group by 1 order by 1;
+alter table split_dropped set (timescaledb.compress, timescaledb.compress_orderby = 'time');
+select show_chunks('split_dropped') chunk_to_split limit 1 \gset
+select compress_chunk(:'chunk_to_split');
+call split_chunk(:'chunk_to_split', split_at => '2024-01-01 06:00+00'::timestamptz);
+select tableoid::regclass, count(*), min(time), max(time) from split_dropped group by 1 order by 1;
+drop table split_dropped;
+
+-- Splitting an attached chunk with a different column order
+create table split_attach(time timestamptz not null, val bigint);
+select create_hypertable('split_attach', by_range('time', interval '1 week'), create_default_indexes => false);
+create table split_attach_tbl(val bigint, time timestamptz not null);
+insert into split_attach_tbl values
+    (1, '2024-01-04 01:00+00'),
+    (2, '2024-01-05 01:00+00'),
+    (3, '2024-01-08 01:00+00'),
+    (4, '2024-01-09 01:00+00');
+call attach_chunk('split_attach', 'split_attach_tbl', '{"time": ["2024-01-04 00:00+00", "2024-01-11 00:00+00"]}');
+call split_chunk('split_attach_tbl', split_at => '2024-01-07 00:00+00'::timestamptz);
+select tableoid::regclass, time, val from split_attach order by time;
+drop table split_attach;
