@@ -1,0 +1,1 @@
+Fixes: #11296 Fix crash when ordering by a whole-row reference to a subquery over a continuous aggregate
