@@ -1674,6 +1674,15 @@ cagg_find_groupingcols(ContinuousAgg *agg, Hypertable *mat_ht)
 			retlist = lappend(retlist, get_attname(mat_relid, cagg_tle->resno, false));
 		}
 	}
+
+	if (retlist == NIL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_TS_UNEXPECTED),
+				 errmsg("no grouping columns found for continuous aggregate \"%s\"",
+						NameStr(agg->data.user_view_name))));
+	}
+
 	return retlist;
 }
 

@@ -265,3 +265,28 @@ SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT 1 INTO t $$);
 SET ROLE :ROLE_DEFAULT_PERM_USER_2;
 SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT time_bucket('4 hour', time), avg(value) FROM timestamptz_ht GROUP BY 1 $$);
 RESET ROLE;
+
+-- Partial view redefined without GROUP BY must be an error, not a crash
+SET ROLE :ROLE_DEFAULT_PERM_USER_2;
+CREATE TABLE groupingcols_ht (time timestamptz NOT NULL, value float);
+SELECT table_name FROM create_hypertable('groupingcols_ht', 'time');
+CREATE MATERIALIZED VIEW groupingcols_cagg
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('4 hour', time) AS bucket, max(value) AS maxval
+FROM groupingcols_ht
+GROUP BY 1
+WITH NO DATA;
+DO $$
+DECLARE
+  v record;
+BEGIN
+  SELECT partial_view_schema, partial_view_name INTO v
+  FROM _timescaledb_catalog.continuous_agg WHERE user_view_name = 'groupingcols_cagg';
+  EXECUTE pg_catalog.format('CREATE OR REPLACE RULE "_RETURN" AS ON SELECT TO %I.%I DO INSTEAD SELECT time_bucket(''4 hour'', time) AS bucket, value AS maxval FROM groupingcols_ht',
+    v.partial_view_schema, v.partial_view_name);
+END
+$$;
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.cagg_get_grouping_columns('groupingcols_cagg'::regclass);
+\set ON_ERROR_STOP 1
+RESET ROLE;
