@@ -1034,6 +1034,17 @@ ts_hyperspace_calculate_point(const Hyperspace *hs, TupleTableSlot *slot)
 		}
 		else
 		{
+			/* Refuse to read the value as the wrong type if the catalog is stale */
+			if (d->column_attno > slot->tts_tupleDescriptor->natts ||
+				TupleDescAttr(slot->tts_tupleDescriptor, AttrNumberGetAttrOffset(d->column_attno))
+						->atttypid != d->fd.column_type)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_DATATYPE_MISMATCH),
+						 errmsg("type of partitioning column \"%s\" does not match its dimension",
+								NameStr(d->fd.column_name))));
+			}
+
 			datum = slot_getattr(slot, d->column_attno, &isnull);
 		}
 
