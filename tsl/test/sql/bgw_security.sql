@@ -60,34 +60,3 @@ ALTER DATABASE :TEST_DBNAME OWNER TO :dbowner;
 
 DROP ROLE :ROLE_ADMIN;
 
--- The config check of a superuser job is not run when the database owner is not a superuser
-\c :TEST_DBNAME :ROLE_SUPERUSER
-CREATE TABLE check_log (caller name);
-GRANT ALL ON check_log TO PUBLIC;
-CREATE FUNCTION log_check(config jsonb) RETURNS void LANGUAGE SQL AS $$
-  INSERT INTO public.check_log VALUES (current_user);
-$$;
-SELECT add_job('custom_job', '1h', config => '{}', check_config => 'log_check') AS super_job \gset
-TRUNCATE check_log;
-
-ALTER DATABASE :TEST_DBNAME OWNER TO :ROLE_DEFAULT_PERM_USER;
-
-\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
-\set ON_ERROR_STOP 0
-SELECT job_id FROM alter_job(:super_job, config => '{"a":1}');
-SELECT job_id FROM alter_job(:super_job, config_merge => '{"a":1}');
-\set ON_ERROR_STOP 1
--- Changes that keep the config do not run the check
-SELECT schedule_interval FROM alter_job(:super_job, schedule_interval => '2h');
-
-\c :TEST_DBNAME :ROLE_SUPERUSER
-\set ON_ERROR_STOP 0
-SELECT job_id FROM alter_job(:super_job, config => '{"a":1}');
-\set ON_ERROR_STOP 1
-SELECT scheduled FROM alter_job(:super_job, scheduled => false);
-SELECT caller FROM check_log;
-
-ALTER DATABASE :TEST_DBNAME OWNER TO :dbowner;
-SELECT delete_job(:super_job);
-DROP FUNCTION log_check(jsonb);
-DROP TABLE check_log;

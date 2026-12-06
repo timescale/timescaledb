@@ -126,16 +126,6 @@ build_job_info(BgwJob *job)
 		ts_jsonb_add_value(&parse_state, "config", &value);
 	}
 
-	if (strlen(NameStr(job->fd.check_schema)) > 0)
-	{
-		ts_jsonb_add_str(&parse_state, "check_schema", NameStr(job->fd.check_schema));
-	}
-
-	if (strlen(NameStr(job->fd.check_name)) > 0)
-	{
-		ts_jsonb_add_str(&parse_state, "check_name", NameStr(job->fd.check_name));
-	}
-
 	if (job->fd.timezone != NULL)
 	{
 		ts_jsonb_add_str(&parse_state, "timezone", text_to_cstring(job->fd.timezone));

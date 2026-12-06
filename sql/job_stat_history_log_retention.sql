@@ -32,36 +32,6 @@ BEGIN
 END
 $BODY$ SET search_path TO pg_catalog, pg_temp;
 
-CREATE OR REPLACE FUNCTION _timescaledb_functions.policy_job_stat_history_retention_check(config JSONB) RETURNS VOID
-LANGUAGE PLPGSQL AS
-$BODY$
-BEGIN
-    IF config IS NULL THEN
-        RAISE EXCEPTION 'config cannot be NULL, and must contain drop_after';
-    END IF;
-
-    IF NOT (config ? 'drop_after') THEN
-        RAISE EXCEPTION 'drop_after interval not provided';
-    END IF;
-
-    IF NOT (config ? 'max_successes_per_job') THEN
-        RAISE EXCEPTION 'max_successes_per_job not provided';
-    END IF;
-
-    IF NOT (config ? 'max_failures_per_job') THEN
-        RAISE EXCEPTION 'max_failures_per_job not provided';
-    END IF;
-
-    IF (config->>'max_successes_per_job')::integer < 10 THEN
-        RAISE EXCEPTION 'max_successes_per_job has to be at least 10';
-    END IF;
-
-    IF (config->>'max_failures_per_job')::integer < 10 THEN
-        RAISE EXCEPTION 'max_failures_per_job has to be at least 10';
-    END IF;
-END
-$BODY$ SET search_path TO pg_catalog, pg_temp;
-
 INSERT INTO _timescaledb_catalog.bgw_job (
     id,
     application_name,
@@ -74,8 +44,6 @@ INSERT INTO _timescaledb_catalog.bgw_job (
     owner,
     scheduled,
     config,
-    check_schema,
-    check_name,
     fixed_schedule,
     initial_start
 )
@@ -92,8 +60,6 @@ VALUES
     (SELECT datdba FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()),
     true,
     '{"drop_after":"1 month","max_successes_per_job":1000,"max_failures_per_job":1000}',
-    '_timescaledb_functions',
-    'policy_job_stat_history_retention_check',
     true,
     '2000-01-01 00:00:00+00'::timestamptz
 ) ON CONFLICT (id) DO NOTHING;

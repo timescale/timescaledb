@@ -96,121 +96,6 @@ ts_bgw_job_start(BgwJob *job, Oid user_oid)
 	return ts_bgw_start_worker(NameStr(job->fd.application_name), &bgw_params);
 }
 
-static void
-job_execute_function(FuncExpr *funcexpr)
-{
-	bool isnull;
-
-	EState *estate = CreateExecutorState();
-	ExprContext *econtext = CreateExprContext(estate);
-
-	ExprState *es = ExecPrepareExpr((Expr *) funcexpr, estate);
-	ExecEvalExpr(es, econtext, &isnull);
-	FreeExprContext(econtext, true);
-	FreeExecutorState(estate);
-}
-
-/**
- * Run configuration check validation function.
- *
- * This will run the configuration check validation function registered for
- * the job. If a new job is added, the job_id is going to be zero.
- *
- * The check function is owned by the job owner but can be triggered by other
- * roles altering the job, so run it as the job owner in a security-restricted
- * context.
- */
-void
-ts_bgw_job_run_config_check(Oid check, int32 job_id, Oid owner, Jsonb *config)
-{
-	/* Nothing to check if there is no check function provided */
-	if (!OidIsValid(check))
-	{
-		return;
-	}
-
-	/* NULL config may be valid */
-	Const *arg;
-	if (config == NULL)
-	{
-		arg = makeNullConst(JSONBOID, -1, InvalidOid);
-	}
-	else
-	{
-		arg = makeConst(JSONBOID, -1, InvalidOid, -1, JsonbPGetDatum(config), false, false);
-	}
-
-	List *args = list_make1(arg);
-	FuncExpr *funcexpr =
-		makeFuncExpr(check, VOIDOID, args, InvalidOid, InvalidOid, COERCE_EXPLICIT_CALL);
-
-	if (get_func_prokind(check) != PROKIND_FUNCTION)
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-				 errmsg("unsupported function type"),
-				 errdetail("Only functions are allowed as custom configuration checks"),
-				 errhint("Use a FUNCTION instead")));
-	}
-
-	if (ts_bgw_job_owner_is_blocked(owner))
-	{
-		ts_bgw_job_owner_blocked_error(owner);
-	}
-
-	TSSecurityContext sctx;
-	ts_security_context_enter(owner, 0, &sctx);
-
-	job_execute_function(funcexpr);
-
-	ts_security_context_exit(&sctx);
-}
-
-/* Run the check function on a configuration. It will generate errors if there
- * is anything wrong with the configuration, otherwise just return. If the
- * check function does not exist, no checking will be done.*/
-static void
-job_config_check(BgwJob *job, Jsonb *config)
-{
-	Oid proc;
-	List *funcname;
-
-	/* Both should either be empty or contain a schema and name */
-	Assert((strlen(NameStr(job->fd.check_schema)) == 0) ==
-		   (strlen(NameStr(job->fd.check_name)) == 0));
-
-	/* If there is no function, just return */
-	if (strlen(NameStr(job->fd.check_name)) == 0)
-	{
-		return;
-	}
-
-	funcname = list_make2(makeString(NameStr(job->fd.check_schema)),
-						  makeString(NameStr(job->fd.check_name)));
-
-	Oid argtypes[] = { JSONBOID };
-	/* Only functions allowed as custom checks, as procedures can cause errors with COMMIT
-	 * statements */
-	proc = LookupFuncName(funcname, 1, argtypes, true);
-
-	/* a check function has been registered but it can't be found anymore
-	 because it was dropped or renamed. Allow alter_job to run if that's the case
-	 without validating the config but also print a warning */
-	if (OidIsValid(proc))
-	{
-		ts_bgw_job_run_config_check(proc, job->fd.id, job->fd.owner, config);
-	}
-	else
-	{
-		elog(WARNING,
-			 "function %s.%s(config jsonb) not found, skipping config validation for "
-			 "job %d",
-			 NameStr(job->fd.check_schema),
-			 NameStr(job->fd.check_name),
-			 job->fd.id);
-	}
-}
-
 static BgwJob *
 bgw_job_from_tupleinfo(TupleInfo *ti, size_t alloc_size)
 {
@@ -304,16 +189,6 @@ bgw_job_from_tupleinfo(TupleInfo *ti, size_t alloc_size)
 	{
 		namestrcpy(&job->fd.proc_name,
 				   DatumGetCString(values[AttrNumberGetAttrOffset(Anum_bgw_job_proc_name)]));
-	}
-	if (!nulls[AttrNumberGetAttrOffset(Anum_bgw_job_check_schema)])
-	{
-		namestrcpy(&job->fd.check_schema,
-				   DatumGetCString(values[AttrNumberGetAttrOffset(Anum_bgw_job_check_schema)]));
-	}
-	if (!nulls[AttrNumberGetAttrOffset(Anum_bgw_job_check_name)])
-	{
-		namestrcpy(&job->fd.check_name,
-				   DatumGetCString(values[AttrNumberGetAttrOffset(Anum_bgw_job_check_name)]));
 	}
 	if (!nulls[AttrNumberGetAttrOffset(Anum_bgw_job_owner)])
 	{
@@ -440,10 +315,10 @@ ts_bgw_job_get_scheduled(size_t alloc_size, MemoryContext mctx)
 		value = slot_getattr(ti->slot, Anum_bgw_job_hypertable_id, &isnull);
 		job->fd.hypertable_id = isnull ? 0 : DatumGetInt32(value);
 
-		/* We skip config, check_name, and check_schema since the scheduler
-		 * doesn't need these, it saves us from detoasting, and simplifies
-		 * freeing job lists in the scheduler as otherwise the config field
-		 * would have to be freed separately when freeing a job. */
+		/* We skip config since the scheduler doesn't need it, it saves us
+		 * from detoasting, and simplifies freeing job lists in the scheduler
+		 * as otherwise the config field would have to be freed separately
+		 * when freeing a job. */
 		job->fd.config = NULL;
 
 		old_ctx = MemoryContextSwitchTo(mctx);
@@ -713,33 +588,6 @@ ts_bgw_job_delete_by_id(int32 job_id)
 	return result;
 }
 
-/* The config check only needs to run when the config or the check function changes */
-static bool
-job_config_check_needed(TupleInfo *ti, BgwJob *updated_job)
-{
-	bool isnull;
-	Datum old_config = slot_getattr(ti->slot, Anum_bgw_job_config, &isnull);
-
-	if (isnull ||
-		!DatumGetBool(
-			DirectFunctionCall2(jsonb_eq, old_config, JsonbPGetDatum(updated_job->fd.config))))
-	{
-		return true;
-	}
-
-	Datum old_check_schema = slot_getattr(ti->slot, Anum_bgw_job_check_schema, &isnull);
-	if (isnull)
-	{
-		return strlen(NameStr(updated_job->fd.check_name)) > 0;
-	}
-
-	Datum old_check_name = slot_getattr(ti->slot, Anum_bgw_job_check_name, &isnull);
-	Assert(!isnull);
-
-	return namestrcmp(DatumGetName(old_check_schema), NameStr(updated_job->fd.check_schema)) != 0 ||
-		   namestrcmp(DatumGetName(old_check_name), NameStr(updated_job->fd.check_name)) != 0;
-}
-
 /* This function only updates the fields modifiable with alter_job. */
 static ScanTupleResult
 bgw_job_tuple_update_by_id(TupleInfo *ti, void *const data)
@@ -820,26 +668,8 @@ bgw_job_tuple_update_by_id(TupleInfo *ti, void *const data)
 
 	doReplace[AttrNumberGetAttrOffset(Anum_bgw_job_config)] = true;
 
-	values[AttrNumberGetAttrOffset(Anum_bgw_job_check_schema)] =
-		NameGetDatum(&updated_job->fd.check_schema);
-	doReplace[AttrNumberGetAttrOffset(Anum_bgw_job_check_schema)] = true;
-
-	values[AttrNumberGetAttrOffset(Anum_bgw_job_check_name)] =
-		NameGetDatum(&updated_job->fd.check_name);
-	doReplace[AttrNumberGetAttrOffset(Anum_bgw_job_check_name)] = true;
-
-	if (strlen(NameStr(updated_job->fd.check_name)) == 0)
-	{
-		isnull[AttrNumberGetAttrOffset(Anum_bgw_job_check_name)] = true;
-		isnull[AttrNumberGetAttrOffset(Anum_bgw_job_check_schema)] = true;
-	}
-
 	if (updated_job->fd.config)
 	{
-		if (job_config_check_needed(ti, updated_job))
-		{
-			job_config_check(updated_job, updated_job->fd.config);
-		}
 		values[AttrNumberGetAttrOffset(Anum_bgw_job_config)] =
 			JsonbPGetDatum(updated_job->fd.config);
 	}
@@ -1590,9 +1420,9 @@ ts_bgw_job_run_and_set_next_start(BgwJob *job, job_main_func func, int64 initial
 int
 ts_bgw_job_insert_relation(Name application_name, Interval *schedule_interval,
 						   Interval *max_runtime, int32 max_retries, Interval *retry_period,
-						   Name proc_schema, Name proc_name, Name check_schema, Name check_name,
-						   Oid owner, bool scheduled, bool fixed_schedule, int32 hypertable_id,
-						   Jsonb *config, TimestampTz initial_start, const char *timezone)
+						   Name proc_schema, Name proc_name, Oid owner, bool scheduled,
+						   bool fixed_schedule, int32 hypertable_id, Jsonb *config,
+						   TimestampTz initial_start, const char *timezone)
 {
 	Catalog *catalog = ts_catalog_get();
 	Relation rel;
@@ -1614,24 +1444,6 @@ ts_bgw_job_insert_relation(Name application_name, Interval *schedule_interval,
 
 	values[AttrNumberGetAttrOffset(Anum_bgw_job_proc_schema)] = NameGetDatum(proc_schema);
 	values[AttrNumberGetAttrOffset(Anum_bgw_job_proc_name)] = NameGetDatum(proc_name);
-
-	if (strlen(NameStr(*check_schema)) > 0)
-	{
-		values[AttrNumberGetAttrOffset(Anum_bgw_job_check_schema)] = NameGetDatum(check_schema);
-	}
-	else
-	{
-		nulls[AttrNumberGetAttrOffset(Anum_bgw_job_check_schema)] = true;
-	}
-
-	if (strlen(NameStr(*check_name)) > 0)
-	{
-		values[AttrNumberGetAttrOffset(Anum_bgw_job_check_name)] = NameGetDatum(check_name);
-	}
-	else
-	{
-		nulls[AttrNumberGetAttrOffset(Anum_bgw_job_check_name)] = true;
-	}
 
 	values[AttrNumberGetAttrOffset(Anum_bgw_job_owner)] = ObjectIdGetDatum(owner);
 	values[AttrNumberGetAttrOffset(Anum_bgw_job_scheduled)] = BoolGetDatum(scheduled);

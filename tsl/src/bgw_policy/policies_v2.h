@@ -15,7 +15,6 @@
 #include <utils/jsonb.h>
 
 #define POLICY_REFRESH_CAGG_PROC_NAME "policy_refresh_continuous_aggregate"
-#define POLICY_REFRESH_CAGG_CHECK_NAME "policy_refresh_continuous_aggregate_check"
 #define POL_REFRESH_CONF_KEY_MAT_HYPERTABLE_ID "mat_hypertable_id"
 #define POL_REFRESH_CONF_KEY_START_OFFSET "start_offset"
 #define POL_REFRESH_CONF_KEY_END_OFFSET "end_offset"
@@ -26,7 +25,6 @@
 #define POL_REFRESH_CONF_KEY_COMPRESS_AFTER_REFRESH "compress_after_refresh"
 
 #define POLICY_COMPRESSION_PROC_NAME "policy_compression"
-#define POLICY_COMPRESSION_CHECK_NAME "policy_compression_check"
 #define POL_COMPRESSION_CONF_KEY_COMPRESS_AFTER "compress_after"
 #define POL_COMPRESSION_CONF_KEY_MAXCHUNKS_TO_COMPRESS "maxchunks_to_compress"
 #define POL_COMPRESSION_CONF_KEY_COMPRESS_CREATED_BEFORE "compress_created_before"
@@ -35,12 +33,12 @@
 #define POL_RECOMPRESSION_CONF_KEY_RECOMPRESS_AFTER "recompress_after"
 
 #define POLICY_RETENTION_PROC_NAME "policy_retention"
-#define POLICY_RETENTION_CHECK_NAME "policy_retention_check"
 #define POL_RETENTION_CONF_KEY_DROP_AFTER "drop_after"
 #define POL_RETENTION_CONF_KEY_DROP_CREATED_BEFORE "drop_created_before"
 
 #define POLICY_COMPACTION_PROC_NAME "policy_compaction"
-#define POLICY_COMPACTION_CHECK_NAME "policy_compaction_check"
+#define POLICY_REORDER_PROC_NAME "policy_reorder"
+#define POLICY_JOB_STAT_HISTORY_RETENTION_PROC_NAME "policy_job_stat_history_retention"
 #define POL_COMPACTION_CONF_KEY_MAX_CHUNKS "max_chunks"
 #define POL_COMPACTION_CONF_KEY_MAX_BATCHES "max_batches"
 #define POL_COMPACTION_CONF_KEY_INACTIVE_FOR "inactive_for"

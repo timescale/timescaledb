@@ -10,7 +10,6 @@
 /* User-facing API functions */
 extern Datum policy_retention_add(PG_FUNCTION_ARGS);
 extern Datum policy_retention_proc(PG_FUNCTION_ARGS);
-extern Datum policy_retention_check(PG_FUNCTION_ARGS);
 extern Datum policy_retention_remove(PG_FUNCTION_ARGS);
 
 int64 policy_retention_get_drop_after_int(const Jsonb *config);

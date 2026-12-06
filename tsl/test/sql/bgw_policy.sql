@@ -361,13 +361,9 @@ select add_compression_policy('test_missing_schedint_integer', BIGINT '600000') 
 
 select * from _timescaledb_catalog.bgw_job where id in (:retenion_id_missing_schedint, :compression_id_missing_schedint, :compression_id_integer);
 
--- test policy check functions with NULL args
+-- test policies with NULL args
 \set ON_ERROR_STOP 0
 select add_compression_policy('test_strict', compress_after => NULL);
-SELECT _timescaledb_functions.policy_compression_check(NULL);
-SELECT _timescaledb_functions.policy_refresh_continuous_aggregate_check(NULL);
-SELECT _timescaledb_functions.policy_reorder_check(NULL);
-SELECT _timescaledb_functions.policy_retention_check(NULL);
 \set ON_ERROR_STOP 1
 
 --TEST check if alias for bgw_job table works

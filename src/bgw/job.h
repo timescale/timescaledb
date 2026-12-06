@@ -81,9 +81,9 @@ extern TSDLLEXPORT bool ts_bgw_job_delete_by_id(int32 job_id);
 extern TSDLLEXPORT bool ts_bgw_job_update_by_id(int32 job_id, BgwJob *job);
 extern TSDLLEXPORT int32 ts_bgw_job_insert_relation(
 	Name application_name, Interval *schedule_interval, Interval *max_runtime, int32 max_retries,
-	Interval *retry_period, Name proc_schema, Name proc_name, Name check_schema, Name check_name,
-	Oid owner, bool scheduled, bool fixed_schedule, int32 hypertable_id, Jsonb *config,
-	TimestampTz initial_start, const char *timezone);
+	Interval *retry_period, Name proc_schema, Name proc_name, Oid owner, bool scheduled,
+	bool fixed_schedule, int32 hypertable_id, Jsonb *config, TimestampTz initial_start,
+	const char *timezone);
 extern TSDLLEXPORT void ts_bgw_job_permission_check(BgwJob *job, const char *cmd);
 
 extern TSDLLEXPORT void ts_bgw_job_validate_job_owner(Oid owner);
@@ -93,8 +93,6 @@ extern bool ts_bgw_job_owner_is_blocked(Oid owner);
 extern void ts_bgw_job_owner_blocked_error(Oid owner);
 
 extern JobResult ts_bgw_job_execute(BgwJob *job);
-extern TSDLLEXPORT void ts_bgw_job_run_config_check(Oid check, int32 job_id, Oid owner,
-													Jsonb *config);
 
 extern TSDLLEXPORT Datum ts_bgw_job_entrypoint(PG_FUNCTION_ARGS);
 extern void ts_bgw_job_set_scheduler_test_hook(scheduler_test_hook_type hook);
