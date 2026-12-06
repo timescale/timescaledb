@@ -106,7 +106,12 @@ CLUSTER cluster_alter using idstuff;
 -- index functions run as the table owner when CLUSTER is run by a superuser
 \c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
 CREATE FUNCTION cluster_owner_func(int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS
-$$ BEGIN RAISE NOTICE 'cluster_owner_func run as %', current_user; RETURN $1; END $$;
+$$ BEGIN
+  IF current_user <> 'default_perm_user' THEN
+    RAISE EXCEPTION 'cluster_owner_func run as %', current_user;
+  END IF;
+  RETURN $1;
+END $$;
 CREATE TABLE cluster_owner(time timestamptz NOT NULL, location int);
 SELECT table_name FROM create_hypertable('cluster_owner', 'time');
 INSERT INTO cluster_owner VALUES ('2020-01-01', 1);
