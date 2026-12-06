@@ -290,3 +290,39 @@ $$;
 SELECT _timescaledb_functions.cagg_get_grouping_columns('groupingcols_cagg'::regclass);
 \set ON_ERROR_STOP 1
 RESET ROLE;
+
+-- Errors raised by user code during validation must not leak backend state
+CREATE FUNCTION validate_fail_check(int) RETURNS bool LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'check failed'; END $$;
+CREATE DOMAIN validate_fail_dom AS int CHECK (validate_fail_check(VALUE));
+SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT '{1}'::validate_fail_dom[] $$);
+CREATE FUNCTION validate_in_plpgsql() RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+  r record;
+BEGIN
+  SELECT * INTO r FROM _timescaledb_functions.cagg_validate_query($q$ SELECT '{1}'::validate_fail_dom[] $q$);
+  PERFORM 1;
+  RETURN r.error_message;
+END
+$$;
+SELECT validate_in_plpgsql();
+CREATE TABLE validate_parent (id int PRIMARY KEY);
+CREATE TABLE validate_child (id int REFERENCES validate_parent(id), msg text);
+\set ON_ERROR_STOP 0
+INSERT INTO validate_child
+SELECT 1, (SELECT error_message FROM _timescaledb_functions.cagg_validate_query($$ SELECT '{1}'::validate_fail_dom[] $$));
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM validate_child;
+DROP TABLE validate_child, validate_parent;
+-- Statement timeout during validation must not be swallowed
+CREATE FUNCTION validate_sleep_check(int) RETURNS bool LANGUAGE sql AS $$ SELECT pg_sleep(10) IS NULL $$;
+CREATE DOMAIN validate_sleep_dom AS int CHECK (validate_sleep_check(VALUE));
+SET statement_timeout = '100ms';
+\set ON_ERROR_STOP 0
+SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT '{1}'::validate_sleep_dom[] $$);
+\set ON_ERROR_STOP 1
+RESET statement_timeout;
+DROP DOMAIN validate_sleep_dom;
+DROP FUNCTION validate_sleep_check(int);
+DROP FUNCTION validate_in_plpgsql();
+DROP DOMAIN validate_fail_dom;
+DROP FUNCTION validate_fail_check(int);

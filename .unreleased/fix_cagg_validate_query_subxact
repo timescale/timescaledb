@@ -1,0 +1,1 @@
+Fixes: #11304 Fix backend state leak when cagg_validate_query catches an error

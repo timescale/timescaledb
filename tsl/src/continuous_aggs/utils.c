@@ -5,6 +5,7 @@
  */
 #include <postgres.h>
 
+#include <access/xact.h>
 #include <commands/view.h>
 #include <storage/lmgr.h>
 #include <utils/acl.h>
@@ -74,6 +75,7 @@ continuous_agg_validate_query(PG_FUNCTION_ARGS)
 	TupleDesc tupdesc;
 	ErrorData *edata;
 	MemoryContext oldcontext = CurrentMemoryContext;
+	ResourceOwner oldowner = CurrentResourceOwner;
 
 	/* Change $1, $2 ... placeholders to NULL constant. This is necessary to make parser happy */
 	sql = text_to_cstring(query_text);
@@ -94,6 +96,12 @@ continuous_agg_validate_query(PG_FUNCTION_ARGS)
 		elog(ERROR, "function returning record called in context that cannot accept type record");
 	}
 
+	edata = (ErrorData *) palloc0(sizeof(ErrorData));
+
+	/* Run validation in a subtransaction so errors from user code roll back cleanly */
+	BeginInternalSubTransaction(NULL);
+	MemoryContextSwitchTo(oldcontext);
+
 	PG_TRY();
 	{
 		List *tree;
@@ -101,11 +109,6 @@ continuous_agg_validate_query(PG_FUNCTION_ARGS)
 		RawStmt *rawstmt;
 		ParseState *pstate;
 		Query *query;
-
-		edata = (ErrorData *) palloc0(sizeof(ErrorData));
-		edata->message = NULL;
-		edata->detail = NULL;
-		edata->hint = NULL;
 
 		tree = pg_parse_query(sql);
 
@@ -145,12 +148,26 @@ continuous_agg_validate_query(PG_FUNCTION_ARGS)
 				is_valid_query = true;
 			}
 		}
+
+		ReleaseCurrentSubTransaction();
+		MemoryContextSwitchTo(oldcontext);
+		CurrentResourceOwner = oldowner;
 	}
 	PG_CATCH();
 	{
 		MemoryContextSwitchTo(oldcontext);
 		edata = CopyErrorData();
 		FlushErrorState();
+		RollbackAndReleaseCurrentSubTransaction();
+		MemoryContextSwitchTo(oldcontext);
+		CurrentResourceOwner = oldowner;
+
+		/* Never swallow query cancel, statement timeout or assertion failures */
+		if (edata->sqlerrcode == ERRCODE_QUERY_CANCELED ||
+			edata->sqlerrcode == ERRCODE_ASSERT_FAILURE)
+		{
+			ReThrowError(edata);
+		}
 	}
 	PG_END_TRY();
 
