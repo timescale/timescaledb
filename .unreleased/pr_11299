@@ -1,1 +1,2 @@
 Fixes: #11299 Reject window functions, aggregates and set-returning functions as partitioning functions
+Fixes: #11299 Fix crash in MERGE on a hypertable when a matched row is deleted concurrently
