@@ -1,0 +1,1 @@
+Fixes: #11194 Preserve execution start in job history for crashed and terminated jobs

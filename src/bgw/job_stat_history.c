@@ -192,8 +192,10 @@ bgw_job_stat_history_insert(BgwJobStatHistoryContext *context, bool track_only_e
 							 false);
 	if (track_only_errors)
 	{
+		int32 pid = context->job->job_history.pid != 0 ? context->job->job_history.pid : MyProcPid;
+
 		/* In case of logging only ERRORs */
-		ts_datum_set_int32(Anum_bgw_job_stat_history_pid, values, MyProcPid, false);
+		ts_datum_set_int32(Anum_bgw_job_stat_history_pid, values, pid, false);
 		ts_datum_set_timestamptz(Anum_bgw_job_stat_history_execution_finish,
 								 values,
 								 ts_timer_get_current_timestamp(),
@@ -236,6 +238,67 @@ bgw_job_stat_history_mark_start(BgwJobStatHistoryContext *context)
 	}
 
 	bgw_job_stat_history_insert(context, false);
+}
+
+static ScanFilterResult
+bgw_job_stat_history_tuple_unfinished(const TupleInfo *ti, void *data)
+{
+	bool isnull;
+
+	slot_getattr(ti->slot, Anum_bgw_job_stat_history_execution_finish, &isnull);
+	return isnull ? SCAN_INCLUDE : SCAN_EXCLUDE;
+}
+
+static ScanTupleResult
+bgw_job_stat_history_tuple_id(TupleInfo *ti, void *data)
+{
+	bool isnull;
+	Datum id = slot_getattr(ti->slot, Anum_bgw_job_stat_history_id, &isnull);
+
+	Assert(!isnull);
+	*(int64 *) data = DatumGetInt64(id);
+	return SCAN_DONE;
+}
+
+/*
+ * Find the unfinished history entry for a job execution. The scheduler uses
+ * this when it reports a crash after a restart, where the in-memory history
+ * id of the worker is no longer available.
+ */
+int64
+ts_bgw_job_stat_history_find_unfinished(int32 job_id, TimestampTz execution_start)
+{
+	int64 history_id = INVALID_BGW_JOB_STAT_HISTORY_ID;
+	ScanKeyData scankey[2];
+	Catalog *catalog = ts_catalog_get();
+	ScannerCtx scanctx = {
+		.table = catalog_get_table_id(catalog, BGW_JOB_STAT_HISTORY),
+		.index = catalog_get_index(catalog,
+								   BGW_JOB_STAT_HISTORY,
+								   BGW_JOB_STAT_HISTORY_JOB_ID_EXECUTION_START_IDX),
+		.nkeys = 2,
+		.scankey = scankey,
+		.flags = SCANNER_F_KEEPLOCK,
+		.tuple_found = bgw_job_stat_history_tuple_id,
+		.filter = bgw_job_stat_history_tuple_unfinished,
+		.data = &history_id,
+		.lockmode = AccessShareLock,
+		.scandirection = ForwardScanDirection,
+	};
+
+	ScanKeyInit(&scankey[0],
+				Anum_bgw_job_stat_history_job_id_execution_start_idx_job_id,
+				BTEqualStrategyNumber,
+				F_INT4EQ,
+				Int32GetDatum(job_id));
+	ScanKeyInit(&scankey[1],
+				Anum_bgw_job_stat_history_job_id_execution_start_idx_execution_start,
+				BTEqualStrategyNumber,
+				F_TIMESTAMPTZ_EQ,
+				TimestampTzGetDatum(execution_start));
+
+	ts_scanner_scan(&scanctx);
+	return history_id;
 }
 
 static void

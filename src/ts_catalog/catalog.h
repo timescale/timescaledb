@@ -674,6 +674,7 @@ typedef FormData_bgw_job_stat_history *Form_bgw_job_stat_history;
 enum
 {
 	BGW_JOB_STAT_HISTORY_PKEY_IDX = 0,
+	BGW_JOB_STAT_HISTORY_JOB_ID_EXECUTION_START_IDX,
 	_MAX_BGW_JOB_STAT_HISTORY_INDEX,
 };
 
@@ -684,6 +685,16 @@ enum Anum_bgw_job_stat_history_pkey_idx
 };
 
 #define Natts_bjw_job_stat_history_pkey_idx (_Anum_bgw_job_stat_history_pkey_idx_max - 1)
+
+enum Anum_bgw_job_stat_history_job_id_execution_start_idx
+{
+	Anum_bgw_job_stat_history_job_id_execution_start_idx_job_id = 1,
+	Anum_bgw_job_stat_history_job_id_execution_start_idx_execution_start,
+	_Anum_bgw_job_stat_history_job_id_execution_start_idx_max,
+};
+
+#define Natts_bgw_job_stat_history_job_id_execution_start_idx                                      \
+	(_Anum_bgw_job_stat_history_job_id_execution_start_idx_max - 1)
 
 /******************************
  *
