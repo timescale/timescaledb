@@ -594,3 +594,41 @@ ORDER BY conrelid::regclass::text COLLATE "C";
  conrelid | conname 
 ----------+---------
 
+-- fk_referenced_check rejects triggers that are not foreign key checks
+CREATE TABLE fk_check_misuse(a int);
+CREATE TRIGGER fk_check_stmt AFTER INSERT ON fk_check_misuse
+    FOR EACH STATEMENT EXECUTE FUNCTION _timescaledb_functions.fk_referenced_check();
+\set ON_ERROR_STOP 0
+INSERT INTO fk_check_misuse VALUES (1);
+ERROR:  function "fk_referenced_check" must be fired AFTER ROW
+\set ON_ERROR_STOP 1
+DROP TRIGGER fk_check_stmt ON fk_check_misuse;
+CREATE TRIGGER fk_check_before BEFORE INSERT ON fk_check_misuse
+    FOR EACH ROW EXECUTE FUNCTION _timescaledb_functions.fk_referenced_check();
+\set ON_ERROR_STOP 0
+INSERT INTO fk_check_misuse VALUES (1);
+ERROR:  function "fk_referenced_check" must be fired AFTER ROW
+\set ON_ERROR_STOP 1
+DROP TRIGGER fk_check_before ON fk_check_misuse;
+INSERT INTO fk_check_misuse VALUES (1);
+CREATE TRIGGER fk_check_delete AFTER DELETE ON fk_check_misuse
+    FOR EACH ROW EXECUTE FUNCTION _timescaledb_functions.fk_referenced_check();
+\set ON_ERROR_STOP 0
+DELETE FROM fk_check_misuse;
+ERROR:  function "fk_referenced_check" must be fired for INSERT or UPDATE
+\set ON_ERROR_STOP 1
+DROP TRIGGER fk_check_delete ON fk_check_misuse;
+CREATE TRIGGER fk_check_row AFTER INSERT ON fk_check_misuse
+    FOR EACH ROW EXECUTE FUNCTION _timescaledb_functions.fk_referenced_check();
+\set ON_ERROR_STOP 0
+INSERT INTO fk_check_misuse VALUES (1);
+ERROR:  no pg_constraint entry for trigger "fk_check_row" on table "fk_check_misuse"
+\set ON_ERROR_STOP 1
+DROP TRIGGER fk_check_row ON fk_check_misuse;
+CREATE CONSTRAINT TRIGGER fk_check_constraint AFTER INSERT ON fk_check_misuse
+    FOR EACH ROW EXECUTE FUNCTION _timescaledb_functions.fk_referenced_check();
+\set ON_ERROR_STOP 0
+INSERT INTO fk_check_misuse VALUES (1);
+ERROR:  trigger "fk_check_constraint" on table "fk_check_misuse" is not a foreign key check
+\set ON_ERROR_STOP 1
+DROP TABLE fk_check_misuse;

@@ -1,0 +1,1 @@
+Fixes: #11304 Fix crash when fk_referenced_check runs from a trigger that is not a foreign key check
