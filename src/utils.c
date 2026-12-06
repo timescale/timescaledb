@@ -30,7 +30,6 @@
 #include <nodes/nodeFuncs.h>
 #include <parser/parse_coerce.h>
 #include <parser/parse_func.h>
-#include <parser/scansup.h>
 #include <storage/lockdefs.h>
 #include <utils/acl.h>
 #include <utils/builtins.h>
@@ -566,63 +565,6 @@ ts_get_interval_period_approx(Interval *interval)
 {
 	return interval->time +
 		   ((((int64) interval->month * DAYS_PER_MONTH) + interval->day) * USECS_PER_DAY);
-}
-
-#define DAYS_PER_WEEK 7
-#define DAYS_PER_QUARTER 89
-#define YEARS_PER_DECADE 10
-#define YEARS_PER_CENTURY 100
-#define YEARS_PER_MILLENNIUM 1000
-
-/* Returns approximate period in microseconds */
-int64
-ts_date_trunc_interval_period_approx(text *units)
-{
-	int decode_type, val;
-	char *lowunits =
-		downcase_truncate_identifier(VARDATA_ANY(units), VARSIZE_ANY_EXHDR(units), false);
-
-	decode_type = DecodeUnits(0, lowunits, &val);
-
-	if (decode_type != UNITS)
-	{
-		return -1;
-	}
-
-	switch (val)
-	{
-		case DTK_WEEK:
-			return DAYS_PER_WEEK * USECS_PER_DAY;
-		case DTK_MILLENNIUM:
-			return YEARS_PER_MILLENNIUM * DAYS_PER_YEAR * USECS_PER_DAY;
-		case DTK_CENTURY:
-			return YEARS_PER_CENTURY * DAYS_PER_YEAR * USECS_PER_DAY;
-		case DTK_DECADE:
-			return YEARS_PER_DECADE * DAYS_PER_YEAR * USECS_PER_DAY;
-		case DTK_YEAR:
-			return 1 * DAYS_PER_YEAR * USECS_PER_DAY;
-		case DTK_QUARTER:
-			return DAYS_PER_QUARTER * USECS_PER_DAY;
-		case DTK_MONTH:
-			return DAYS_PER_MONTH * USECS_PER_DAY;
-		case DTK_DAY:
-			return USECS_PER_DAY;
-		case DTK_HOUR:
-			return USECS_PER_HOUR;
-		case DTK_MINUTE:
-			return USECS_PER_MINUTE;
-		case DTK_SECOND:
-			return USECS_PER_SEC;
-		case DTK_MILLISEC:
-			return USECS_PER_SEC / 1000;
-		case DTK_MICROSEC:
-			return 1;
-		default:
-			ereport(ERROR,
-					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-					 errmsg("timestamp units \"%s\" not supported", lowunits)));
-	}
-	return -1;
 }
 
 Oid
