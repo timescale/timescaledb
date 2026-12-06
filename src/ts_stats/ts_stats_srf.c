@@ -4,8 +4,8 @@
  * LICENSE-APACHE for a copy of the license.
  */
 
+#include "ts_stats_chunk.h"
 #include "ts_stats_defs.h"
-#include "ts_stats_segment.h"
 
 #include <postgres.h>
 #include <fmgr.h>
