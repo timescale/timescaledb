@@ -243,6 +243,15 @@ WHERE hypertable_name = 't_plain';
 
 ROLLBACK;
 
+-- unsupported partition column type gives the same error with chunk_interval, see #10986
+CREATE DOMAIN tstz_domain AS timestamptz;
+\set ON_ERROR_STOP 0
+CREATE TABLE t_domain(time tstz_domain NOT NULL, device text, value float) WITH (tsdb.hypertable,tsdb.partition_column='time');
+CREATE TABLE t_domain(time tstz_domain NOT NULL, device text, value float) WITH (tsdb.hypertable,tsdb.partition_column='time',tsdb.chunk_interval='1 day');
+CREATE TABLE t_text(time text NOT NULL, device text, value float) WITH (tsdb.hypertable,tsdb.partition_column='time',tsdb.chunk_interval='1 day');
+\set ON_ERROR_STOP 1
+DROP DOMAIN tstz_domain;
+
 -- Cleanup
 RESET timescaledb.default_chunk_time_interval;
 
