@@ -8,7 +8,6 @@ CREATE OR REPLACE FUNCTION @extschema@.add_job(
   config JSONB DEFAULT NULL,
   initial_start TIMESTAMPTZ DEFAULT NULL,
   scheduled BOOL DEFAULT true,
-  check_config REGPROC DEFAULT NULL,
   fixed_schedule BOOL DEFAULT TRUE,
   timezone TEXT DEFAULT NULL,
   job_name TEXT DEFAULT NULL
@@ -28,7 +27,6 @@ CREATE OR REPLACE FUNCTION @extschema@.alter_job(
     config JSONB = NULL,
     next_start TIMESTAMPTZ = NULL,
     if_exists BOOL = FALSE,
-    check_config REGPROC = NULL,
     fixed_schedule BOOL = NULL,
     initial_start TIMESTAMPTZ = NULL,
     timezone TEXT DEFAULT NULL,
@@ -36,7 +34,7 @@ CREATE OR REPLACE FUNCTION @extschema@.alter_job(
     config_merge JSONB = NULL
 )
 RETURNS TABLE (job_id INTEGER, schedule_interval INTERVAL, max_runtime INTERVAL, max_retries INTEGER, retry_period INTERVAL, scheduled BOOL, config JSONB,
-next_start TIMESTAMPTZ, check_config TEXT, fixed_schedule BOOL, initial_start TIMESTAMPTZ, timezone TEXT, application_name name)
+next_start TIMESTAMPTZ, fixed_schedule BOOL, initial_start TIMESTAMPTZ, timezone TEXT, application_name name)
 AS '@MODULE_PATHNAME@', 'ts_job_alter'
 LANGUAGE C VOLATILE;
 

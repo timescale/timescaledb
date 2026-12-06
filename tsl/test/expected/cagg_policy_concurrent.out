@@ -285,9 +285,9 @@ SELECT add_continuous_aggregate_policy('mat_m1', 2000::bigint, NULL, '12 h'::int
 /* Alter end offset but don't overlap */
 SELECT jsonb_set(:'config', '{end_offset}', '2000') AS config \gset
 SELECT * FROM alter_job(:job_id, config := :'config');
- job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                               config                               | next_start |                           check_config                           | fixed_schedule | initial_start | timezone |              application_name              
---------+-------------------+-------------+-------------+--------------+-----------+--------------------------------------------------------------------+------------+------------------------------------------------------------------+----------------+---------------+----------+--------------------------------------------
-   1022 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": 2000, "start_offset": null, "mat_hypertable_id": 2} | -infinity  | _timescaledb_functions.policy_refresh_continuous_aggregate_check | f              |               |          | Refresh Continuous Aggregate Policy [1022]
+ job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                               config                               | next_start | fixed_schedule | initial_start | timezone |              application_name              
+--------+-------------------+-------------+-------------+--------------+-----------+--------------------------------------------------------------------+------------+----------------+---------------+----------+--------------------------------------------
+   1022 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": 2000, "start_offset": null, "mat_hypertable_id": 2} | -infinity  | f              |               |          | Refresh Continuous Aggregate Policy [1022]
 
 \set ON_ERROR_STOP 0
 /* Alter end offset to overlap with another job*/
@@ -322,9 +322,9 @@ SELECT add_continuous_aggregate_policy('mat_m1', NULL, 3000::bigint, '12 h'::int
 /* Alter end offset to null but no overlap */
 SELECT jsonb_set(:'config', '{end_offset}', 'null') AS config \gset
 SELECT * FROM alter_job(:job_id, config := :'config');
- job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                               config                               | next_start |                           check_config                           | fixed_schedule | initial_start | timezone |              application_name              
---------+-------------------+-------------+-------------+--------------+-----------+--------------------------------------------------------------------+------------+------------------------------------------------------------------+----------------+---------------+----------+--------------------------------------------
-   1024 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": null, "start_offset": 2000, "mat_hypertable_id": 2} | -infinity  | _timescaledb_functions.policy_refresh_continuous_aggregate_check | f              |               |          | Refresh Continuous Aggregate Policy [1024]
+ job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                               config                               | next_start | fixed_schedule | initial_start | timezone |              application_name              
+--------+-------------------+-------------+-------------+--------------+-----------+--------------------------------------------------------------------+------------+----------------+---------------+----------+--------------------------------------------
+   1024 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": null, "start_offset": 2000, "mat_hypertable_id": 2} | -infinity  | f              |               |          | Refresh Continuous Aggregate Policy [1024]
 
 SELECT remove_continuous_aggregate_policy('mat_m1');
  remove_continuous_aggregate_policy 
@@ -736,9 +736,9 @@ SELECT add_continuous_aggregate_policy('mat_m1', '2 weeks'::interval, NULL, '12 
 /* Alter end offset but don't overlap */
 SELECT jsonb_set(:'config', '{end_offset}', '"30 days"') AS config \gset
 SELECT * FROM alter_job(:job_id, config := :'config');
- job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                                 config                                  | next_start |                           check_config                           | fixed_schedule | initial_start | timezone |              application_name              
---------+-------------------+-------------+-------------+--------------+-----------+-------------------------------------------------------------------------+------------+------------------------------------------------------------------+----------------+---------------+----------+--------------------------------------------
-   1060 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": "30 days", "start_offset": null, "mat_hypertable_id": 5} | -infinity  | _timescaledb_functions.policy_refresh_continuous_aggregate_check | f              |               |          | Refresh Continuous Aggregate Policy [1060]
+ job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                                 config                                  | next_start | fixed_schedule | initial_start | timezone |              application_name              
+--------+-------------------+-------------+-------------+--------------+-----------+-------------------------------------------------------------------------+------------+----------------+---------------+----------+--------------------------------------------
+   1060 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": "30 days", "start_offset": null, "mat_hypertable_id": 5} | -infinity  | f              |               |          | Refresh Continuous Aggregate Policy [1060]
 
 \set ON_ERROR_STOP 0
 /* Alter end offset to overlap with another job*/
@@ -773,9 +773,9 @@ SELECT add_continuous_aggregate_policy('mat_m1', NULL, '2 months'::interval, '12
 /* Alter end offset to null but no overlap */
 SELECT jsonb_set(:'config', '{end_offset}', 'null') AS config \gset
 SELECT * FROM alter_job(:job_id, config := :'config');
- job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                                  config                                   | next_start |                           check_config                           | fixed_schedule | initial_start | timezone |              application_name              
---------+-------------------+-------------+-------------+--------------+-----------+---------------------------------------------------------------------------+------------+------------------------------------------------------------------+----------------+---------------+----------+--------------------------------------------
-   1062 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": null, "start_offset": "@ 14 days", "mat_hypertable_id": 5} | -infinity  | _timescaledb_functions.policy_refresh_continuous_aggregate_check | f              |               |          | Refresh Continuous Aggregate Policy [1062]
+ job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                                  config                                   | next_start | fixed_schedule | initial_start | timezone |              application_name              
+--------+-------------------+-------------+-------------+--------------+-----------+---------------------------------------------------------------------------+------------+----------------+---------------+----------+--------------------------------------------
+   1062 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": null, "start_offset": "@ 14 days", "mat_hypertable_id": 5} | -infinity  | f              |               |          | Refresh Continuous Aggregate Policy [1062]
 
 SELECT remove_continuous_aggregate_policy('mat_m1');
  remove_continuous_aggregate_policy 
@@ -1173,9 +1173,9 @@ SELECT add_continuous_aggregate_policy('mat_m1', '2 weeks'::interval, NULL, '12 
 /* Alter end offset but don't overlap */
 SELECT jsonb_set(:'config', '{end_offset}', '"30 days"') AS config \gset
 SELECT * FROM alter_job(:job_id, config := :'config');
- job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                                 config                                  | next_start |                           check_config                           | fixed_schedule | initial_start | timezone |              application_name              
---------+-------------------+-------------+-------------+--------------+-----------+-------------------------------------------------------------------------+------------+------------------------------------------------------------------+----------------+---------------+----------+--------------------------------------------
-   1098 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": "30 days", "start_offset": null, "mat_hypertable_id": 8} | -infinity  | _timescaledb_functions.policy_refresh_continuous_aggregate_check | f              |               |          | Refresh Continuous Aggregate Policy [1098]
+ job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                                 config                                  | next_start | fixed_schedule | initial_start | timezone |              application_name              
+--------+-------------------+-------------+-------------+--------------+-----------+-------------------------------------------------------------------------+------------+----------------+---------------+----------+--------------------------------------------
+   1098 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": "30 days", "start_offset": null, "mat_hypertable_id": 8} | -infinity  | f              |               |          | Refresh Continuous Aggregate Policy [1098]
 
 \set ON_ERROR_STOP 0
 /* Alter end offset to overlap with another job*/
@@ -1210,9 +1210,9 @@ SELECT add_continuous_aggregate_policy('mat_m1', NULL, '2 months'::interval, '12
 /* Alter end offset to null but no overlap */
 SELECT jsonb_set(:'config', '{end_offset}', 'null') AS config \gset
 SELECT * FROM alter_job(:job_id, config := :'config');
- job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                                  config                                   | next_start |                           check_config                           | fixed_schedule | initial_start | timezone |              application_name              
---------+-------------------+-------------+-------------+--------------+-----------+---------------------------------------------------------------------------+------------+------------------------------------------------------------------+----------------+---------------+----------+--------------------------------------------
-   1100 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": null, "start_offset": "@ 14 days", "mat_hypertable_id": 8} | -infinity  | _timescaledb_functions.policy_refresh_continuous_aggregate_check | f              |               |          | Refresh Continuous Aggregate Policy [1100]
+ job_id | schedule_interval | max_runtime | max_retries | retry_period | scheduled |                                  config                                   | next_start | fixed_schedule | initial_start | timezone |              application_name              
+--------+-------------------+-------------+-------------+--------------+-----------+---------------------------------------------------------------------------+------------+----------------+---------------+----------+--------------------------------------------
+   1100 | @ 12 hours        | @ 0         |          -1 | @ 12 hours   | t         | {"end_offset": null, "start_offset": "@ 14 days", "mat_hypertable_id": 8} | -infinity  | f              |               |          | Refresh Continuous Aggregate Policy [1100]
 
 SELECT remove_continuous_aggregate_policy('mat_m1');
  remove_continuous_aggregate_policy 
@@ -1297,9 +1297,9 @@ WITH NO DATA;
 SELECT add_continuous_aggregate_policy('mat_m1_rollup', NULL, '30 days'::interval, '12 h'::interval) AS "JOB_ID" \gset
 -- alter_job should not be blocked
 SELECT alter_job(:JOB_ID, next_start => '2000-01-01'::timestamptz);
-                                                                                                                                     alter_job                                                                                                                                     
------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- (1105,"@ 12 hours","@ 0",-1,"@ 12 hours",t,"{""end_offset"": ""@ 30 days"", ""start_offset"": null, ""mat_hypertable_id"": 11}","Sat Jan 01 00:00:00 2000 PST",_timescaledb_functions.policy_refresh_continuous_aggregate_check,f,,,"Refresh Continuous Aggregate Policy [1105]")
+                                                                                                    alter_job                                                                                                     
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ (1105,"@ 12 hours","@ 0",-1,"@ 12 hours",t,"{""end_offset"": ""@ 30 days"", ""start_offset"": null, ""mat_hypertable_id"": 11}","Sat Jan 01 00:00:00 2000 PST",f,,,"Refresh Continuous Aggregate Policy [1105]")
 
 -- Multiple non-overlapping policies on the same hierarchical cagg are allowed
 SELECT add_continuous_aggregate_policy('mat_m1_rollup', '29 days'::interval, NULL, '12 h'::interval) AS "JOB_ID_HIER2" \gset
@@ -1327,9 +1327,9 @@ NOTICE:  continuous aggregate refresh policy already exists for "mat_m1_rollup",
 -- different hierarchical caggs should be allowed to have their own policies
 SELECT add_continuous_aggregate_policy('mat_m1_rollup2', NULL, '30 days'::interval, '12 h'::interval) AS "JOB_ID2" \gset
 SELECT alter_job(:JOB_ID2, next_start => '2000-01-01'::timestamptz);
-                                                                                                                                     alter_job                                                                                                                                     
------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- (1107,"@ 12 hours","@ 0",-1,"@ 12 hours",t,"{""end_offset"": ""@ 30 days"", ""start_offset"": null, ""mat_hypertable_id"": 12}","Sat Jan 01 00:00:00 2000 PST",_timescaledb_functions.policy_refresh_continuous_aggregate_check,f,,,"Refresh Continuous Aggregate Policy [1107]")
+                                                                                                    alter_job                                                                                                     
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ (1107,"@ 12 hours","@ 0",-1,"@ 12 hours",t,"{""end_offset"": ""@ 30 days"", ""start_offset"": null, ""mat_hypertable_id"": 12}","Sat Jan 01 00:00:00 2000 PST",f,,,"Refresh Continuous Aggregate Policy [1107]")
 
 TRUNCATE mat_m1;
 TRUNCATE mat_m1_rollup;

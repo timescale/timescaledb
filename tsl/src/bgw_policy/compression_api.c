@@ -135,23 +135,6 @@ validate_compress_after_type(const Dimension *dim, Oid partitioning_type, Oid co
 	}
 }
 
-Datum
-policy_compression_check(PG_FUNCTION_ARGS)
-{
-	PolicyCompressionData policy_data;
-
-	if (PG_ARGISNULL(0))
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED), errmsg("config must not be NULL")));
-	}
-
-	policy_compression_read_and_validate_config(PG_GETARG_JSONB_P(0), &policy_data);
-	ts_cache_release(&policy_data.hcache);
-
-	PG_RETURN_VOID();
-}
-
 /* compression policies are added to hypertables or continuous aggregates */
 Datum
 policy_compression_add_internal(Oid user_rel_oid, Datum compress_after_datum,
@@ -162,7 +145,7 @@ policy_compression_add_internal(Oid user_rel_oid, Datum compress_after_datum,
 								const char *timezone)
 {
 	NameData application_name;
-	NameData proc_name, proc_schema, check_schema, check_name, owner;
+	NameData proc_name, proc_schema, owner;
 	int32 job_id;
 	Hypertable *hypertable;
 	Cache *hcache;
@@ -293,8 +276,6 @@ policy_compression_add_internal(Oid user_rel_oid, Datum compress_after_datum,
 	namestrcpy(&application_name, "Columnstore Policy");
 	namestrcpy(&proc_name, POLICY_COMPRESSION_PROC_NAME);
 	namestrcpy(&proc_schema, FUNCTIONS_SCHEMA_NAME);
-	namestrcpy(&check_name, POLICY_COMPRESSION_CHECK_NAME);
-	namestrcpy(&check_schema, FUNCTIONS_SCHEMA_NAME);
 	namestrcpy(&owner, GetUserNameFromId(owner_id, false));
 
 	JsonbInState parse_state = { 0 };
@@ -353,8 +334,6 @@ policy_compression_add_internal(Oid user_rel_oid, Datum compress_after_datum,
 										DEFAULT_RETRY_PERIOD,
 										&proc_schema,
 										&proc_name,
-										&check_schema,
-										&check_name,
 										owner_id,
 										true,
 										fixed_schedule,
