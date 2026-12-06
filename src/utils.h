@@ -106,11 +106,6 @@ extern TSDLLEXPORT char *ts_datum_to_string(Datum value, Oid type);
 extern TSDLLEXPORT char *ts_internal_to_time_string(int64 value, Oid type);
 
 /*
- * Return the period in microseconds of the first argument to date_trunc.
- * This is approximate -- to be used for planning;
- */
-extern int64 ts_date_trunc_interval_period_approx(text *units);
-/*
  * Return the interval period in microseconds.
  * This is approximate -- to be used for planning;
  */
