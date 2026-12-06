@@ -3027,6 +3027,19 @@ process_rename(ProcessUtilityArgs *args)
 	if (NULL != stmt->relation)
 	{
 		relid = RangeVarGetRelid(stmt->relation, NoLock, true);
+
+		/* Lock before checking so the checks see the committed catalog state */
+		if (OidIsValid(relid) &&
+			(stmt->renameType == OBJECT_COLUMN || stmt->renameType == OBJECT_ATTRIBUTE) &&
+			object_ownercheck(RelationRelationId, relid, GetUserId()))
+		{
+			relid = RangeVarGetRelidExtended(stmt->relation,
+											 AccessExclusiveLock,
+											 RVR_MISSING_OK,
+											 RangeVarCallbackOwnsRelation,
+											 NULL);
+		}
+
 		if (!OidIsValid(relid))
 		{
 			return DDL_CONTINUE;
@@ -5115,7 +5128,14 @@ static DDLResult
 process_altertable_start_table(ProcessUtilityArgs *args)
 {
 	AlterTableStmt *stmt = (AlterTableStmt *) args->parsetree;
-	Oid reloid = AlterTableLookupRelation(stmt, NoLock);
+	/*
+	 * Lock before checking so the checks see the committed catalog state.
+	 * Weaker locks are skipped since later code could need to upgrade them.
+	 */
+	LOCKMODE lockmode = AlterTableGetLockLevel(stmt->cmds);
+	Oid reloid =
+		AlterTableLookupRelation(stmt,
+								 lockmode == AccessExclusiveLock ? AccessExclusiveLock : NoLock);
 	Cache *hcache;
 	Hypertable *ht;
 	ListCell *lc;
