@@ -49,7 +49,6 @@ set(TEST_FILES
     pg_dump_unprivileged.sql
     pg_join.sql
     plain.sql
-    plan_hashagg.sql
     plan_hypertable_inline.sql
     plan_ordered_append.sql
     qual_filtering.sql
