@@ -289,3 +289,10 @@ ROLLBACK;
 DROP EVENT TRIGGER t_nested_start;
 DROP FUNCTION t_nested_start();
 \c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+
+-- expression partition keys are rejected
+\set ON_ERROR_STOP 0
+CREATE TABLE t_part_expr(time timestamptz NOT NULL, value int) PARTITION BY RANGE ((value + 1)) WITH (tsdb.hypertable);
+CREATE TEMP TABLE t_part_func(time timestamptz NOT NULL, value int) PARTITION BY RANGE (abs(value)) WITH (tsdb.hypertable);
+CREATE TABLE t_part_list_expr(time timestamptz NOT NULL, value int) PARTITION BY LIST ((value + 1)) WITH (tsdb.hypertable);
+\set ON_ERROR_STOP 1

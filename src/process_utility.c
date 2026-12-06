@@ -4642,6 +4642,13 @@ process_create_table_end(Node *parsetree)
 		if (stmt->partspec != NULL)
 		{
 			time_column = ((PartitionElem *) linitial(stmt->partspec->partParams))->name;
+			if (time_column == NULL)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("cannot use an expression as partitioning column for hypertables"),
+						 errhint("Use a plain column in PARTITION BY.")));
+			}
 		}
 		else if (create_table_info.with_clauses[CreateTableFlagTimeColumn].is_default)
 		{
