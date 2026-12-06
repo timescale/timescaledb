@@ -3377,6 +3377,7 @@ ExecMergeMatched(ModifyTableContext *context, ResultRelInfo *resultRelInfo, Item
 	ListCell *l;
 #if PG17_GE
 	List *actionStates;
+	bool epq_rechecked = false;
 #endif
 
 	TupleTableSlot *rslot = NULL;
@@ -3431,7 +3432,14 @@ lmerge_matched:;
 										   resultRelInfo->ri_oldTupleSlot))
 		elog(ERROR, "failed to fetch the target tuple");
 #if PG17_GE
-	if (ExecQual(resultRelInfo->ri_MergeJoinCondition, econtext))
+	bool joined = ExecQual(resultRelInfo->ri_MergeJoinCondition, econtext);
+
+	/* A row that stopped matching after a concurrent update is not matched */
+	if (epq_rechecked && !joined)
+		*matched = false;
+	epq_rechecked = false;
+
+	if (*matched && joined)
 		actionStates = resultRelInfo->ri_MergeActions[MERGE_WHEN_MATCHED];
 	else
 		actionStates = resultRelInfo->ri_MergeActions[MERGE_WHEN_NOT_MATCHED_BY_SOURCE];
@@ -3720,25 +3728,45 @@ lmerge_matched:;
 				switch (result)
 				{
 					case TM_Ok:
-						// TODO: update this to match PG17
-						epqslot = EvalPlanQual(epqstate,
-											   resultRelationDesc,
-											   resultRelInfo->ri_RangeTableIndex,
-											   inputslot);
+					{
+						bool was_matched = true;
+#if PG17_GE
+						/* NOT MATCHED BY SOURCE actions rerun without rechecking the join */
+						was_matched = relaction->mas_action->matchKind == MERGE_WHEN_MATCHED;
+#endif
+						if (was_matched)
+						{
+							epqslot = EvalPlanQual(epqstate,
+												   resultRelationDesc,
+												   resultRelInfo->ri_RangeTableIndex,
+												   inputslot);
 
-						/*
-						 * If we got no tuple, or the tuple
-						 * we get has a NULL ctid, go back to
-						 * caller: this one is not a MATCHED
-						 * tuple anymore, so they can retry
-						 * with NOT MATCHED actions.
-						 */
-						if (TupIsNull(epqslot))
-							return NULL;
+							/*
+							 * If we got no tuple, or the tuple
+							 * we get has a NULL ctid, go back to
+							 * caller: this one is not a MATCHED
+							 * tuple anymore, so they can retry
+							 * with NOT MATCHED actions.
+							 */
+							if (TupIsNull(epqslot))
+								return NULL;
 
-						(void) ExecGetJunkAttribute(epqslot, resultRelInfo->ri_RowIdAttNo, &isNull);
-						if (isNull)
-							return NULL;
+							/*
+							 * A NULL ctid means the join no longer matches. On
+							 * PG17+ loop back to run the NOT MATCHED BY SOURCE
+							 * actions on the new row version first.
+							 */
+							(void) ExecGetJunkAttribute(epqslot,
+														resultRelInfo->ri_RowIdAttNo,
+														&isNull);
+							if (isNull)
+							{
+								*matched = false;
+#if PG17_LT
+								return NULL;
+#endif
+							}
+						}
 
 						/*
 						 * When a tuple was updated and
@@ -3758,12 +3786,9 @@ lmerge_matched:;
 											"partition due to concurrent update")));
 
 						/*
-						 * A non-NULL ctid means that we are
-						 * still dealing with MATCHED case.
-						 * Restart the loop so that we apply
-						 * all the MATCHED rules again, to
-						 * ensure that the first qualifying
-						 * WHEN MATCHED action is executed.
+						 * Restart the loop on the new row
+						 * version so that the first
+						 * qualifying action is executed.
 						 *
 						 * Update tupleid to that of the new
 						 * tuple, for the refetch we do at
@@ -3771,7 +3796,11 @@ lmerge_matched:;
 						 */
 						Ensure(tupleid != NULL, "matched tupleid during merge cannot be null");
 						ItemPointerCopy(&context->tmfd.ctid, tupleid);
+#if PG17_GE
+						epq_rechecked = was_matched;
+#endif
 						goto lmerge_matched;
+					}
 
 					case TM_Deleted:
 

@@ -34,6 +34,7 @@ step "s1_update"	{ UPDATE hyper SET val = val + 1 WHERE id = 'a' AND ts = '2026-
 step "s1_update_pk"	{ UPDATE hyper_pk SET val = val + 1 WHERE id = 'a' AND ts = '2026-10-27 08:53:48' RETURNING *; }
 step "s1_update_val"	{ UPDATE hyper SET val = 10 WHERE id = 'a' RETURNING *; }
 step "s1_delete"	{ DELETE FROM hyper WHERE id = 'a' RETURNING *; }
+step "s1_update_id"	{ UPDATE hyper SET id = 'z' WHERE id = 'a' RETURNING *; }
 step "s1_commit"	{ COMMIT; }
 
 session "s2"
@@ -78,3 +79,6 @@ permutation "s1_begin" "s1_delete" "s2_update" "s1_commit" "s3_select"
 # Waiting MERGE must insert into the right chunk when the matched row is deleted
 permutation "s1_begin" "s1_delete" "s2_merge" "s1_commit" "s3_select" "s3_select_days"
 permutation "s1_begin" "s1_delete" "s2_merge_two" "s1_commit" "s3_select" "s3_select_days"
+
+# Waiting MERGE must run NOT MATCHED actions when the matched row no longer joins
+permutation "s1_begin" "s1_update_id" "s2_merge" "s1_commit" "s3_select" "s3_select_days"

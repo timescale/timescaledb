@@ -11,6 +11,10 @@ set(TEST_FILES
     serializable_insert.spec
     truncate_permissions.spec)
 
+if((${PG_VERSION_MAJOR} GREATER_EQUAL "17"))
+  list(APPEND TEST_FILES read_committed_merge.spec)
+endif()
+
 file(REMOVE ${ISOLATION_TEST_SCHEDULE})
 
 set(TEST_TEMPLATES)
