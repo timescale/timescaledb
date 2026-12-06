@@ -20,6 +20,7 @@
 #include <catalog/pg_inherits.h>
 #include <catalog/pg_namespace.h>
 #include <catalog/pg_operator.h>
+#include <catalog/pg_proc.h>
 #include <catalog/pg_type.h>
 #include <commands/event_trigger.h>
 #include <commands/tablecmds.h>
@@ -1055,6 +1056,15 @@ ts_get_integer_now_func(const Dimension *open_dim, bool fail_if_not_found)
 	List *name = list_make2(makeString((char *) NameStr(open_dim->fd.integer_now_func_schema)),
 							makeString((char *) NameStr(open_dim->fd.integer_now_func)));
 	now_func = LookupFuncName(name, 0, argtypes, false);
+
+	if (get_func_prokind(now_func) != PROKIND_FUNCTION || get_func_retset(now_func))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_FUNCTION),
+				 (errmsg("invalid integer_now function"),
+				  errhint("integer_now function must be a plain function that does not return a "
+						  "set"))));
+	}
 
 	if (get_func_rettype(now_func) != rettype)
 	{
