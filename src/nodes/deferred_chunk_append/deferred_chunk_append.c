@@ -27,9 +27,11 @@
 #include <nodes/bitmapset.h>
 #include <nodes/extensible.h>
 #include <nodes/nodeFuncs.h>
+#include <optimizer/appendinfo.h>
 #include <optimizer/cost.h>
 #include <optimizer/optimizer.h>
 #include <optimizer/pathnode.h>
+#include <parser/analyze.h>
 #include <parser/parse_relation.h>
 #include <parser/parsetree.h>
 #include <rewrite/rewriteManip.h>
@@ -853,11 +855,11 @@ deferred_chunk_append_begin(CustomScanState *node, EState *estate, int eflags)
  * Build the per-chunk query.
  */
 static char *
-deferred_chunk_append_chunk_sql(DeferredChunkAppendState *state, Oid reloid)
+deferred_chunk_append_chunk_sql(DeferredChunkAppendState *state, Oid ht_relid)
 {
 	TupleDesc desc = RelationGetDescr(state->css.ss.ss_currentRelation);
-	char *qualified = quote_qualified_identifier(get_namespace_name(get_rel_namespace(reloid)),
-												 get_rel_name(reloid));
+	char *qualified = quote_qualified_identifier(get_namespace_name(get_rel_namespace(ht_relid)),
+												 get_rel_name(ht_relid));
 	StringInfoData sql;
 
 	initStringInfo(&sql);
@@ -1022,6 +1024,114 @@ next_chunk_reloid(DeferredChunkAppendState *state)
 }
 
 /*
+ * Analyze the per-chunk query and retarget it from the hypertable to the chunk.
+ *
+ * The SQL names the hypertable because naming the chunk would check USAGE on
+ * the chunk schema. Inheritance children do not require independent table or
+ * schema permissions: the outer statement checks permissions on the hypertable,
+ * so drop the inner permission information just like inheritance expansion does
+ * for child RTEs.
+ */
+static Bitmapset *
+deferred_chunk_append_translate_attnums(Bitmapset *attnums, AppendRelInfo *appinfo)
+{
+	Bitmapset *result = NULL;
+	int col = -1;
+
+	while ((col = bms_next_member(attnums, col)) >= 0)
+	{
+		AttrNumber attno = col + FirstLowInvalidHeapAttributeNumber;
+		AttrNumber child_attno = attno;
+
+		if (attno > 0)
+		{
+			Node *translation = list_nth(appinfo->translated_vars, attno - 1);
+			Assert(translation != NULL && IsA(translation, Var));
+			child_attno = ((Var *) translation)->varattno;
+		}
+		result = bms_add_member(result, child_attno - FirstLowInvalidHeapAttributeNumber);
+	}
+	return result;
+}
+
+static Query *
+deferred_chunk_append_analyze_chunk_query(const char *sql, Relation ht_rel, Relation chunk_rel)
+{
+	List *parsetree = pg_parse_query(sql);
+	RawStmt *raw = linitial_node(RawStmt, parsetree);
+	Query *query = parse_analyze_fixedparams(raw, sql, NULL, 0, NULL);
+	Index rtindex = 1;
+	RangeTblEntry *rte;
+	AppendRelInfo *appinfo;
+	AppendRelInfo **appinfos;
+
+	Assert(list_length(query->rtable) == 1);
+	rte = rt_fetch(rtindex, query->rtable);
+	Assert(rte->rtekind == RTE_RELATION && rte->relid == RelationGetRelid(ht_rel));
+
+	appinfo = make_append_rel_info(ht_rel, chunk_rel, rtindex, rtindex);
+	appinfos = &appinfo;
+	query->targetList =
+		(List *) adjust_appendrel_attrs(NULL, (Node *) query->targetList, 1, appinfos);
+	query->jointree->quals =
+		(Node *) adjust_appendrel_attrs(NULL, query->jointree->quals, 1, appinfos);
+
+	/*
+	 * The planner requires a permission info entry for a baserel. Keep it
+	 * consistent while planning; it is removed from the finished plan before
+	 * execution.
+	 */
+	RTEPermissionInfo *perminfo = getRTEPermissionInfo(query->rteperminfos, rte);
+	perminfo->relid = RelationGetRelid(chunk_rel);
+	perminfo->selectedCols =
+		deferred_chunk_append_translate_attnums(perminfo->selectedCols, appinfo);
+	rte->relid = RelationGetRelid(chunk_rel);
+	rte->relkind = chunk_rel->rd_rel->relkind;
+	/*
+	 * Keep inh set so PostgreSQL expands the chunk as its own inheritance
+	 * child. That gives the scanned relation the same shape and compression
+	 * handling as the direct per-chunk queries this node used before.
+	 */
+	rte->securityQuals = NIL;
+
+	/*
+	 * Do not rewrite the retargeted query. Rewriting happens before inheritance
+	 * expansion for a regular hypertable query, so rules or row-security policies
+	 * attached directly to a chunk must not fire here.
+	 */
+	return query;
+}
+
+/*
+ * Remove the chunk scan's permission check from the finished plan. The planner
+ * requires permission information for a baserel, but execution must follow
+ * inheritance semantics where only the hypertable's permissions are checked.
+ */
+static void
+deferred_chunk_append_remove_chunk_perminfo(PlannedStmt *plan, Oid chunk_relid)
+{
+	RangeTblEntry *scan_rte = rt_fetch(1, plan->rtable);
+	Index scan_perminfoindex;
+	ListCell *lc;
+
+	Assert(scan_rte->relid == chunk_relid);
+	scan_perminfoindex = scan_rte->perminfoindex;
+	Assert(scan_perminfoindex > 0);
+
+	plan->permInfos = list_delete_nth_cell(plan->permInfos, scan_perminfoindex - 1);
+	scan_rte->perminfoindex = 0;
+
+	foreach (lc, plan->rtable)
+	{
+		RangeTblEntry *rte = lfirst_node(RangeTblEntry, lc);
+		if (rte->perminfoindex > scan_perminfoindex)
+		{
+			rte->perminfoindex--;
+		}
+	}
+}
+
+/*
  * Start an executor for the next chunk's per-chunk query. Returns false when
  * there are no more chunks.
  */
@@ -1029,6 +1139,8 @@ static bool
 open_next_chunk(DeferredChunkAppendState *state)
 {
 	EState *estate = state->css.ss.ps.state;
+	Relation ht_rel = state->css.ss.ss_currentRelation;
+	Relation chunk_rel;
 	Oid reloid;
 
 	/*
@@ -1045,30 +1157,28 @@ open_next_chunk(DeferredChunkAppendState *state)
 		{
 			return false;
 		}
-		Relation rel = try_table_open(reloid, AccessShareLock);
-		if (rel != NULL)
+		chunk_rel = try_table_open(reloid, AccessShareLock);
+		if (chunk_rel != NULL)
 		{
-			table_close(rel, NoLock);
 			break;
 		}
 	}
 	state->chunks_scanned++;
 
-	char *sql = deferred_chunk_append_chunk_sql(state, reloid);
+	char *sql = deferred_chunk_append_chunk_sql(state, RelationGetRelid(ht_rel));
 
 	/* Reparse under the same settings used to deparse the quals. */
 	int save_nestlevel = NewGUCNestLevel();
 	RestrictSearchPath();
 	dca_set_literal_gucs();
-	List *parsetree = pg_parse_query(sql);
-	RawStmt *raw = linitial_node(RawStmt, parsetree);
-	List *querytree = pg_analyze_and_rewrite_fixedparams(raw, sql, NULL, 0, NULL);
-	Query *query = linitial_node(Query, querytree);
+	Query *query = deferred_chunk_append_analyze_chunk_query(sql, ht_rel, chunk_rel);
 	AtEOXact_GUC(false, save_nestlevel);
+	table_close(chunk_rel, NoLock);
 
 	/* Plan under the caller's search_path so function bodies resolve as usual. */
 	PlannedStmt *plan =
 		pg_plan_query_compat(query, sql, CURSOR_OPT_FAST_PLAN | CURSOR_OPT_NO_SCROLL, NULL, NULL);
+	deferred_chunk_append_remove_chunk_perminfo(plan, reloid);
 
 	/* Use QueryDesc directly so we can control es_instrument. Allocate it in the
 	 * query context so it outlives the chunk. */
