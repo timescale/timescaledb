@@ -100,24 +100,6 @@ ts_partition_cache_insert_chunk(const Hypertable *ht, Oid chunk_relid)
 }
 
 /*
- * Get a partition cache entry by hypertable relid.
- */
-PartChunkCacheEntry *
-ts_partition_cache_get_by_hypertable(Oid ht_relid)
-{
-	PartChunkCacheEntry *entry;
-
-	if (PartChunkCache == NULL)
-	{
-		return NULL;
-	}
-
-	entry = (PartChunkCacheEntry *) hash_search(PartChunkCache, &ht_relid, HASH_FIND, NULL);
-
-	return entry;
-}
-
-/*
  * Destroy the partition chunk cache.
  */
 void

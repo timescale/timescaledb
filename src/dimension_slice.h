@@ -92,9 +92,7 @@ extern TSDLLEXPORT List *ts_dimension_slice_get_chunkids_to_compress(
 extern DimensionSlice *ts_dimension_slice_from_tuple(TupleInfo *ti);
 extern TSDLLEXPORT ScanIterator ts_dimension_slice_scan_iterator_create(const ScanTupLock *tuplock,
 																		MemoryContext result_mcxt);
-extern void ts_dimension_slice_scan_iterator_set_slice_id(ScanIterator *it, int32 slice_id);
 extern void ts_dimension_slice_scan_iterator_set_chunk_id(ScanIterator *it, int32 chunk_id);
-extern DimensionSlice *ts_dimension_slice_scan_iterator_get_by_id(ScanIterator *it, int32 slice_id);
 
 extern TSDLLEXPORT int
 ts_dimension_slice_scan_iterator_set_range(ScanIterator *it, int32 dimension_id,

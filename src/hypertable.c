@@ -777,29 +777,6 @@ ts_hypertable_delete_by_id(int32 hypertable_id, Oid relid)
 										  NULL);
 }
 
-void
-ts_hypertable_drop(Hypertable *hypertable, DropBehavior behavior)
-{
-	/* The actual table might have been deleted already, but we still need to
-	 * clean up the catalog entry. */
-	if (OidIsValid(hypertable->main_table_relid))
-	{
-		ObjectAddress hypertable_addr = (ObjectAddress){
-			.classId = RelationRelationId,
-			.objectId = hypertable->main_table_relid,
-		};
-
-		/* Drop the postgres table */
-		ts_compression_settings_delete(hypertable->main_table_relid);
-		performDeletion(&hypertable_addr, behavior, 0);
-	}
-
-	/* Clean up catalog */
-	ts_hypertable_delete_by_name(NameStr(hypertable->fd.schema_name),
-								 NameStr(hypertable->fd.table_name),
-								 hypertable->main_table_relid);
-}
-
 static ScanTupleResult
 reset_associated_tuple_found(TupleInfo *ti, void *data)
 {

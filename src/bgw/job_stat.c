@@ -850,16 +850,6 @@ ts_bgw_job_stat_upsert_next_start(int32 bgw_job_id, TimestampTz next_start)
 	table_close(rel, NoLock);
 }
 
-bool
-ts_bgw_job_stat_should_execute(BgwJobStat *jobstat, BgwJob *job)
-{
-	/*
-	 * Stub to allow the system to disable jobs based on the number of crashes
-	 * or failures.
-	 */
-	return true;
-}
-
 TimestampTz
 ts_bgw_job_stat_next_start(BgwJobStat *jobstat, BgwJob *job)
 {

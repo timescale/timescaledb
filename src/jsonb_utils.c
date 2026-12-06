@@ -318,27 +318,6 @@ ts_jsonb_get_interval_field(const Jsonb *json, const char *key)
 	return DatumGetIntervalP(interval_datum);
 }
 
-bool
-ts_jsonb_equal(const Jsonb *left, const Jsonb *right)
-{
-	/* Quick exit if both are NULL or point to same thing. */
-	if (left == right)
-	{
-		return true;
-	}
-
-	if (left == NULL || right == NULL)
-	{
-		return false;
-	}
-
-	Assert(left != NULL && right != NULL);
-
-	Datum result = DirectFunctionCall2(jsonb_eq, PointerGetDatum(left), PointerGetDatum(right));
-
-	return DatumGetBool(result);
-}
-
 /*
  * searches for any occurrences of a matching key value pair. compatible with nested and
  * array jsonbs

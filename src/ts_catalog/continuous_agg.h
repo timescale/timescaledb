@@ -191,4 +191,3 @@ extern TSDLLEXPORT int64
 ts_continuous_agg_fixed_bucket_width(const ContinuousAggBucketFunction *bucket_function);
 extern TSDLLEXPORT int64
 ts_continuous_agg_bucket_width(const ContinuousAggBucketFunction *bucket_function);
-extern TSDLLEXPORT void ts_get_invalidation_replication_slot_name(char *slotname, Size szslot);
