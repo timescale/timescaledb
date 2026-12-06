@@ -691,3 +691,34 @@ SELECT * FROM alter_dim_type ORDER BY time;
 
 DROP TABLE alter_dim_type;
 DROP DOMAIN public.uuid;
+-- dimension type is updated when search_path changes during the type change
+CREATE TABLE "customSchema".sp_dim(time int NOT NULL, value int);
+SELECT table_name FROM create_hypertable('"customSchema".sp_dim', 'time', chunk_time_interval => 10);
+ table_name 
+------------
+ sp_dim
+
+INSERT INTO "customSchema".sp_dim VALUES (1, 1);
+CREATE FUNCTION "customSchema".reset_path(int) RETURNS bigint LANGUAGE plpgsql IMMUTABLE AS
+$$ BEGIN PERFORM pg_catalog.set_config('search_path', 'pg_catalog', false); RETURN $1; END $$;
+SET search_path = "customSchema", public;
+ALTER TABLE sp_dim ALTER COLUMN time TYPE bigint USING "customSchema".reset_path(time);
+RESET search_path;
+SELECT d.column_type::regtype, a.atttypid::regtype
+FROM _timescaledb_catalog.dimension d
+JOIN _timescaledb_catalog.hypertable h ON h.id = d.hypertable_id
+JOIN pg_attribute a ON a.attrelid = '"customSchema".sp_dim'::regclass AND a.attname = d.column_name
+WHERE h.table_name = 'sp_dim';
+ column_type | atttypid 
+-------------+----------
+ bigint      | bigint
+
+INSERT INTO "customSchema".sp_dim VALUES (25, 2);
+SELECT * FROM "customSchema".sp_dim ORDER BY time;
+ time | value 
+------+-------
+    1 |     1
+   25 |     2
+
+DROP TABLE "customSchema".sp_dim;
+DROP FUNCTION "customSchema".reset_path(int);

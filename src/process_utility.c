@@ -4900,10 +4900,19 @@ static void
 process_altertable_end_index(Node *parsetree, CollectedCommand *cmd)
 {
 	AlterTableStmt *stmt = (AlterTableStmt *) parsetree;
-	Oid indexrelid = AlterTableLookupRelation(stmt, NoLock);
-	Oid tablerelid = IndexGetRelation(indexrelid, false);
+	Oid indexrelid;
+	Oid tablerelid;
 	Cache *hcache;
 	Hypertable *ht;
+
+	/* Use the index PostgreSQL altered, the name may resolve differently now */
+	if (cmd->type != SCT_AlterTable || !OidIsValid(cmd->d.alterTable.objectId))
+	{
+		return;
+	}
+
+	indexrelid = cmd->d.alterTable.objectId;
+	tablerelid = IndexGetRelation(indexrelid, true);
 
 	if (!OidIsValid(tablerelid))
 	{
@@ -5598,7 +5607,13 @@ process_altertable_end_table(Node *parsetree, CollectedCommand *cmd)
 
 	Assert(IsA(stmt, AlterTableStmt));
 
-	relid = RangeVarGetRelid(stmt->relation, NoLock, true);
+	/* Use the relation PostgreSQL altered, the name may resolve differently now */
+	if (cmd->type != SCT_AlterTable)
+	{
+		return;
+	}
+
+	relid = cmd->d.alterTable.objectId;
 
 	if (!OidIsValid(relid))
 	{
@@ -5630,21 +5645,30 @@ process_altertable_end_table(Node *parsetree, CollectedCommand *cmd)
 	 */
 	if (cmd->type == SCT_AlterTable)
 	{
-		AlterTableStmt *stmt = castNode(AlterTableStmt, parsetree);
 		ListCell *lc;
 
-		foreach (lc, stmt->cmds)
+		foreach (lc, cmd->d.alterTable.subcmds)
 		{
-			AlterTableCmd *subcmd = (AlterTableCmd *) lfirst(lc);
+			CollectedATSubcmd *collected = lfirst(lc);
+			AlterTableCmd *subcmd = castNode(AlterTableCmd, collected->parsetree);
 
-			if (subcmd->subtype != AT_AddConstraint ||
-				castNode(Constraint, subcmd->def)->contype != CONSTR_FOREIGN)
+			if (subcmd->subtype != AT_AddConstraint || !IsA(subcmd->def, Constraint) ||
+				castNode(Constraint, subcmd->def)->contype != CONSTR_FOREIGN ||
+				collected->address.classId != ConstraintRelationId)
 			{
 				continue;
 			}
 
-			Constraint *c = castNode(Constraint, subcmd->def);
-			Oid confrelid = RangeVarGetRelid(c->pktable, AccessShareLock, true);
+			/* Take the referenced table from the created constraint, not by name */
+			HeapTuple contup =
+				SearchSysCache1(CONSTROID, ObjectIdGetDatum(collected->address.objectId));
+			if (!HeapTupleIsValid(contup))
+			{
+				continue;
+			}
+			Oid confrelid = ((Form_pg_constraint) GETSTRUCT(contup))->confrelid;
+			ReleaseSysCache(contup);
+
 			Hypertable *pk =
 				ts_hypertable_cache_get_entry(hcache, confrelid, CACHE_FLAG_MISSING_OK);
 			if (pk)
