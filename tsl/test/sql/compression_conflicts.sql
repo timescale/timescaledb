@@ -826,3 +826,29 @@ INSERT INTO comp_upsert_generated(time, value) VALUES (1, 0)
 \set ON_ERROR_STOP 1
 SELECT * FROM comp_upsert_generated ORDER BY time, g;
 DROP TABLE comp_upsert_generated;
+
+-- changing the columnstore state of a chunk while it is opened for insert
+CREATE TABLE comp_check_convert(time int NOT NULL, value int, UNIQUE(time));
+SELECT table_name FROM create_hypertable('comp_check_convert', 'time', chunk_time_interval => 1000);
+CREATE FUNCTION comp_check_convert_fn() RETURNS bool LANGUAGE plpgsql IMMUTABLE AS
+$$
+BEGIN
+  IF current_setting('test.convert', true) = 'decompress' THEN
+    PERFORM decompress_chunk(c) FROM show_chunks('comp_check_convert') c;
+  END IF;
+  RETURN true;
+END
+$$;
+INSERT INTO comp_check_convert VALUES (1, 1);
+ALTER TABLE comp_check_convert ADD CONSTRAINT comp_check_convert_check CHECK (comp_check_convert_fn());
+ALTER TABLE comp_check_convert SET (timescaledb.compress);
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_check_convert') c;
+\set ON_ERROR_STOP 0
+SET test.convert = 'decompress';
+INSERT INTO comp_check_convert VALUES (2, 2);
+RESET test.convert;
+\set ON_ERROR_STOP 1
+SELECT chunk_name, is_compressed FROM timescaledb_information.chunks WHERE hypertable_name = 'comp_check_convert';
+SELECT * FROM comp_check_convert ORDER BY time;
+DROP TABLE comp_check_convert;
+DROP FUNCTION comp_check_convert_fn();

@@ -371,7 +371,13 @@ init_decompress_state_for_insert(ChunkInsertState *cis, TupleTableSlot *slot)
 
 		CompressionSettings *compression_settings =
 			ts_compression_settings_get(RelationGetRelid(cis->rel));
-		Assert(compression_settings && OidIsValid(compression_settings->fd.compress_relid));
+		if (!compression_settings || !OidIsValid(compression_settings->fd.compress_relid))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("chunk \"%s\" has no columnstore settings",
+							RelationGetRelationName(cis->rel))));
+		}
 		cdst->compression_settings = compression_settings;
 
 		Relation in_rel = relation_open(compression_settings->fd.compress_relid, RowExclusiveLock);
