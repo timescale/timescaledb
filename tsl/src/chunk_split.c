@@ -364,6 +364,14 @@ route_next_compressed_tuple(TupleTableSlot *slot, SplitContext *scontext, int *r
 
 	Assert(scontext->rws_index >= -1 && scontext->rws_index <= scontext->split_factor);
 
+	/* Skip partitions that received no rows from the split segment */
+	while (scontext->rws_index >= 0 && scontext->rws_index < scontext->split_factor &&
+		   scontext->rws[scontext->rws_index].compressor.rows_compressed_into_current_value == 0)
+	{
+		row_compressor_close(&scontext->rws[scontext->rws_index].compressor);
+		scontext->rws_index++;
+	}
+
 	if (scontext->rws_index == scontext->split_factor)
 	{
 		/* Nothing more to route for this tuple, so return NULL */

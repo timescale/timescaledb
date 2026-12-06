@@ -916,3 +916,20 @@ select current_user;
 select tableoid::regclass, count(*) from split_owner group by 1 order by 1;
 drop table split_owner;
 drop function split_owner_pred();
+
+-- Splitting a segment whose min/max straddles the split point while all
+-- rows lie on one side
+create table split_meta(time timestamptz not null, device text, val int);
+select create_hypertable('split_meta', by_range('time', interval '1 day'));
+insert into split_meta
+select '2024-01-01 00:00+00'::timestamptz + i * interval '1 hour', 'd' || (i % 2), i from generate_series(0, 11) i;
+alter table split_meta set (timescaledb.compress, timescaledb.compress_segmentby = 'device', timescaledb.compress_orderby = 'time');
+select count(compress_chunk(c)) from show_chunks('split_meta') c;
+select show_chunks('split_meta') chunk_to_split \gset
+select compress_relid from _timescaledb_catalog.compression_settings
+where relid = :'chunk_to_split'::regclass \gset
+update :compress_relid set _ts_meta_max_1 = '2024-01-01 20:00+00';
+call split_chunk(:'chunk_to_split', split_at => '2024-01-01 18:00+00'::timestamptz);
+select tableoid::regclass, device, count(*), min(time), max(time) from split_meta group by 1, 2 order by 1, 2;
+select count(*) from split_meta;
+drop table split_meta;
