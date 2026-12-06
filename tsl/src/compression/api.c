@@ -432,7 +432,8 @@ check_is_chunk_order_violated_by_merge(CompressChunkCxt *cxt, const Dimension *t
  * compressed chunk instead of the hypertable settings.
  */
 static Oid
-compress_chunk_impl(Oid hypertable_relid, Oid chunk_relid, CompressionSettings *settings)
+compress_chunk_impl(Oid hypertable_relid, Oid chunk_relid, CompressionSettings *settings,
+					int caller_refcnt)
 {
 	Oid result_chunk_id = chunk_relid;
 	CompressChunkCxt cxt = { 0 };
@@ -562,7 +563,10 @@ compress_chunk_impl(Oid hypertable_relid, Oid chunk_relid, CompressionSettings *
 	/* Run index expressions as the table owner */
 	TSSecurityContext secctx;
 	ts_security_context_enter(ts_rel_get_owner(chunk_relid), 0, &secctx);
-	cstat = compress_chunk(cxt.srcht_chunk->fd.relid, compress_chunk_relid, insert_options);
+	cstat = compress_chunk(cxt.srcht_chunk->fd.relid,
+						   compress_chunk_relid,
+						   insert_options,
+						   caller_refcnt);
 	after_size = ts_relation_size_impl(compress_chunk_relid);
 
 	if (cxt.srcht->range_space)
@@ -1028,7 +1032,7 @@ tsl_compress_chunk_wrapper(Chunk *chunk, bool if_not_compressed, bool recompress
 
 	if (ts_chunk_needs_compression(chunk))
 	{
-		uncompressed_relid = compress_chunk_impl(chunk->hypertable_relid, chunk->fd.relid, NULL);
+		uncompressed_relid = compress_chunk_impl(chunk->hypertable_relid, chunk->fd.relid, NULL, 0);
 	}
 	else if (recompress || ts_chunk_needs_recompression(chunk))
 	{
@@ -1043,7 +1047,7 @@ tsl_compress_chunk_wrapper(Chunk *chunk, bool if_not_compressed, bool recompress
 				 ts_chunk_get_schema_name(chunk),
 				 ts_chunk_get_table_name(chunk));
 			decompress_chunk_impl(chunk, false);
-			compress_chunk_impl(chunk->hypertable_relid, chunk->fd.relid, NULL);
+			compress_chunk_impl(chunk->hypertable_relid, chunk->fd.relid, NULL, 0);
 		}
 	}
 	else
@@ -1176,7 +1180,7 @@ tsl_rebuild_columnstore(PG_FUNCTION_ARGS)
 			 ts_chunk_get_schema_name(chunk),
 			 ts_chunk_get_table_name(chunk));
 		decompress_chunk_impl(chunk, false);
-		compress_chunk_impl(chunk->hypertable_relid, chunk->fd.relid, NULL);
+		compress_chunk_impl(chunk->hypertable_relid, chunk->fd.relid, NULL, 0);
 	}
 
 	ts_security_context_exit(&secctx);
@@ -1244,7 +1248,8 @@ rebuild_compressed_chunk(Chunk *chunk)
 	{
 		CompressionSettings *settings = ts_compression_settings_get(chunk->fd.relid);
 		decompress_chunk_impl(chunk, false);
-		compress_chunk_impl(chunk->hypertable_relid, chunk->fd.relid, settings);
+		/* Callers keep the chunk open */
+		compress_chunk_impl(chunk->hypertable_relid, chunk->fd.relid, settings, 1);
 	}
 
 	ts_security_context_exit(&secctx);

@@ -1,0 +1,1 @@
+Fixes: #11320 Do not truncate a chunk during compression while the same session still uses it

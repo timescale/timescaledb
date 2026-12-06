@@ -416,7 +416,8 @@ extern Name compression_get_algorithm_name(CompressionAlgorithm alg);
 extern CompressionStorage compression_get_toast_storage(CompressionAlgorithm algo);
 extern CompressionAlgorithm compression_get_default_algorithm(Oid typeoid);
 
-extern CompressionStats compress_chunk(Oid in_table, Oid out_table, int insert_options);
+extern CompressionStats compress_chunk(Oid in_table, Oid out_table, int insert_options,
+									   int caller_refcnt);
 extern void decompress_chunk(Oid in_table, Oid out_table);
 
 extern DecompressionIterator *(*tsl_get_decompression_iterator_init(
