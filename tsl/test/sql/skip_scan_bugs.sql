@@ -315,3 +315,38 @@ drop table t1, t2 cascade;
 RESET enable_seqscan;
 RESET enable_bitmapscan;
 RESET max_parallel_workers_per_gather;
+
+-- SkipScan output is read correctly by Result and Agg nodes placed directly above it
+CREATE TABLE t_slot (ts timestamptz NOT NULL, dev int, name text, val text)
+WITH (tsdb.hypertable, tsdb.partition_column = 'ts', tsdb.chunk_interval = '30 days');
+CREATE INDEX ON t_slot (dev, (val || 'x'));
+INSERT INTO t_slot SELECT '2024-01-01'::timestamptz + (i || ' hours')::interval, i % 5, 'n' || i, 'v' || i
+FROM generate_series(1, 2000) i;
+INSERT INTO t_slot VALUES ('2024-01-01 00:30', NULL, 'nnull', 'vnull'), ('2024-03-05 00:30', NULL, 'nnull', 'vnull');
+ANALYZE t_slot;
+SET enable_seqscan = off;
+SET enable_sort = off;
+:PREFIX SELECT DISTINCT ON (dev) * FROM t_slot ORDER BY dev, val || 'x';
+SELECT DISTINCT ON (dev) * FROM t_slot ORDER BY dev, val || 'x';
+SELECT DISTINCT ON (dev) * FROM t_slot ORDER BY dev NULLS FIRST, val || 'x';
+:PREFIX SELECT count(DISTINCT dev) FROM t_slot WHERE ts < '2024-01-10';
+SELECT count(DISTINCT dev) FROM t_slot WHERE ts < '2024-01-10';
+RESET enable_sort;
+RESET enable_seqscan;
+DROP TABLE t_slot;
+-- SkipScan projects its output when ordered ChunkAppend adds a sort expression to it
+CREATE TABLE t_proj (ts timestamptz NOT NULL, dev int, name text, val text)
+WITH (tsdb.hypertable, tsdb.partition_column = 'ts', tsdb.chunk_interval = '1 day');
+CREATE INDEX ON t_proj (ts, (val || 'x'));
+INSERT INTO t_proj SELECT '2024-01-01'::timestamptz + ((i % 4) || ' days')::interval + ((i % 3) || ' hours')::interval, i % 5, 'n' || i, 'v' || i
+FROM generate_series(1, 2000) i;
+ANALYZE t_proj;
+SET enable_seqscan = off;
+SET enable_sort = off;
+:PREFIX SELECT DISTINCT ON (ts) ts, val || 'x' FROM t_proj ORDER BY ts, val || 'x';
+SELECT DISTINCT ON (ts) ts, val || 'x' FROM t_proj ORDER BY ts, val || 'x';
+:PREFIX SELECT DISTINCT ON (ts) * FROM t_proj ORDER BY ts, val || 'x';
+SELECT DISTINCT ON (ts) * FROM t_proj ORDER BY ts, val || 'x';
+RESET enable_sort;
+RESET enable_seqscan;
+DROP TABLE t_proj;
