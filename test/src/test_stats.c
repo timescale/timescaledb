@@ -18,8 +18,8 @@
 
 #include "test_utils.h"
 
+#include "ts_stats/ts_stats_chunk.h"
 #include "ts_stats/ts_stats_defs.h"
-#include "ts_stats/ts_stats_segment.h"
 
 static TsStatsChunkSegment *
 make_test_segment(uint32 num_slots)
