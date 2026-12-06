@@ -20,6 +20,7 @@
 #include <miscadmin.h>
 #include <nodes/parsenodes.h>
 #include <optimizer/optimizer.h>
+#include <parser/parse_coerce.h>
 #include <utils/builtins.h>
 #include <utils/fmgroids.h>
 #include <utils/lsyscache.h>
@@ -294,6 +295,32 @@ chunk_index_create_from_indexinfo(int32 hypertable_id, Relation template_indexre
 							   &isnull);
 	Assert(!isnull);
 	indclassoid = (oidvector *) DatumGetPointer(indclass);
+
+	/* Check that each chunk key column has a type the template's operator class accepts */
+	for (int i = 0; i < indexinfo->ii_NumIndexKeyAttrs; i++)
+	{
+		AttrNumber attno = indexinfo->ii_IndexAttrNumbers[i];
+		Oid atttype;
+
+		if (attno <= 0)
+		{
+			continue;
+		}
+
+		atttype =
+			TupleDescAttr(RelationGetDescr(chunkrel), AttrNumberGetAttrOffset(attno))->atttypid;
+		if (!IsBinaryCoercible(atttype, get_opclass_input_type(indclassoid->values[i])))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_DATATYPE_MISMATCH),
+					 errmsg("column \"%s\" of chunk \"%s\" has type %s, which does not match index "
+							"\"%s\"",
+							get_attname(RelationGetRelid(chunkrel), attno, false),
+							RelationGetRelationName(chunkrel),
+							format_type_be(atttype),
+							RelationGetRelationName(template_indexrel))));
+		}
+	}
 
 	if (indexname == NULL)
 	{
