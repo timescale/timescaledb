@@ -818,20 +818,19 @@ cagg_flip_realtime_view_definition(ContinuousAgg *agg, Hypertable *mat_ht)
 	Query *result_view_query;
 
 	/* User view query of the user defined CAGG. */
-	Oid user_view_oid = ts_get_relation_relid(NameStr(agg->data.user_view_schema),
-											  NameStr(agg->data.user_view_name),
-											  false);
-	Relation user_view_rel = relation_open(user_view_oid, AccessShareLock);
+	Relation user_view_rel = ts_continuous_agg_open_view(NameStr(agg->data.user_view_schema),
+														 NameStr(agg->data.user_view_name),
+														 AccessShareLock);
+	Oid user_view_oid = RelationGetRelid(user_view_rel);
 	Query *user_query = copyObject(get_view_query(user_view_rel));
 	/* Keep lock until end of transaction. */
 	relation_close(user_view_rel, NoLock);
 	RemoveRangeTableEntries(user_query);
 
 	/* Direct view query of the original user view definition at CAGG creation. */
-	Oid direct_view_oid = ts_get_relation_relid(NameStr(agg->data.direct_view_schema),
-												NameStr(agg->data.direct_view_name),
-												false);
-	Relation direct_view_rel = relation_open(direct_view_oid, AccessShareLock);
+	Relation direct_view_rel = ts_continuous_agg_open_view(NameStr(agg->data.direct_view_schema),
+														   NameStr(agg->data.direct_view_name),
+														   AccessShareLock);
 	Query *direct_query = copyObject(get_view_query(direct_view_rel));
 	/* Keep lock until end of transaction. */
 	relation_close(direct_view_rel, NoLock);
@@ -901,10 +900,10 @@ cagg_rename_view_columns(ContinuousAgg *agg)
 	 */
 
 	/* --- Update direct view's stored query --- */
-	Oid direct_view_oid = ts_get_relation_relid(NameStr(agg->data.direct_view_schema),
-												NameStr(agg->data.direct_view_name),
-												false);
-	Relation direct_view_rel = relation_open(direct_view_oid, AccessShareLock);
+	Relation direct_view_rel = ts_continuous_agg_open_view(NameStr(agg->data.direct_view_schema),
+														   NameStr(agg->data.direct_view_name),
+														   AccessShareLock);
+	Oid direct_view_oid = RelationGetRelid(direct_view_rel);
 	Query *direct_query = copyObject(get_view_query(direct_view_rel));
 	RemoveRangeTableEntries(direct_query);
 
@@ -920,10 +919,10 @@ cagg_rename_view_columns(ContinuousAgg *agg)
 	relation_close(direct_view_rel, NoLock);
 
 	/* --- Update user view's stored query --- */
-	Oid user_view_oid = ts_get_relation_relid(NameStr(agg->data.user_view_schema),
-											  NameStr(agg->data.user_view_name),
-											  false);
-	Relation user_view_rel = relation_open(user_view_oid, AccessShareLock);
+	Relation user_view_rel = ts_continuous_agg_open_view(NameStr(agg->data.user_view_schema),
+														 NameStr(agg->data.user_view_name),
+														 AccessShareLock);
+	Oid user_view_oid = RelationGetRelid(user_view_rel);
 	Query *user_query = copyObject(get_view_query(user_view_rel));
 	RemoveRangeTableEntries(user_query);
 

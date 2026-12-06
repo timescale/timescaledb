@@ -181,6 +181,8 @@ extern TSDLLEXPORT int64 ts_cagg_variable_next_bucket_start(int64 timeval,
 extern TSDLLEXPORT int64
 ts_cagg_variable_current_bucket_start(int64 timeval, const ContinuousAggBucketFunction *bf);
 
+extern TSDLLEXPORT Relation ts_continuous_agg_open_view(const char *schema, const char *name,
+														LOCKMODE lockmode);
 extern TSDLLEXPORT Query *ts_continuous_agg_get_query(ContinuousAgg *cagg);
 
 extern TSDLLEXPORT Query *ts_continuous_agg_get_finalized_query(ContinuousAgg *cagg);
