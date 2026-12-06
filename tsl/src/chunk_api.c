@@ -57,24 +57,39 @@ hypercube_to_jsonb_value(Hypercube *hc, Hyperspace *hs, JsonbInState *state)
 {
 	int i;
 
-	Assert(hs->num_dimensions == hc->num_slices);
+	if (hs->num_dimensions != hc->num_slices)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("dimensions of hypertable changed during the statement")));
+	}
 
 	pushJsonbValueCompat(state, WJB_BEGIN_OBJECT, NULL);
 
 	for (i = 0; i < hc->num_slices; i++)
 	{
 		JsonbValue k, v;
-		char *dim_name = NameStr(hs->dimensions[i].fd.column_name);
-		Datum range_start =
-			DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_start));
-		Datum range_end =
-			DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_end));
+		const Dimension *dim =
+			ts_hyperspace_get_dimension_by_id(hs, hc->slices[i]->fd.dimension_id);
+		const char *dim_name;
+		Datum range_start;
+		Datum range_end;
 
-		Assert(hs->dimensions[i].fd.id == hc->slices[i]->fd.dimension_id);
+		if (dim == NULL)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("dimensions of hypertable changed during the statement")));
+		}
+
+		dim_name = NameStr(dim->fd.column_name);
+		range_start =
+			DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_start));
+		range_end = DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_end));
 
 		k.type = jbvString;
 		k.val.string.len = strlen(dim_name);
-		k.val.string.val = dim_name;
+		k.val.string.val = (char *) dim_name;
 
 		pushJsonbValueCompat(state, WJB_KEY, &k);
 		pushJsonbValueCompat(state, WJB_BEGIN_ARRAY, NULL);
