@@ -3781,6 +3781,44 @@ process_index_chunk(Hypertable *ht, Oid chunk_relid, void *arg)
 	DEBUG_WAITPOINT("process_index_chunk_done");
 }
 
+/*
+ * Compare the chunk's column layout with the hypertable's current catalog
+ * entries. Uses the syscache so no lock on the hypertable is needed.
+ */
+static bool
+chunk_layout_matches_hypertable(Oid ht_relid, TupleDesc chunkdesc)
+{
+	for (int i = 0; i < chunkdesc->natts; i++)
+	{
+		Form_pg_attribute chunkatt = TupleDescAttr(chunkdesc, i);
+		HeapTuple tuple = SearchSysCache2(ATTNUM,
+										  ObjectIdGetDatum(ht_relid),
+										  Int16GetDatum(AttrOffsetGetAttrNumber(i)));
+		Form_pg_attribute htatt;
+		bool match;
+
+		if (!HeapTupleIsValid(tuple))
+		{
+			return false;
+		}
+
+		htatt = (Form_pg_attribute) GETSTRUCT(tuple);
+		match = htatt->attisdropped == chunkatt->attisdropped &&
+				(htatt->attisdropped ||
+				 strcmp(NameStr(htatt->attname), NameStr(chunkatt->attname)) == 0);
+		ReleaseSysCache(tuple);
+
+		if (!match)
+		{
+			return false;
+		}
+	}
+
+	return !SearchSysCacheExists2(ATTNUM,
+								  ObjectIdGetDatum(ht_relid),
+								  Int16GetDatum(chunkdesc->natts + 1));
+}
+
 static void
 process_index_chunk_multitransaction(int32 hypertable_id, Oid chunk_relid, void *arg)
 {
@@ -3842,6 +3880,15 @@ process_index_chunk_multitransaction(int32 hypertable_id, Oid chunk_relid, void 
 	chunk_rel = table_open(chunk_relid, ShareLock);
 	chunk = ts_chunk_get_by_relid(chunk_relid, true);
 
+	if (chunk->hypertable_relid != info->main_table_relid)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("relation \"%s\" is no longer a chunk of hypertable \"%s\"",
+						get_rel_name(chunk_relid),
+						get_rel_name(info->main_table_relid))));
+	}
+
 	/*
 	 * Validation happens when creating the hypertable's index, which goes
 	 * through the usual DefineIndex mechanism.
@@ -3850,8 +3897,7 @@ process_index_chunk_multitransaction(int32 hypertable_id, Oid chunk_relid, void 
 	{
 		hypertable_index_rel = index_open(info->obj.objectId, AccessShareLock);
 		indexinfo = ts_indexing_build_index_info_as_owner(hypertable_index_rel);
-		if (chunk_index_need_attnos_adjustment(info->extended_options.ht_desc,
-											   RelationGetDescr(chunk_rel)))
+		if (!chunk_layout_matches_hypertable(info->main_table_relid, RelationGetDescr(chunk_rel)))
 		{
 			ts_adjust_indexinfo_attnos(indexinfo, info->main_table_relid, chunk_rel);
 		}
