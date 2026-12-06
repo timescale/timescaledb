@@ -1127,7 +1127,17 @@ create_compress_chunk(Chunk *src_chunk, Oid table_id, bool skip_segmentby_defaul
 		Form_pg_class classform = (Form_pg_class) GETSTRUCT(classtup);
 		bool is_plain = !classform->relispartition && !classform->relhassubclass &&
 						!OidIsValid(classform->reloftype);
+		bool is_temp = classform->relpersistence == RELPERSISTENCE_TEMP;
 		ReleaseSysCache(classtup);
+		/* Temporary tables are dropped without running our drop handling */
+		if (is_temp)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("relation \"%s\" is not a valid compressed chunk",
+							get_rel_name(table_id)),
+					 errdetail("The relation is a temporary table.")));
+		}
 		if (!is_plain || has_superclass(table_id))
 		{
 			ereport(ERROR,
@@ -2763,9 +2773,17 @@ tsl_process_compress_table_rename_column(Hypertable *ht, const RenameStmt *stmt)
 		{
 			continue;
 		}
+		char *compressed_name = get_rel_name(compressed_relid);
+		if (compressed_name == NULL)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_TABLE),
+					 errmsg("columnstore relation of chunk \"%s\" does not exist",
+							get_rel_name(chunk->fd.relid))));
+		}
 		compressed_col_stmt->relation =
 			makeRangeVar(get_namespace_name(get_rel_namespace(compressed_relid)),
-						 get_rel_name(compressed_relid),
+						 compressed_name,
 						 -1);
 		ExecRenameStmt(compressed_col_stmt);
 
