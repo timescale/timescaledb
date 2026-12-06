@@ -5,7 +5,9 @@
  */
 
 #include <postgres.h>
+#include <access/genam.h>
 #include <access/htup_details.h>
+#include <access/table.h>
 #include <access/xact.h>
 #include <catalog/catalog.h>
 #include <catalog/heap.h>
@@ -14,6 +16,7 @@
 #include <catalog/objectaddress.h>
 #include <catalog/pg_am.h>
 #include <catalog/pg_authid.h>
+#include <catalog/pg_class.h>
 #include <catalog/pg_class_d.h>
 #include <catalog/pg_constraint.h>
 #include <catalog/pg_inherits.h>
@@ -49,6 +52,7 @@
 #include <utils/backend_progress.h>
 #include <utils/builtins.h>
 #include <utils/elog.h>
+#include <utils/fmgroids.h>
 #include <utils/guc.h>
 #include <utils/inval.h>
 #include <utils/lsyscache.h>
@@ -2936,6 +2940,67 @@ process_rename_constraint_or_trigger(ProcessUtilityArgs *args, Cache *hcache, Oi
 	}
 }
 
+/*
+ * Block ALTER TYPE attribute changes that would reach a hypertable, chunk or
+ * columnstore relation through a typed table of the composite type.
+ */
+static void
+check_alter_composite_type_allowed(Oid type_relid)
+{
+	/* PostgreSQL reports a missing type or a non-owner itself */
+	if (!OidIsValid(type_relid) || get_rel_relkind(type_relid) != RELKIND_COMPOSITE_TYPE ||
+		!object_ownercheck(RelationRelationId, type_relid, GetUserId()))
+	{
+		return;
+	}
+
+	/* Take the locks PostgreSQL takes so concurrent changes are visible */
+	LockRelationOid(type_relid, AccessExclusiveLock);
+
+	Oid typid = get_rel_type_id(type_relid);
+	ScanKeyData key;
+	List *typed_relids = NIL;
+	ListCell *lc;
+
+	Relation classrel = table_open(RelationRelationId, AccessShareLock);
+	ScanKeyInit(&key,
+				Anum_pg_class_reloftype,
+				BTEqualStrategyNumber,
+				F_OIDEQ,
+				ObjectIdGetDatum(typid));
+	SysScanDesc scan = systable_beginscan(classrel, InvalidOid, false, NULL, 1, &key);
+	HeapTuple tuple;
+	while (HeapTupleIsValid(tuple = systable_getnext(scan)))
+	{
+		typed_relids = lappend_oid(typed_relids, ((Form_pg_class) GETSTRUCT(tuple))->oid);
+	}
+	systable_endscan(scan);
+	table_close(classrel, AccessShareLock);
+
+	foreach (lc, typed_relids)
+	{
+		LockRelationOid(lfirst_oid(lc), AccessExclusiveLock);
+		List *relids = find_all_inheritors(lfirst_oid(lc), AccessExclusiveLock, NULL);
+		ListCell *lc2;
+
+		foreach (lc2, relids)
+		{
+			Oid relid = lfirst_oid(lc2);
+
+			if (ts_is_hypertable(relid) || ts_chunk_get_hypertable_id_by_reloid(relid) != 0 ||
+				ts_relation_is_compressed_chunk_relation(relid))
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("cannot alter type \"%s\" because it is the type of a "
+								"hypertable relation",
+								format_type_be(typid)),
+						 errdetail("Relation \"%s\" depends on the type.", get_rel_name(relid))));
+			}
+		}
+	}
+}
+
 static DDLResult
 process_rename(ProcessUtilityArgs *args)
 {
@@ -2962,8 +3027,13 @@ process_rename(ProcessUtilityArgs *args)
 		case OBJECT_TABLE:
 			process_rename_table(args, hcache, relid, stmt);
 			break;
-		case OBJECT_COLUMN:
 		case OBJECT_ATTRIBUTE:
+			if (stmt->behavior == DROP_CASCADE)
+			{
+				check_alter_composite_type_allowed(relid);
+			}
+			TS_FALLTHROUGH;
+		case OBJECT_COLUMN:
 			result = process_rename_column(args, hcache, relid, stmt);
 			break;
 		case OBJECT_INDEX:
@@ -5393,6 +5463,20 @@ process_altertable_start(ProcessUtilityArgs *args)
 			return process_altertable_start_matview(args);
 		case OBJECT_VIEW:
 			return process_altertable_start_view(args);
+		case OBJECT_TYPE:
+		{
+			/* Without CASCADE PostgreSQL rejects changes to types of typed tables */
+			ListCell *lc;
+			foreach (lc, stmt->cmds)
+			{
+				if (lfirst_node(AlterTableCmd, lc)->behavior == DROP_CASCADE)
+				{
+					check_alter_composite_type_allowed(AlterTableLookupRelation(stmt, NoLock));
+					break;
+				}
+			}
+			return DDL_CONTINUE;
+		}
 		default:
 			return DDL_CONTINUE;
 	}
