@@ -896,6 +896,16 @@ process_altertableschema(ProcessUtilityArgs *args)
 			alterstmt->objectType = OBJECT_MATVIEW;
 			process_alterviewschema(args);
 		}
+		else if (get_rel_relkind(relid) == RELKIND_VIEW)
+		{
+			/* Track partial and direct views moved with ALTER TABLE */
+			char *name = get_rel_name(relid);
+			ts_continuous_agg_rename_view(get_namespace_name(get_rel_namespace(relid)),
+										  name,
+										  alterstmt->newschema,
+										  name,
+										  &alterstmt->objectType);
+		}
 	}
 
 	ts_cache_release(&hcache);
@@ -2535,6 +2545,11 @@ process_rename_table(ProcessUtilityArgs *args, Cache *hcache, Oid relid, RenameS
 			stmt->renameType = OBJECT_MATVIEW;
 			process_rename_view(relid, stmt);
 		}
+		else if (get_rel_relkind(relid) == RELKIND_VIEW)
+		{
+			/* Track partial and direct views renamed with ALTER TABLE or ALTER INDEX */
+			process_rename_view(relid, stmt);
+		}
 	}
 }
 
@@ -3037,7 +3052,16 @@ process_rename(ProcessUtilityArgs *args)
 			result = process_rename_column(args, hcache, relid, stmt);
 			break;
 		case OBJECT_INDEX:
-			process_rename_index(args, hcache, relid, stmt);
+			/* ALTER INDEX ... RENAME also accepts tables and views */
+			if (get_rel_relkind(relid) != RELKIND_INDEX &&
+				get_rel_relkind(relid) != RELKIND_PARTITIONED_INDEX)
+			{
+				process_rename_table(args, hcache, relid, stmt);
+			}
+			else
+			{
+				process_rename_index(args, hcache, relid, stmt);
+			}
 			break;
 		case OBJECT_TABCONSTRAINT:
 		case OBJECT_TRIGGER:
