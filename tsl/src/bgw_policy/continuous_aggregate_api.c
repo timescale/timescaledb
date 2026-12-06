@@ -213,31 +213,6 @@ policy_refresh_cagg_get_compress_after_refresh(const Jsonb *config)
 	return res;
 }
 
-/* returns false if a policy could not be found */
-bool
-policy_refresh_cagg_exists(int32 materialization_id)
-{
-	Hypertable *mat_ht = ts_hypertable_get_by_id(materialization_id);
-
-	if (!mat_ht)
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("configuration materialization hypertable id %d not found",
-						materialization_id)));
-	}
-
-	List *jobs = ts_bgw_job_find_by_proc_and_hypertable_id(POLICY_REFRESH_CAGG_PROC_NAME,
-														   FUNCTIONS_SCHEMA_NAME,
-														   materialization_id);
-	if (jobs == NIL)
-	{
-		return false;
-	}
-
-	return true;
-}
-
 Datum
 policy_refresh_cagg_proc(PG_FUNCTION_ARGS)
 {

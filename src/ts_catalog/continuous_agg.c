@@ -223,12 +223,6 @@ hypertable_invalidation_log_delete(int32 raw_hypertable_id)
 	}
 }
 
-void
-ts_get_invalidation_replication_slot_name(char *slotname, Size szslot)
-{
-	snprintf(slotname, szslot, "ts_%u_cagg", MyDatabaseId);
-}
-
 static void
 ts_materialization_invalidation_log_delete(int32 mat_hypertable_id)
 {

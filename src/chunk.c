@@ -2993,18 +2993,6 @@ chunk_simple_scan_by_relid(Oid relid, FormData_chunk *form, bool missing_ok)
 	return chunk_simple_scan(&iterator, form, missing_ok, displaykey);
 }
 
-static bool
-chunk_simple_scan_by_name(const char *schema, const char *table, FormData_chunk *form,
-						  bool missing_ok)
-{
-	if (schema == NULL || table == NULL)
-	{
-		return false;
-	}
-
-	return chunk_simple_scan_by_relid(ts_get_relation_relid(schema, table, true), form, missing_ok);
-}
-
 bool
 ts_chunk_simple_scan_by_reloid(Oid reloid, FormData_chunk *form, bool missing_ok)
 {
@@ -3058,14 +3046,6 @@ ts_chunk_id_from_relid(PG_FUNCTION_ARGS)
 	PG_RETURN_INT32(last_id);
 }
 
-bool
-ts_chunk_exists_relid(Oid relid)
-{
-	FormData_chunk form;
-
-	return ts_chunk_simple_scan_by_reloid(relid, &form, true);
-}
-
 /*
  * Returns 0 if there is no chunk with such reloid.
  */
@@ -3080,14 +3060,6 @@ ts_chunk_get_hypertable_id_by_reloid(Oid reloid)
 	}
 
 	return 0;
-}
-
-FormData_chunk
-ts_chunk_get_formdata(int32 chunk_id)
-{
-	FormData_chunk fd;
-	chunk_simple_scan_by_id(chunk_id, &fd, /* missing_ok = */ false);
-	return fd;
 }
 
 /*
@@ -3112,43 +3084,6 @@ ts_chunk_get_relid(int32 chunk_id, bool missing_ok)
 	}
 
 	return relid;
-}
-
-/*
- * Get the schema (namespace) of a chunk given its ID.
- *
- * This is a lightweight way to get the schema of a chunk without creating a
- * full Chunk object that joins in constraints, etc.
- */
-Oid
-ts_chunk_get_schema_id(int32 chunk_id, bool missing_ok)
-{
-	FormData_chunk form = { 0 };
-
-	if (!chunk_simple_scan_by_id(chunk_id, &form, missing_ok))
-	{
-		return InvalidOid;
-	}
-
-	return get_rel_namespace(form.relid);
-}
-
-bool
-ts_chunk_get_id(const char *schema, const char *table, int32 *chunk_id, bool missing_ok)
-{
-	FormData_chunk form = { 0 };
-
-	if (!chunk_simple_scan_by_name(schema, table, &form, missing_ok))
-	{
-		return false;
-	}
-
-	if (NULL != chunk_id)
-	{
-		*chunk_id = form.id;
-	}
-
-	return true;
 }
 
 /* Delete the chunk tuple.

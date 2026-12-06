@@ -1844,31 +1844,6 @@ ts_update_placeholder(PG_FUNCTION_ARGS)
 	PG_RETURN_NULL();
 }
 
-/*
- * Get relation information from the syscache in one call.
- *
- * Returns relid and relkind. All are non-optional.
- */
-void
-ts_get_rel_info_by_name(const char *relnamespace, const char *relname, Oid *relid, char *relkind)
-{
-	HeapTuple tuple;
-	Form_pg_class cform;
-	Oid namespaceoid = get_namespace_oid(relnamespace, false);
-
-	tuple = SearchSysCache2(RELNAMENSP, PointerGetDatum(relname), ObjectIdGetDatum(namespaceoid));
-
-	if (!HeapTupleIsValid(tuple))
-	{
-		elog(ERROR, "cache lookup failed for relation %s.%s", relnamespace, relname);
-	}
-
-	cform = (Form_pg_class) GETSTRUCT(tuple);
-	*relid = cform->oid;
-	*relkind = cform->relkind;
-	ReleaseSysCache(tuple);
-}
-
 Oid
 ts_get_rel_am(Oid relid)
 {
@@ -1888,98 +1863,6 @@ ts_get_rel_am(Oid relid)
 	ReleaseSysCache(tuple);
 
 	return amoid;
-}
-
-/*
- * Set reloption for relation.
- *
- * Most of the code is from ATExecSetRelOptions() in tablecmds.c since that
- * function is static and we also need to do a slightly different job.
- */
-static void
-relation_set_reloption_impl(Relation rel, List *options, LOCKMODE lockmode)
-{
-	Datum repl_val[Natts_pg_class] = { 0 };
-	bool repl_null[Natts_pg_class] = { false };
-	bool repl_repl[Natts_pg_class] = { false };
-	bool isnull;
-
-	Assert(rel->rd_rel->relkind == RELKIND_RELATION || rel->rd_rel->relkind == RELKIND_TOASTVALUE);
-
-	if (options == NIL)
-	{
-		return; /* nothing to do */
-	}
-
-	TS_DEBUG_LOG("setting reloptions for %s", RelationGetRelationName(rel));
-
-	Relation pgclass = table_open(RelationRelationId, RowExclusiveLock);
-	Oid relid = RelationGetRelid(rel);
-	HeapTuple tuple = SearchSysCacheLockedCopy1(RELOID, ObjectIdGetDatum(relid));
-	if (!HeapTupleIsValid(tuple))
-	{
-		elog(ERROR, "cache lookup failed for relation %u", relid);
-	}
-	ItemPointerData otid = tuple->t_self;
-
-	/* Get the old reloptions */
-	Datum datum = SysCacheGetAttr(RELOID, tuple, Anum_pg_class_reloptions, &isnull);
-
-	/* Generate new proposed reloptions (text array) */
-	Datum newOptions =
-		transformRelOptions(isnull ? UnassignedDatum : datum, options, NULL, NULL, false, false);
-	(void) heap_reloptions(rel->rd_rel->relkind, newOptions, true);
-
-	if (newOptions)
-	{
-		repl_val[AttrNumberGetAttrOffset(Anum_pg_class_reloptions)] = newOptions;
-	}
-	else
-	{
-		repl_null[AttrNumberGetAttrOffset(Anum_pg_class_reloptions)] = true;
-	}
-
-	repl_repl[AttrNumberGetAttrOffset(Anum_pg_class_reloptions)] = true;
-
-	HeapTuple newtuple =
-		heap_modify_tuple(tuple, RelationGetDescr(pgclass), repl_val, repl_null, repl_repl);
-
-	CatalogTupleUpdate(pgclass, &newtuple->t_self, newtuple);
-
-	/* Not sure if we need this one, but keeping it as a precaution */
-	InvokeObjectPostAlterHook(RelationRelationId, RelationGetRelid(rel), 0);
-
-	UnlockTuple(pgclass, &otid, InplaceUpdateTupleLock);
-	heap_freetuple(newtuple);
-	heap_freetuple(tuple);
-	table_close(pgclass, RowExclusiveLock);
-}
-
-/*
- * Set value of reloptions for given relation.
- *
- * This will also set the reloption for the relations' associated relations,
- * in this case the TOAST table. It is based on ATExecSetRelOptions but we
- * split out the code to set the reloptions rather than duplicating it.
- *
- * The lockmode is needed for taking a correct lock on the toast table for the
- * already locked relation. It is only used for
- *
- * rel: Relation to add reloptions to.
- * defList: List of DefElem for the new definitions.
- * lockmode: the mode that the actual tables are locked in.
- */
-void
-ts_relation_set_reloption(Relation rel, List *options, LOCKMODE lockmode)
-{
-	Assert(RelationIsValid(rel));
-	relation_set_reloption_impl(rel, options, lockmode);
-	if (OidIsValid(rel->rd_rel->reltoastrelid))
-	{
-		Relation toastrel = table_open(rel->rd_rel->reltoastrelid, lockmode);
-		relation_set_reloption_impl(toastrel, options, lockmode);
-		table_close(toastrel, NoLock);
-	}
 }
 
 /* Error out unless the current user owns the relation, or its schema if allowed. */
@@ -2119,33 +2002,6 @@ ts_get_attr_expr(Relation rel, AttrNumber attno)
 	}
 
 	return expr;
-}
-
-char *
-ts_list_to_string(List *list, append_cell_func append)
-{
-	StringInfoData info;
-	ListCell *lc;
-
-	initStringInfo(&info);
-
-	foreach (lc, list)
-	{
-		if (!lnext(list, lc))
-		{
-			appendStringInfoString(&info, "and ");
-		}
-		append(&info, lc);
-		if (lnext(list, lc))
-		{
-			if (list_length(list) > 2)
-			{
-				appendStringInfoChar(&info, ',');
-			}
-			appendStringInfoChar(&info, ' ');
-		}
-	}
-	return info.data;
 }
 
 typedef struct FindAggrefsContext
