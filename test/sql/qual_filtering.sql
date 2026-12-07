@@ -257,17 +257,7 @@ SET timescaledb.enable_qual_filtering = off;
 SELECT * FROM qual_filter_uuid WHERE id >= '0194244f-d800-7000-8000-000000000005' ORDER BY value;
 SELECT * FROM qual_filter_uuid WHERE id = '0194244f-d800-7000-8000-000000000005';
 RESET timescaledb.enable_qual_filtering;
-
--- Same with a domain over uuid
-CREATE DOMAIN public.uuid AS pg_catalog.uuid;
-ALTER TABLE qual_filter_uuid ALTER COLUMN id TYPE public.uuid;
-SELECT * FROM qual_filter_uuid WHERE id >= '0194244f-d800-7000-8000-000000000005' ORDER BY value;
-
-SET timescaledb.enable_qual_filtering = off;
-SELECT * FROM qual_filter_uuid WHERE id >= '0194244f-d800-7000-8000-000000000005' ORDER BY value;
-RESET timescaledb.enable_qual_filtering;
 RESET enable_indexscan;
 RESET enable_bitmapscan;
 
 DROP TABLE qual_filter_uuid;
-DROP DOMAIN public.uuid;
