@@ -456,3 +456,7 @@ docker rmi timescale/timescaledb-ha:pg18
 ```
 
 **Note:** If you created a named volume with the manual Docker command, you can remove it with `docker volume rm <volume_name>`.
+
+## Related MCP server
+
+- [Kraken Crypto Orderbook MCP](https://mcpstamp.com/free-servers/kraken-crypto-orderbook-mcp/) streams public Kraken orderbook depth, ticker spreads, and OHLC market snapshots to AI agents with zero API keys.
