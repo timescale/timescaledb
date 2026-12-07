@@ -42,7 +42,8 @@ jobs:
           git fetch origin ${{ github.base_ref }}:base
           .github/gh_matrix_builder.py ${{ github.event_name }} base
         else
-          .github/gh_matrix_builder.py ${{ github.event_name }}
+          git fetch origin @~
+          .github/gh_matrix_builder.py ${{ github.event_name }} $(git rev-parse @~)
         fi
 
   check_paths:

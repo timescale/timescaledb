@@ -337,96 +337,95 @@ if not pull_request:
             }
         )
     )
-elif len(sys.argv) > 2:
-    # Check if we need to check for the flaky tests. Determine which test files
-    # have been changed in the PR. The sql files might include other files that
-    # change independently, and might be .in templates, so it's easier to look
-    # at the output files. They are also the same for the isolation tests.
-    p = subprocess.Popen(
-        f"git diff --name-only {sys.argv[2]} -- '**expected/*.out'",
-        stdout=subprocess.PIPE,
-        shell=True,
+
+# We run extra checks on the changed regression tests, like flaky check or
+# Valgrind. Determine which test files have been changed. The sql files might
+# include other files that change independently, and might be .in templates, so
+# it's easier to look at the output files. They are also the same for the
+# isolation tests.
+p = subprocess.Popen(
+    f"git diff --name-only {sys.argv[2]} -- '**expected/*.out'",
+    stdout=subprocess.PIPE,
+    shell=True,
+)
+output, err = p.communicate()
+p_status = p.wait()
+if p_status != 0:
+    print(
+        f'git diff failed: code {p_status}, output "{output}", stderr "{err}"',
+        file=sys.stderr,
     )
-    output, err = p.communicate()
-    p_status = p.wait()
-    if p_status != 0:
+    sys.exit(1)
+tests = set()
+test_count = 0
+for f in output.decode().split("\n"):
+    print(f)
+    if not f:
+        continue
+    test_count += 1
+    if test_count > 10:
         print(
-            f'git diff failed: code {p_status}, output "{output}", stderr "{err}"',
+            f"too many ({test_count}) changed tests, won't run the flaky check",
             file=sys.stderr,
         )
+        print("full list:", file=sys.stderr)
+        print(output, file=sys.stderr)
+        tests = set()
+        break
+    basename = os.path.basename(f)
+    split = basename.split(".")
+    name = split[0]
+    ext = split[-1]
+    if ext == "out":
+        # Account for the version number.
+        tests.add(name)
+    else:
+        # Should've been filtered out above.
+        print(f"unknown extension '{ext}' for test output file '{f}'", file=sys.stderr)
         sys.exit(1)
-    tests = set()
-    test_count = 0
-    for f in output.decode().split("\n"):
-        print(f)
-        if not f:
-            continue
-        test_count += 1
-        if test_count > 10:
-            print(
-                f"too many ({test_count}) changed tests, won't run the flaky check",
-                file=sys.stderr,
-            )
-            print("full list:", file=sys.stderr)
-            print(output, file=sys.stderr)
-            tests = set()
-            break
-        basename = os.path.basename(f)
-        split = basename.split(".")
-        name = split[0]
-        ext = split[-1]
-        if ext == "out":
-            # Account for the version number.
-            tests.add(name)
-        else:
-            # Should've been filtered out above.
-            print(
-                f"unknown extension '{ext}' for test output file '{f}'", file=sys.stderr
-            )
-            sys.exit(1)
 
-    if tests:
-        to_run = [t for t in list(tests) if t not in flaky_exclude_tests] * 20
-        # Skip the Flaky job when every changed test is excluded. Otherwise
-        # TESTS="" makes `make installcheck` run the full suite, which exposes
-        # pre-existing XX000s the per-test loop would never have touched.
-        if to_run:
-            random.shuffle(to_run)
-            installcheck_args = f'TESTS="{" ".join(to_run)}"'
-            m_advisory["include"].append(
-                build_debug_config(
-                    {
-                        "coverage": False,
-                        "installcheck_args": installcheck_args,
-                        "name": "Flaky Check Debug",
-                        "pg": PG18_LATEST,
-                        "pginstallcheck": False,
-                    }
-                )
+if tests:
+    to_run = [t for t in list(tests) if t not in flaky_exclude_tests] * 20
+    # Skip the Flaky job when every changed test is excluded. Otherwise
+    # TESTS="" makes `make installcheck` run the full suite, which exposes
+    # pre-existing XX000s the per-test loop would never have touched.
+    if pull_request and to_run:
+        random.shuffle(to_run)
+        installcheck_args = f'TESTS="{" ".join(to_run)}"'
+        m_advisory["include"].append(
+            build_debug_config(
+                {
+                    "coverage": False,
+                    "installcheck_args": installcheck_args,
+                    "name": "Flaky Check Debug",
+                    "pg": PG18_LATEST,
+                    "pginstallcheck": False,
+                }
             )
+        )
 
-        valgrind_tests = [t for t in tests if t not in valgrind_exclude_tests]
-        if valgrind_tests:
-            random.shuffle(valgrind_tests)
-            m_advisory["include"].append(
-                build_debug_config(
-                    {
-                        "coverage": False,
-                        "installcheck_args": f'TESTS="{" ".join(valgrind_tests)}"',
-                        "name": "Valgrind Changed Tests Debug",
-                        "pg": PG18_LATEST,
-                        "pginstallcheck": False,
-                        "valgrind": True,
-                        "extra_packages": "clang llvm llvm-dev valgrind",
-                        "tsdb_build_args": "-DWARNINGS_AS_ERRORS=ON -DTEST_TIMEOUT=600",
-                        "pg_extra_args": (
-                            "--enable-debug --enable-cassert "
-                            "--with-llvm LLVM_CONFIG=llvm-config "
-                            'CFLAGS="-gdwarf-4 -Og -DUSE_VALGRIND"'
-                        ),
-                    }
-                )
+    valgrind_tests = [t for t in tests if t not in valgrind_exclude_tests]
+    if not pull_request and valgrind_tests:
+        random.shuffle(valgrind_tests)
+        m_advisory["include"].append(
+            build_debug_config(
+                {
+                    "coverage": False,
+                    "installcheck_args": f'TESTS="{" ".join(valgrind_tests)}"',
+                    "name": "Valgrind Changed Tests Debug",
+                    "pg": PG18_LATEST,
+                    "pginstallcheck": False,
+                    "valgrind": True,
+                    "extra_packages": "clang llvm llvm-dev valgrind",
+                    "tsdb_build_args": "-DWARNINGS_AS_ERRORS=ON -DTEST_TIMEOUT=600",
+                    "pg_extra_args": (
+                        "--enable-debug --enable-cassert "
+                        "--with-llvm LLVM_CONFIG=llvm-config "
+                        'CFLAGS="-gdwarf-4 -Og -DUSE_VALGRIND"'
+                    ),
+                }
             )
+        )
 
 # generate commands to set github action variables
 with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
