@@ -135,19 +135,31 @@ cagg_update_granular_refresh_enabled(ContinuousAgg *agg, bool granular_refresh_e
  *
  * The source is the relation the query returned by
  * ts_continuous_agg_get_query() reads from, so its grouping target entries
- * hold the expressions the continuous aggregate groups by. For a continuous
- * aggregate this is the raw hypertable.
+ * hold the expressions the continuous aggregate groups by. For a regular
+ * continuous aggregate this is the raw hypertable. For a hierarchical
+ * continuous aggregate the raw hypertable is the parent's materialization
+ * hypertable, but the query reads from the parent's user view instead, so the
+ * source is that view.
  */
 static bool
 cagg_groups_by_source_column(ContinuousAgg *agg, Hypertable *mat_ht, const char *colname)
 {
 	Query *query = ts_continuous_agg_get_query(agg);
 	Oid source_relid = ts_hypertable_id_to_relid(agg->data.raw_hypertable_id, false);
+	ContinuousAgg *parent =
+		ts_continuous_agg_find_by_mat_hypertable_id(agg->data.raw_hypertable_id, true);
+
+	/* A hierarchical continuous aggregate reads from the parent's user view */
+	if (parent != NULL)
+	{
+		source_relid = parent->relid;
+	}
+
 	AttrNumber source_attno = get_attnum(source_relid, colname);
-	ListCell *lc;
 
 	Ensure(source_attno > 0, "granular refresh column \"%s\" not found", colname);
 
+	ListCell *lc;
 	foreach (lc, query->groupClause)
 	{
 		SortGroupClause *gc = lfirst_node(SortGroupClause, lc);
