@@ -66,12 +66,9 @@ def get_referenced_issues(pr_number):
 # Check if a line matches any of the specified patterns
 def is_valid_line(line):
     patterns = [
-        r"^Fixes:\s#[0-9]+.*$",
-        r"^Implements:\s#[0-9]+.*$",
-        r"^Thanks:\s.*$",
-        r"^Backward-Incompatible Change:\s#[0-9]+.*$",
-        r"^Loader:\s#[0-9]+.*$",
-        r"^Setting:\s.*$",
+        r"^(Fixes|Implements|Backward-Incompatible|Loader):(\s+#[0-9]+)*(\s+[^#\s].*)?$",
+        r"^Thanks:\s+@.*$",
+        r"^Setting:\s+\S.*$",
     ]
     for pattern in patterns:
         if re.match(pattern, line):
