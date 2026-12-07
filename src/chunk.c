@@ -614,7 +614,7 @@ set_attoptions(Relation ht_rel, Oid chunk_oid)
 
 	if (alter_cmds != NIL)
 	{
-		AlterTableInternal(chunk_oid, alter_cmds, false);
+		ts_alter_table_with_event_trigger(chunk_oid, NULL, alter_cmds, false);
 		list_free_deep(alter_cmds);
 	}
 }
@@ -640,6 +640,40 @@ static void
 copy_hypertable_acl_to_relid(const Hypertable *ht, const Oid owner_id, const Oid relid)
 {
 	ts_copy_relation_acl(ht->main_table_relid, relid, owner_id);
+}
+
+/* Define the chunk table, firing event triggers if enabled */
+static ObjectAddress
+chunk_define_table(CreateStmt *stmt, char relkind, Oid owner)
+{
+	ObjectAddress address;
+	bool pushed = ts_guc_enable_event_triggers && EventTriggerBeginCompleteQuery();
+
+	PG_TRY();
+	{
+		if (ts_guc_enable_event_triggers)
+		{
+			EventTriggerDDLCommandStart((Node *) stmt);
+		}
+
+		address = ts_relation_define(stmt, relkind, owner);
+
+		if (pushed)
+		{
+			EventTriggerCollectSimpleCommand(address, InvalidObjectAddress, (Node *) stmt);
+			EventTriggerDDLCommandEnd((Node *) stmt);
+		}
+	}
+	PG_FINALLY();
+	{
+		if (pushed)
+		{
+			EventTriggerEndCompleteQuery();
+		}
+	}
+	PG_END_TRY();
+
+	return address;
 }
 
 /*
@@ -716,22 +750,7 @@ ts_chunk_create_table(const Chunk *chunk, const Hypertable *ht, const char *sche
 	stmt.relation->relpersistence = rel->rd_rel->relpersistence;
 	owner = rel->rd_rel->relowner;
 
-	/* Prepare event trigger state and invoke ddl_command_start triggers */
-	if (ts_guc_enable_event_triggers)
-	{
-		EventTriggerBeginCompleteQuery();
-		EventTriggerDDLCommandStart((Node *) &stmt);
-	}
-
-	address = ts_relation_define(&stmt, chunk->relkind, owner);
-
-	/* Invoke ddl_command_end triggers and clean up the event trigger state */
-	if (ts_guc_enable_event_triggers)
-	{
-		EventTriggerCollectSimpleCommand(address, InvalidObjectAddress, (Node *) &stmt);
-		EventTriggerDDLCommandEnd((Node *) &stmt);
-		EventTriggerEndCompleteQuery();
-	}
+	address = chunk_define_table(&stmt, chunk->relkind, owner);
 
 	/* Make the newly defined relation visible so that we can update the
 	 * ACL. */
@@ -1391,14 +1410,9 @@ chunk_add_inheritance(Chunk *chunk, const Hypertable *ht)
 								 (char *) ts_chunk_get_table_name(chunk),
 								 0),
 	};
-	LOCKMODE lockmode = AlterTableGetLockLevel(alterstmt.cmds);
-	AlterTableUtilityContext atcontext = {
-		.relid = AlterTableLookupRelation(&alterstmt, lockmode),
-	};
+	Oid relid = ts_alter_table_stmt_with_event_trigger(&alterstmt);
 
-	AlterTable(&alterstmt, lockmode, &atcontext);
-
-	chunk_reset_inherited_flags(atcontext.relid);
+	chunk_reset_inherited_flags(relid);
 }
 
 static Chunk *

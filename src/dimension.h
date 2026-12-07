@@ -179,6 +179,7 @@ extern int ts_dimension_count_by_hypertable_id(int32 hypertable_id);
 extern DimensionVec *ts_dimension_get_slices(const Dimension *dim);
 extern int ts_dimension_set_type(Dimension *dim, Oid newtype);
 extern TSDLLEXPORT Oid ts_dimension_get_partition_type(const Dimension *dim);
+extern TSDLLEXPORT void ts_dimension_check_column_type(const Dimension *dim, Oid atttypid);
 extern int ts_dimension_set_name(Dimension *dim, const char *newname);
 extern TSDLLEXPORT int ts_dimension_set_chunk_interval(Dimension *dim, int64 chunk_interval);
 extern int ts_dimension_set_compress_interval(Dimension *dim, int64 compress_interval);

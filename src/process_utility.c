@@ -2875,7 +2875,7 @@ alter_hypertable_constraint(Hypertable *ht, Oid chunk_relid, void *arg)
 
 	if (cmd_constraint->conname != NULL)
 	{
-		AlterTableInternal(chunk_relid, list_make1(cmd), false);
+		ts_alter_table_with_event_trigger(chunk_relid, NULL, list_make1(cmd), false);
 	}
 	else
 	{
@@ -2905,7 +2905,7 @@ validate_hypertable_constraint(Hypertable *ht, Oid chunk_relid, void *arg)
 
 	/* do not pass down the VALIDATE RECURSE subtype */
 	chunk_cmd->subtype = AT_ValidateConstraint;
-	AlterTableInternal(chunk_relid, list_make1(chunk_cmd), false);
+	ts_alter_table_with_event_trigger(chunk_relid, NULL, list_make1(chunk_cmd), false);
 }
 
 static void
@@ -4951,7 +4951,7 @@ process_altertable_chunk(Hypertable *ht, Oid chunk_relid, void *arg)
 		return;
 	}
 
-	AlterTableInternal(chunk_relid, list_make1(cmd), false);
+	ts_alter_table_with_event_trigger(chunk_relid, NULL, list_make1(cmd), false);
 }
 
 /*
@@ -4972,7 +4972,7 @@ process_altertable_chunk_trigger(Hypertable *ht, Oid chunk_relid, void *arg)
 		return;
 	}
 
-	AlterTableInternal(chunk_relid, list_make1(cmd), false);
+	ts_alter_table_with_event_trigger(chunk_relid, NULL, list_make1(cmd), false);
 }
 
 static void
@@ -5013,7 +5013,7 @@ process_altertable_chunk_replica_identity(Hypertable *ht, Oid chunk_relid, void 
 		stmt->name = get_rel_name(chunk_index_relid);
 	}
 
-	AlterTableInternal(chunk_relid, list_make1(cmd), false);
+	ts_alter_table_with_event_trigger(chunk_relid, NULL, list_make1(cmd), false);
 }
 
 static void
@@ -5136,7 +5136,7 @@ process_altertable_chunk_propagate_to_compressed(AlterTableCmd *cmd, Oid relid)
 	/* set tablespace for compressed chunk */
 	if (OidIsValid(compressed_relid))
 	{
-		AlterTableInternal(compressed_relid, list_make1(cmd), false);
+		ts_alter_table_with_event_trigger(compressed_relid, NULL, list_make1(cmd), false);
 	}
 }
 
@@ -5299,7 +5299,6 @@ process_altertable_start_table(ProcessUtilityArgs *args)
 			{
 				if (ht != NULL)
 				{
-					EventTriggerAlterTableStart(args->parsetree);
 					/* If we dealt with the option, we remove it from the
 					 * list. We do not set the result variable since there
 					 * could be other options that are not dealt with. */
@@ -5381,7 +5380,7 @@ static void
 alter_table_by_relation(RangeVar *relation, AlterTableCmd *cmd)
 {
 	const Oid relid = RangeVarGetRelid(relation, NoLock, true);
-	AlterTableInternal(relid, list_make1(cmd), false);
+	ts_alter_table_with_event_trigger(relid, NULL, list_make1(cmd), false);
 }
 
 /* Run an alter table command on a relation given by name */
@@ -5402,7 +5401,7 @@ alter_hypertable_by_id(int32 hypertable_id, AlterTableStmt *stmt, AlterTableCmd 
 	ts_hypertable_permissions_check_by_id(ht->fd.id);
 	check_alter_table_allowed_on_ht_with_compression(ht, stmt);
 	relation_not_only(stmt->relation);
-	AlterTableInternal(ht->main_table_relid, list_make1(cmd), false);
+	ts_alter_table_with_event_trigger(ht->main_table_relid, NULL, list_make1(cmd), false);
 	(*extra)(ht, cmd);
 	ts_cache_release(&hcache);
 }

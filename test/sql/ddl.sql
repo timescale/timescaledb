@@ -245,3 +245,30 @@ INSERT INTO typed_ht VALUES (2, 2.5, 2);
 SELECT * FROM typed_ht ORDER BY time;
 DROP TABLE typed_ht;
 DROP TYPE typed_ht_type;
+-- DDL run on another hypertable while ALTER TABLE runs keeps the dimension type in sync
+CREATE TABLE nested_ht(time int NOT NULL, value int);
+SELECT table_name FROM create_hypertable('nested_ht', 'time', chunk_time_interval => 10);
+CREATE TABLE nested_other(time int NOT NULL, value int);
+SELECT table_name FROM create_hypertable('nested_other', 'time', chunk_time_interval => 10);
+ALTER TABLE nested_other ALTER COLUMN value SET STATISTICS 100;
+CREATE FUNCTION nested_set_option() RETURNS int LANGUAGE plpgsql VOLATILE AS
+$$ BEGIN ALTER TABLE nested_other SET (timescaledb.chunk_interval = 20); RETURN 1; END $$;
+CREATE FUNCTION nested_insert() RETURNS int LANGUAGE plpgsql VOLATILE AS
+$$ BEGIN INSERT INTO nested_other VALUES (1, 1); RETURN 1; END $$;
+CREATE FUNCTION nested_default(text) RETURNS int LANGUAGE plpgsql STABLE AS
+$$ BEGIN IF $1 = 'insert' THEN RETURN nested_insert(); END IF; RETURN nested_set_option(); END $$;
+ALTER TABLE nested_ht ALTER COLUMN time TYPE bigint, ADD COLUMN c1 int DEFAULT nested_default('option');
+SELECT h.table_name, d.column_type::regtype, a.atttypid::regtype
+FROM _timescaledb_catalog.dimension d
+JOIN _timescaledb_catalog.hypertable h ON h.id = d.hypertable_id
+JOIN pg_attribute a ON a.attrelid = pg_catalog.format('%I.%I', h.schema_name, h.table_name)::regclass AND a.attname = d.column_name
+WHERE h.table_name IN ('nested_ht', 'nested_other') ORDER BY 1;
+ALTER TABLE nested_ht ALTER COLUMN time TYPE int, ADD COLUMN c2 int DEFAULT nested_default('insert');
+SELECT h.table_name, d.column_type::regtype, a.atttypid::regtype
+FROM _timescaledb_catalog.dimension d
+JOIN _timescaledb_catalog.hypertable h ON h.id = d.hypertable_id
+JOIN pg_attribute a ON a.attrelid = pg_catalog.format('%I.%I', h.schema_name, h.table_name)::regclass AND a.attname = d.column_name
+WHERE h.table_name IN ('nested_ht', 'nested_other') ORDER BY 1;
+SELECT count(*) FROM show_chunks('nested_other');
+DROP TABLE nested_ht, nested_other;
+DROP FUNCTION nested_default(text), nested_insert(), nested_set_option();

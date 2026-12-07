@@ -930,6 +930,19 @@ ts_dimension_get_partition_type(const Dimension *dim)
 	return dim->partitioning != NULL ? dim->partitioning->partfunc.rettype : dim->fd.column_type;
 }
 
+/* Error out if the catalog type of the dimension column is not its actual type */
+void
+ts_dimension_check_column_type(const Dimension *dim, Oid atttypid)
+{
+	if (atttypid != dim->fd.column_type)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("type of partitioning column \"%s\" does not match its dimension",
+						NameStr(dim->fd.column_name))));
+	}
+}
+
 int
 ts_dimension_set_name(Dimension *dim, const char *newname)
 {
