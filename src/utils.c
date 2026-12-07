@@ -1659,30 +1659,79 @@ ts_get_relnatts(Oid relid)
 	return result;
 }
 
-/*
- * Wrap AlterTableInternal() for event trigger handling.
- *
- * AlterTableInternal can be called as a utility command, which is common in a
- * SQL function that alters a table in some form when called in the form
- * SELECT <cmd> INTO <table>. This is transformed into a process utility
- * command (CREATE TABLE AS), which expects an event trigger context to be
- * set up.
- *
- * The "cmd" parameter can be set to a higher-level command that caused the
- * alter table to occur. If "cmd" is set to NULL, the "cmds" list will be used
- * instead.
- */
+/* Push a new event trigger state, returns whether one was pushed */
+static bool
+event_trigger_isolate_begin(Node *parsetree)
+{
+	if (EventTriggerBeginCompleteQuery())
+	{
+		return true;
+	}
+
+	EventTriggerAlterTableStart(parsetree);
+	return false;
+}
+
+static void
+event_trigger_isolate_end(bool pushed)
+{
+	if (pushed)
+	{
+		EventTriggerEndCompleteQuery();
+	}
+	else
+	{
+		EventTriggerAlterTableEnd();
+	}
+}
+
+/* Run AlterTableInternal() without changing the caller's event trigger state */
 void
 ts_alter_table_with_event_trigger(Oid relid, Node *cmd, List *cmds, bool recurse)
 {
-	if (cmd == NULL)
+	Node *volatile trigger_cmd = cmd ? cmd : (Node *) cmds;
+	bool pushed = event_trigger_isolate_begin(trigger_cmd);
+	PG_TRY();
 	{
-		cmd = (Node *) cmds;
+		if (pushed)
+		{
+			EventTriggerAlterTableStart(trigger_cmd);
+		}
+		AlterTableInternal(relid, cmds, recurse);
 	}
+	PG_FINALLY();
+	{
+		event_trigger_isolate_end(pushed);
+	}
+	PG_END_TRY();
+}
 
-	EventTriggerAlterTableStart(cmd);
-	AlterTableInternal(relid, cmds, recurse);
-	EventTriggerAlterTableEnd();
+/* Run AlterTable() without changing the caller's event trigger state */
+Oid
+ts_alter_table_stmt_with_event_trigger(AlterTableStmt *stmt)
+{
+	LOCKMODE lockmode = AlterTableGetLockLevel(stmt->cmds);
+	AlterTableUtilityContext atcontext = {
+		.relid = AlterTableLookupRelation(stmt, lockmode),
+	};
+
+	bool pushed = event_trigger_isolate_begin((Node *) stmt);
+	PG_TRY();
+	{
+		if (pushed)
+		{
+			EventTriggerAlterTableStart((Node *) stmt);
+		}
+		EventTriggerAlterTableRelid(atcontext.relid);
+		AlterTable(stmt, lockmode, &atcontext);
+	}
+	PG_FINALLY();
+	{
+		event_trigger_isolate_end(pushed);
+	}
+	PG_END_TRY();
+
+	return atcontext.relid;
 }
 
 void

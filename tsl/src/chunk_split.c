@@ -249,6 +249,12 @@ static Datum
 slot_get_partition_value(TupleTableSlot *slot, AttrNumber attnum, const SplitPoint *sp)
 {
 	bool isnull = false;
+
+	ts_dimension_check_column_type(sp->dim,
+								   TupleDescAttr(slot->tts_tupleDescriptor,
+												 AttrNumberGetAttrOffset(attnum))
+									   ->atttypid);
+
 	Datum value = slot_getattr(slot, attnum, &isnull);
 
 	/*

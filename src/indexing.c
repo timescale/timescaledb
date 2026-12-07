@@ -499,10 +499,6 @@ ts_indexing_root_table_create_index(IndexStmt *stmt, const char *queryString,
 	/* Run parse analysis ... */
 	stmt = transformIndexStmt(relid, stmt, queryString);
 
-	/* ... and do it */
-	EventTriggerAlterTableStart((Node *) stmt);
-
-	(void) total_parts;
 	root_table_address = DefineIndexCompat(relid, /* OID of heap relation */
 										   stmt,
 										   InvalidOid,				/* no predefined OID */

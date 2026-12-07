@@ -72,15 +72,6 @@ typedef struct CompressChunkCxt
 
 static Oid get_compressed_chunk_index_for_recompression(Chunk *uncompressed_chunk);
 
-static Node *
-create_dummy_query()
-{
-	RawStmt *query = NULL;
-	query = makeNode(RawStmt);
-	query->stmt = (Node *) makeNode(SelectStmt);
-	return (Node *) query;
-}
-
 void
 compression_chunk_size_catalog_insert(int32 src_chunk_id, const RelationSize *src_size,
 									  const RelationSize *compress_size,
@@ -499,14 +490,6 @@ compress_chunk_impl(Oid hypertable_relid, Oid chunk_relid, CompressionSettings *
 	mergable_chunk = settings ? NULL : find_chunk_to_merge_into(cxt.srcht, cxt.srcht_chunk);
 	if (!mergable_chunk)
 	{
-		/*
-		 * Set up a dummy parsetree since we're calling AlterTableInternal
-		 * inside create_compress_chunk(). We can use anything here because we
-		 * are not calling EventTriggerDDLCommandEnd but we use a parse tree
-		 * type that CreateCommandTag can handle to avoid spurious printouts
-		 * in the event that EventTriggerDDLCommandEnd is called.
-		 */
-		EventTriggerAlterTableStart(create_dummy_query());
 		/* create compressed chunk and a new table */
 		if (settings)
 		{
@@ -518,8 +501,6 @@ compress_chunk_impl(Oid hypertable_relid, Oid chunk_relid, CompressionSettings *
 				(errmsg("new columnstore chunk \"%s.%s\" created",
 						get_namespace_name(get_rel_namespace(compress_chunk_relid)),
 						get_rel_name(compress_chunk_relid))));
-
-		EventTriggerAlterTableEnd();
 	}
 	else
 	{
@@ -925,17 +906,9 @@ tsl_create_compressed_chunk(PG_FUNCTION_ARGS)
 	/* Acquire locks on catalog tables to keep till end of txn */
 	LockRelationOid(catalog_get_table_id(ts_catalog_get(), CHUNK), RowExclusiveLock);
 
-	/*
-	 * Set up a dummy parsetree since we're calling AlterTableInternal inside
-	 * create_compress_chunk(). We can use anything here because we are not
-	 * calling EventTriggerDDLCommandEnd but we use a parse tree type that
-	 * CreateCommandTag can handle to avoid spurious printouts.
-	 */
-	EventTriggerAlterTableStart(create_dummy_query());
 	chunk_was_compressed = ts_chunk_is_compressed(cxt.srcht_chunk);
 	/* Create compressed chunk using existing table */
 	create_compress_chunk(cxt.srcht_chunk, chunk_table, false, NULL);
-	EventTriggerAlterTableEnd();
 
 	/* Insert empty stats to compression_chunk_size */
 	compression_chunk_size_catalog_insert(cxt.srcht_chunk->fd.id,

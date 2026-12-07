@@ -23,6 +23,7 @@
 #include "hypertable_cache.h"
 
 #include "partition_chunk.h"
+#include "utils.h"
 
 void _executor_init(void);
 void _executor_fini(void);
@@ -373,12 +374,7 @@ partition_chunk_attach(const Hypertable *ht, const Chunk *chunk)
 								 0),
 	};
 
-	LOCKMODE lockmode = AlterTableGetLockLevel(alterstmt.cmds);
-	AlterTableUtilityContext atcontext = {
-		.relid = AlterTableLookupRelation(&alterstmt, lockmode),
-	};
-
-	AlterTable(&alterstmt, lockmode, &atcontext);
+	ts_alter_table_stmt_with_event_trigger(&alterstmt);
 }
 
 /*
