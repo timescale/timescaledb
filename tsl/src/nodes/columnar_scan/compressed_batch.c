@@ -260,10 +260,11 @@ decompress_column(DecompressContext *dcontext, DecompressBatchState *batch_state
 	column_values->arrow = NULL;
 
 	/* Detoast the compressed datum. */
-	Datum detoasted = PointerGetDatum(
-		detoaster_detoast_attr_copy((struct varlena *) DatumGetPointer(column_values->storage.compressed),
-									&dcontext->detoaster,
-									batch_state->per_batch_context));
+	Datum detoasted =
+		PointerGetDatum(detoaster_detoast_attr_copy((struct varlena *) DatumGetPointer(
+														column_values->storage.compressed),
+													&dcontext->detoaster,
+													batch_state->per_batch_context));
 
 	CompressedDataHeader *header = (CompressedDataHeader *) detoasted;
 
@@ -997,7 +998,10 @@ decompress_data_columns(DecompressContext *dcontext, DecompressBatchState *batch
 			for (uint16 row = 0; row < batch_state->next_batch_row; row++)
 			{
 				DecompressResult result = iterator->try_next(iterator);
-				Ensure(!result.is_done, "iterator column %d out of sync at row %d after lazy decompression", i, row);
+				Ensure(!result.is_done,
+					   "iterator column %d out of sync at row %d after lazy decompression",
+					   i,
+					   row);
 			}
 		}
 	}
@@ -1068,7 +1072,10 @@ compressed_batch_set_compressed_tuple(DecompressContext *dcontext,
 						getmissingattr(dcontext->uncompressed_chunk_tdesc,
 									   column_description->uncompressed_chunk_attno,
 									   &isnull);
-					decompress_scalar_column(column_values, default_value, isnull, column_description->by_value);
+					decompress_scalar_column(column_values,
+											 default_value,
+											 isnull,
+											 column_description->by_value);
 					break;
 				}
 
