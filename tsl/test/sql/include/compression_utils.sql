@@ -44,6 +44,16 @@ CREATE OR REPLACE FUNCTION _timescaledb_internal.gorilla_compressor_finish(inter
    AS :MODULE_PATHNAME, 'ts_gorilla_compressor_finish'
    LANGUAGE C IMMUTABLE PARALLEL SAFE STRICT;
 
+CREATE OR REPLACE FUNCTION _timescaledb_internal.afc_compressor_append(internal, ANYELEMENT)
+   RETURNS internal
+   AS :MODULE_PATHNAME, 'ts_afc_compressor_append'
+   LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE OR REPLACE FUNCTION _timescaledb_internal.afc_compressor_finish(internal)
+   RETURNS _timescaledb_internal.compressed_data
+   AS :MODULE_PATHNAME, 'ts_afc_compressor_finish'
+   LANGUAGE C IMMUTABLE PARALLEL SAFE STRICT;
+
 CREATE OR REPLACE FUNCTION _timescaledb_internal.compressor_append_timestamptz(internal, timestamptz)
    RETURNS internal
    AS :MODULE_PATHNAME, 'ts_deltadelta_compressor_append'
@@ -137,6 +147,12 @@ CREATE AGGREGATE _timescaledb_internal.compress_gorilla(ANYELEMENT) (
     STYPE = internal,
     SFUNC = _timescaledb_internal.gorilla_compressor_append,
     FINALFUNC = _timescaledb_internal.gorilla_compressor_finish
+);
+
+CREATE AGGREGATE _timescaledb_internal.compress_afc(ANYELEMENT) (
+    STYPE = internal,
+    SFUNC = _timescaledb_internal.afc_compressor_append,
+    FINALFUNC = _timescaledb_internal.afc_compressor_finish
 );
 
 CREATE AGGREGATE _timescaledb_internal.compress_dictionary(ANYELEMENT) (

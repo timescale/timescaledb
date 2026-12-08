@@ -24,6 +24,7 @@
 #include "ts_catalog/catalog.h"
 #include <export.h>
 
+#include "compression/algorithms/afc.h"
 #include "compression/algorithms/aic.h"
 #include "compression/algorithms/array.h"
 #include "compression/algorithms/bool_compress.h"
@@ -806,6 +807,155 @@ test_aic3(bool have_nulls, bool have_random)
 		{
 			TestAssertTrue(!nulls[i]);
 			TestAssertTrue(values[i] == DatumGetInt64(r.val));
+		}
+	}
+	r = iter->try_next(iter);
+	TestAssertTrue(r.is_done);
+}
+
+static uint64
+test_afc_datum_bits(Oid type, Datum value)
+{
+	if (type == FLOAT4OID)
+	{
+		float4 f = DatumGetFloat4(value);
+		uint32 bits;
+
+		memcpy(&bits, &f, sizeof(bits));
+		return bits;
+	}
+
+	float8 f = DatumGetFloat8(value);
+	uint64 bits;
+
+	memcpy(&bits, &f, sizeof(bits));
+	return bits;
+}
+
+static Datum
+test_afc_bits_datum(Oid type, uint64 bits)
+{
+	if (type == FLOAT4OID)
+	{
+		uint32 bits32 = (uint32) bits;
+		float4 f;
+
+		memcpy(&f, &bits32, sizeof(f));
+		return Float4GetDatum(f);
+	}
+
+	float8 f;
+
+	memcpy(&f, &bits, sizeof(f));
+	return Float8GetDatum(f);
+}
+
+static uint64
+test_afc_arrow_bits(Oid type, const ArrowArray *arrow, int i)
+{
+	if (type == FLOAT4OID)
+	{
+		return ((const uint32 *) arrow->buffers[1])[i];
+	}
+	return ((const uint64 *) arrow->buffers[1])[i];
+}
+
+/*
+ * Compress values with AFC and check that the forward iterator, the bulk
+ * decompression and the reverse iterator return the same bit patterns. The
+ * random values are arbitrary bit patterns. The other values have two decimal
+ * places.
+ */
+static void
+test_afc(Oid type, bool have_nulls, bool have_random)
+{
+	Compressor *compressor = afc_compressor_for_type(type);
+	Datum compressed;
+
+	uint64 bits[TEST_ELEMENTS];
+	bool nulls[TEST_ELEMENTS];
+	for (int i = 0; i < TEST_ELEMENTS; i++)
+	{
+		if (have_random)
+		{
+			/* Also add some stretches of equal numbers. */
+			int base = i;
+			if (i % 37 < 4)
+			{
+				base = 1;
+			}
+			else if (i % 53 < 2)
+			{
+				base = 2;
+			}
+
+			bits[i] = test_hash64(base);
+			if (type == FLOAT4OID)
+			{
+				bits[i] &= PG_UINT32_MAX;
+			}
+		}
+		else if (type == FLOAT4OID)
+		{
+			bits[i] = test_afc_datum_bits(type, Float4GetDatum((float4) (i / 100.0)));
+		}
+		else
+		{
+			bits[i] = test_afc_datum_bits(type, Float8GetDatum(i / 100.0));
+		}
+
+		nulls[i] = have_nulls && i % 29 == 0;
+
+		if (nulls[i])
+		{
+			compressor->append_null(compressor);
+		}
+		else
+		{
+			compressor->append_val(compressor, test_afc_bits_datum(type, bits[i]));
+		}
+	}
+
+	compressed = PointerGetDatum(compressor->finish(compressor));
+	TestAssertTrue(DatumGetPointer(compressed) != NULL);
+
+	/* Forward decompression. */
+	DecompressionIterator *iter = afc_decompression_iterator_from_datum_forward(compressed, type);
+	ArrowArray *bulk_result = afc_decompress_all(compressed, type, CurrentMemoryContext);
+	for (int i = 0; i < TEST_ELEMENTS; i++)
+	{
+		DecompressResult r = iter->try_next(iter);
+		TestAssertTrue(!r.is_done);
+		if (r.is_null)
+		{
+			TestAssertTrue(nulls[i]);
+			TestAssertTrue(!arrow_row_is_valid(bulk_result->buffers[0], i));
+		}
+		else
+		{
+			TestAssertTrue(!nulls[i]);
+			TestAssertTrue(arrow_row_is_valid(bulk_result->buffers[0], i));
+			TestAssertTrue(bits[i] == test_afc_datum_bits(type, r.val));
+			TestAssertTrue(bits[i] == test_afc_arrow_bits(type, bulk_result, i));
+		}
+	}
+	DecompressResult r = iter->try_next(iter);
+	TestAssertTrue(r.is_done);
+
+	/* Reverse decompression. */
+	iter = afc_decompression_iterator_from_datum_reverse(compressed, type);
+	for (int i = TEST_ELEMENTS - 1; i >= 0; i--)
+	{
+		DecompressResult r = iter->try_next(iter);
+		TestAssertTrue(!r.is_done);
+		if (r.is_null)
+		{
+			TestAssertTrue(nulls[i]);
+		}
+		else
+		{
+			TestAssertTrue(!nulls[i]);
+			TestAssertTrue(bits[i] == test_afc_datum_bits(type, r.val));
 		}
 	}
 	r = iter->try_next(iter);
@@ -1909,6 +2059,16 @@ ts_test_compression(PG_FUNCTION_ARGS)
 	test_aic3(/* have_nulls = */ false, /* have_random = */ true);
 	test_aic3(/* have_nulls = */ true, /* have_random = */ false);
 	test_aic3(/* have_nulls = */ true, /* have_random = */ true);
+
+	for (int t = 0; t < 2; t++)
+	{
+		Oid type = t == 0 ? FLOAT8OID : FLOAT4OID;
+
+		test_afc(type, /* have_nulls = */ false, /* have_random = */ false);
+		test_afc(type, /* have_nulls = */ false, /* have_random = */ true);
+		test_afc(type, /* have_nulls = */ true, /* have_random = */ false);
+		test_afc(type, /* have_nulls = */ true, /* have_random = */ true);
+	}
 
 	/* Some tests for zig-zag encoding overflowing the original element width. */
 	test_delta4(test_delta4_case1, sizeof(test_delta4_case1) / sizeof(*test_delta4_case1));

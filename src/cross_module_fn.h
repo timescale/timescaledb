@@ -161,6 +161,8 @@ typedef struct CrossModuleFunctions
 	PGFunction deltadelta_compressor_finish;
 	PGFunction aic_compressor_append;
 	PGFunction aic_compressor_finish;
+	PGFunction afc_compressor_append;
+	PGFunction afc_compressor_finish;
 	PGFunction gorilla_compressor_append;
 	PGFunction gorilla_compressor_finish;
 	PGFunction dictionary_compressor_append;
