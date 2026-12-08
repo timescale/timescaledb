@@ -1,0 +1,1 @@
+Fixes: #11245 Block continuous aggregates in temporary schemas

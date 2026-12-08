@@ -13,11 +13,14 @@
 #include <catalog/indexing.h>
 #include <catalog/namespace.h>
 #include <catalog/objectaccess.h>
+#include <catalog/objectaddress.h>
 #include <catalog/pg_am.h>
 #include <catalog/pg_authid_d.h>
 #include <catalog/pg_cast.h>
 #include <catalog/pg_inherits.h>
+#include <catalog/pg_namespace.h>
 #include <catalog/pg_operator.h>
+#include <catalog/pg_proc.h>
 #include <catalog/pg_type.h>
 #include <commands/event_trigger.h>
 #include <commands/tablecmds.h>
@@ -27,7 +30,6 @@
 #include <nodes/nodeFuncs.h>
 #include <parser/parse_coerce.h>
 #include <parser/parse_func.h>
-#include <parser/scansup.h>
 #include <storage/lockdefs.h>
 #include <utils/acl.h>
 #include <utils/builtins.h>
@@ -565,63 +567,6 @@ ts_get_interval_period_approx(Interval *interval)
 		   ((((int64) interval->month * DAYS_PER_MONTH) + interval->day) * USECS_PER_DAY);
 }
 
-#define DAYS_PER_WEEK 7
-#define DAYS_PER_QUARTER 89
-#define YEARS_PER_DECADE 10
-#define YEARS_PER_CENTURY 100
-#define YEARS_PER_MILLENNIUM 1000
-
-/* Returns approximate period in microseconds */
-int64
-ts_date_trunc_interval_period_approx(text *units)
-{
-	int decode_type, val;
-	char *lowunits =
-		downcase_truncate_identifier(VARDATA_ANY(units), VARSIZE_ANY_EXHDR(units), false);
-
-	decode_type = DecodeUnits(0, lowunits, &val);
-
-	if (decode_type != UNITS)
-	{
-		return -1;
-	}
-
-	switch (val)
-	{
-		case DTK_WEEK:
-			return DAYS_PER_WEEK * USECS_PER_DAY;
-		case DTK_MILLENNIUM:
-			return YEARS_PER_MILLENNIUM * DAYS_PER_YEAR * USECS_PER_DAY;
-		case DTK_CENTURY:
-			return YEARS_PER_CENTURY * DAYS_PER_YEAR * USECS_PER_DAY;
-		case DTK_DECADE:
-			return YEARS_PER_DECADE * DAYS_PER_YEAR * USECS_PER_DAY;
-		case DTK_YEAR:
-			return 1 * DAYS_PER_YEAR * USECS_PER_DAY;
-		case DTK_QUARTER:
-			return DAYS_PER_QUARTER * USECS_PER_DAY;
-		case DTK_MONTH:
-			return DAYS_PER_MONTH * USECS_PER_DAY;
-		case DTK_DAY:
-			return USECS_PER_DAY;
-		case DTK_HOUR:
-			return USECS_PER_HOUR;
-		case DTK_MINUTE:
-			return USECS_PER_MINUTE;
-		case DTK_SECOND:
-			return USECS_PER_SEC;
-		case DTK_MILLISEC:
-			return USECS_PER_SEC / 1000;
-		case DTK_MICROSEC:
-			return 1;
-		default:
-			ereport(ERROR,
-					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-					 errmsg("timestamp units \"%s\" not supported", lowunits)));
-	}
-	return -1;
-}
-
 Oid
 ts_inheritance_parent_relid(Oid relid)
 {
@@ -1053,6 +998,15 @@ ts_get_integer_now_func(const Dimension *open_dim, bool fail_if_not_found)
 	List *name = list_make2(makeString((char *) NameStr(open_dim->fd.integer_now_func_schema)),
 							makeString((char *) NameStr(open_dim->fd.integer_now_func)));
 	now_func = LookupFuncName(name, 0, argtypes, false);
+
+	if (get_func_prokind(now_func) != PROKIND_FUNCTION || get_func_retset(now_func))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_FUNCTION),
+				 (errmsg("invalid integer_now function"),
+				  errhint("integer_now function must be a plain function that does not return a "
+						  "set"))));
+	}
 
 	if (get_func_rettype(now_func) != rettype)
 	{
@@ -1705,30 +1659,79 @@ ts_get_relnatts(Oid relid)
 	return result;
 }
 
-/*
- * Wrap AlterTableInternal() for event trigger handling.
- *
- * AlterTableInternal can be called as a utility command, which is common in a
- * SQL function that alters a table in some form when called in the form
- * SELECT <cmd> INTO <table>. This is transformed into a process utility
- * command (CREATE TABLE AS), which expects an event trigger context to be
- * set up.
- *
- * The "cmd" parameter can be set to a higher-level command that caused the
- * alter table to occur. If "cmd" is set to NULL, the "cmds" list will be used
- * instead.
- */
+/* Push a new event trigger state, returns whether one was pushed */
+static bool
+event_trigger_isolate_begin(Node *parsetree)
+{
+	if (EventTriggerBeginCompleteQuery())
+	{
+		return true;
+	}
+
+	EventTriggerAlterTableStart(parsetree);
+	return false;
+}
+
+static void
+event_trigger_isolate_end(bool pushed)
+{
+	if (pushed)
+	{
+		EventTriggerEndCompleteQuery();
+	}
+	else
+	{
+		EventTriggerAlterTableEnd();
+	}
+}
+
+/* Run AlterTableInternal() without changing the caller's event trigger state */
 void
 ts_alter_table_with_event_trigger(Oid relid, Node *cmd, List *cmds, bool recurse)
 {
-	if (cmd == NULL)
+	Node *volatile trigger_cmd = cmd ? cmd : (Node *) cmds;
+	bool pushed = event_trigger_isolate_begin(trigger_cmd);
+	PG_TRY();
 	{
-		cmd = (Node *) cmds;
+		if (pushed)
+		{
+			EventTriggerAlterTableStart(trigger_cmd);
+		}
+		AlterTableInternal(relid, cmds, recurse);
 	}
+	PG_FINALLY();
+	{
+		event_trigger_isolate_end(pushed);
+	}
+	PG_END_TRY();
+}
 
-	EventTriggerAlterTableStart(cmd);
-	AlterTableInternal(relid, cmds, recurse);
-	EventTriggerAlterTableEnd();
+/* Run AlterTable() without changing the caller's event trigger state */
+Oid
+ts_alter_table_stmt_with_event_trigger(AlterTableStmt *stmt)
+{
+	LOCKMODE lockmode = AlterTableGetLockLevel(stmt->cmds);
+	AlterTableUtilityContext atcontext = {
+		.relid = AlterTableLookupRelation(stmt, lockmode),
+	};
+
+	bool pushed = event_trigger_isolate_begin((Node *) stmt);
+	PG_TRY();
+	{
+		if (pushed)
+		{
+			EventTriggerAlterTableStart((Node *) stmt);
+		}
+		EventTriggerAlterTableRelid(atcontext.relid);
+		AlterTable(stmt, lockmode, &atcontext);
+	}
+	PG_FINALLY();
+	{
+		event_trigger_isolate_end(pushed);
+	}
+	PG_END_TRY();
+
+	return atcontext.relid;
 }
 
 void
@@ -1890,31 +1893,6 @@ ts_update_placeholder(PG_FUNCTION_ARGS)
 	PG_RETURN_NULL();
 }
 
-/*
- * Get relation information from the syscache in one call.
- *
- * Returns relid and relkind. All are non-optional.
- */
-void
-ts_get_rel_info_by_name(const char *relnamespace, const char *relname, Oid *relid, char *relkind)
-{
-	HeapTuple tuple;
-	Form_pg_class cform;
-	Oid namespaceoid = get_namespace_oid(relnamespace, false);
-
-	tuple = SearchSysCache2(RELNAMENSP, PointerGetDatum(relname), ObjectIdGetDatum(namespaceoid));
-
-	if (!HeapTupleIsValid(tuple))
-	{
-		elog(ERROR, "cache lookup failed for relation %s.%s", relnamespace, relname);
-	}
-
-	cform = (Form_pg_class) GETSTRUCT(tuple);
-	*relid = cform->oid;
-	*relkind = cform->relkind;
-	ReleaseSysCache(tuple);
-}
-
 Oid
 ts_get_rel_am(Oid relid)
 {
@@ -1936,96 +1914,32 @@ ts_get_rel_am(Oid relid)
 	return amoid;
 }
 
-/*
- * Set reloption for relation.
- *
- * Most of the code is from ATExecSetRelOptions() in tablecmds.c since that
- * function is static and we also need to do a slightly different job.
- */
-static void
-relation_set_reloption_impl(Relation rel, List *options, LOCKMODE lockmode)
+/* Error out unless the current user owns the relation, or its schema if allowed. */
+TSDLLEXPORT void
+ts_check_relation_owner(Oid relid, bool allow_schema_owner)
 {
-	Datum repl_val[Natts_pg_class] = { 0 };
-	bool repl_null[Natts_pg_class] = { false };
-	bool repl_repl[Natts_pg_class] = { false };
-	bool isnull;
+	HeapTuple tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(relid));
 
-	Assert(rel->rd_rel->relkind == RELKIND_RELATION || rel->rd_rel->relkind == RELKIND_TOASTVALUE);
-
-	if (options == NIL)
-	{
-		return; /* nothing to do */
-	}
-
-	TS_DEBUG_LOG("setting reloptions for %s", RelationGetRelationName(rel));
-
-	Relation pgclass = table_open(RelationRelationId, RowExclusiveLock);
-	Oid relid = RelationGetRelid(rel);
-	HeapTuple tuple = SearchSysCacheLockedCopy1(RELOID, ObjectIdGetDatum(relid));
 	if (!HeapTupleIsValid(tuple))
 	{
-		elog(ERROR, "cache lookup failed for relation %u", relid);
+		return;
 	}
-	ItemPointerData otid = tuple->t_self;
 
-	/* Get the old reloptions */
-	Datum datum = SysCacheGetAttr(RELOID, tuple, Anum_pg_class_reloptions, &isnull);
+	Form_pg_class classform = (Form_pg_class) GETSTRUCT(tuple);
+	Oid owner = classform->relowner;
+	Oid nspid = classform->relnamespace;
+	char relkind = classform->relkind;
+	char *relname = pstrdup(NameStr(classform->relname));
 
-	/* Generate new proposed reloptions (text array) */
-	Datum newOptions =
-		transformRelOptions(isnull ? UnassignedDatum : datum, options, NULL, NULL, false, false);
-	(void) heap_reloptions(rel->rd_rel->relkind, newOptions, true);
+	ReleaseSysCache(tuple);
 
-	if (newOptions)
+	if (has_privs_of_role(GetUserId(), owner) ||
+		(allow_schema_owner && object_ownercheck(NamespaceRelationId, nspid, GetUserId())))
 	{
-		repl_val[AttrNumberGetAttrOffset(Anum_pg_class_reloptions)] = newOptions;
-	}
-	else
-	{
-		repl_null[AttrNumberGetAttrOffset(Anum_pg_class_reloptions)] = true;
+		return;
 	}
 
-	repl_repl[AttrNumberGetAttrOffset(Anum_pg_class_reloptions)] = true;
-
-	HeapTuple newtuple =
-		heap_modify_tuple(tuple, RelationGetDescr(pgclass), repl_val, repl_null, repl_repl);
-
-	CatalogTupleUpdate(pgclass, &newtuple->t_self, newtuple);
-
-	/* Not sure if we need this one, but keeping it as a precaution */
-	InvokeObjectPostAlterHook(RelationRelationId, RelationGetRelid(rel), 0);
-
-	UnlockTuple(pgclass, &otid, InplaceUpdateTupleLock);
-	heap_freetuple(newtuple);
-	heap_freetuple(tuple);
-	table_close(pgclass, RowExclusiveLock);
-}
-
-/*
- * Set value of reloptions for given relation.
- *
- * This will also set the reloption for the relations' associated relations,
- * in this case the TOAST table. It is based on ATExecSetRelOptions but we
- * split out the code to set the reloptions rather than duplicating it.
- *
- * The lockmode is needed for taking a correct lock on the toast table for the
- * already locked relation. It is only used for
- *
- * rel: Relation to add reloptions to.
- * defList: List of DefElem for the new definitions.
- * lockmode: the mode that the actual tables are locked in.
- */
-void
-ts_relation_set_reloption(Relation rel, List *options, LOCKMODE lockmode)
-{
-	Assert(RelationIsValid(rel));
-	relation_set_reloption_impl(rel, options, lockmode);
-	if (OidIsValid(rel->rd_rel->reltoastrelid))
-	{
-		Relation toastrel = table_open(rel->rd_rel->reltoastrelid, lockmode);
-		relation_set_reloption_impl(toastrel, options, lockmode);
-		table_close(toastrel, NoLock);
-	}
+	aclcheck_error(ACLCHECK_NOT_OWNER, get_relkind_objtype(relkind), relname);
 }
 
 /* this function fills in a jsonb with the non-null fields of
@@ -2139,33 +2053,6 @@ ts_get_attr_expr(Relation rel, AttrNumber attno)
 	return expr;
 }
 
-char *
-ts_list_to_string(List *list, append_cell_func append)
-{
-	StringInfoData info;
-	ListCell *lc;
-
-	initStringInfo(&info);
-
-	foreach (lc, list)
-	{
-		if (!lnext(list, lc))
-		{
-			appendStringInfoString(&info, "and ");
-		}
-		append(&info, lc);
-		if (lnext(list, lc))
-		{
-			if (list_length(list) > 2)
-			{
-				appendStringInfoChar(&info, ',');
-			}
-			appendStringInfoChar(&info, ' ');
-		}
-	}
-	return info.data;
-}
-
 typedef struct FindAggrefsContext
 {
 	List *aggrefs; /* all non-nested Aggrefs found in a node */
@@ -2255,42 +2142,40 @@ ts_get_attnotnull(Oid relid, AttrNumber attno)
 ObjectAddress
 ts_relation_define(CreateStmt *stmt, char relkind, Oid owner)
 {
-	const char *schema_name = stmt->relation->schemaname;
+	const char *schema_name;
 	ObjectAddress address;
 	Oid uid = owner;
-	Oid saved_uid;
-	int sec_ctx;
+	TSSecurityContext secctx;
 
-	if (schema_name && strcmp(schema_name, INTERNAL_SCHEMA_NAME) == 0)
+	/* Resolve the schema with the caller's search_path */
+	if (stmt->relation->schemaname == NULL)
+	{
+		stmt->relation->schemaname =
+			get_namespace_name(RangeVarGetCreationNamespace(stmt->relation));
+	}
+	schema_name = stmt->relation->schemaname;
+
+	if (strcmp(schema_name, INTERNAL_SCHEMA_NAME) == 0)
 	{
 		uid = ts_catalog_database_info_get()->owner_uid;
 	}
 
-	GetUserIdAndSecContext(&saved_uid, &sec_ctx);
-
-	if (uid != saved_uid)
-	{
-		SetUserIdAndSecContext(uid, sec_ctx | SECURITY_LOCAL_USERID_CHANGE);
-	}
-
+	ts_security_context_enter(uid, 0, &secctx);
 	address = DefineRelation(stmt, relkind, owner, NULL, NULL);
-
-	if (uid != saved_uid)
-	{
-		SetUserIdAndSecContext(saved_uid, sec_ctx);
-	}
+	ts_security_context_exit(&secctx);
 
 	return address;
 }
 
-/* Enter/exit security context for internally called procedures */
+/*
+ * Run as another user with a restricted search_path. All user switches go
+ * through this function.
+ */
 void
-ts_security_context_enter(Oid owner_userid, TSSecurityContext *ctx)
+ts_security_context_enter(Oid uid, int sec_flags, TSSecurityContext *ctx)
 {
-	/* Run as owner in security-restricted context */
 	GetUserIdAndSecContext(&ctx->save_userid, &ctx->save_sec_context);
-	SetUserIdAndSecContext(owner_userid, ctx->save_sec_context | SECURITY_RESTRICTED_OPERATION);
-	/* Lock down search_path */
+	SetUserIdAndSecContext(uid, ctx->save_sec_context | SECURITY_RESTRICTED_OPERATION | sec_flags);
 	ctx->save_nestlevel = NewGUCNestLevel();
 	RestrictSearchPath();
 }
@@ -2302,4 +2187,32 @@ ts_security_context_exit(const TSSecurityContext *ctx)
 	AtEOXact_GUC(false, ctx->save_nestlevel);
 	/* Restore the caller's identity and security context */
 	SetUserIdAndSecContext(ctx->save_userid, ctx->save_sec_context);
+}
+
+/* Error out unless the current user may lock the relation, same rules as LOCK TABLE. */
+TSDLLEXPORT void
+ts_check_lock_privilege(Oid relid, LOCKMODE lockmode)
+{
+	AclMode aclmask = ACL_UPDATE | ACL_DELETE | ACL_TRUNCATE;
+	AclResult aclresult;
+
+#if PG17_GE
+	aclmask |= ACL_MAINTAIN;
+#endif
+
+	if (lockmode <= AccessShareLock)
+	{
+		aclmask |= ACL_SELECT;
+	}
+
+	if (lockmode <= RowExclusiveLock)
+	{
+		aclmask |= ACL_INSERT;
+	}
+
+	aclresult = pg_class_aclcheck(relid, GetUserId(), aclmask);
+	if (aclresult != ACLCHECK_OK)
+	{
+		aclcheck_error(aclresult, get_relkind_objtype(get_rel_relkind(relid)), get_rel_name(relid));
+	}
 }

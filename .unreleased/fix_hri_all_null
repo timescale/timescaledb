@@ -1,0 +1,1 @@
+Fixes: #11295 Fix rows being returned for a "= ALL" or "< ALL" filter on the time column when the array contains NULL

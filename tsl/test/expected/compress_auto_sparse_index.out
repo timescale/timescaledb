@@ -135,3 +135,37 @@ explain (buffers off, costs off) select * from sparse where Abcdef012345678_Bbcd
    ->  Seq Scan on _hyper_1_1_chunk_compressed
          Filter: _timescaledb_functions.bloom1_contains_any_hashes(regress-test-bloom_9218_abcdef012345678_bbcdef012345678_cbcdef0, TEST-HASHES::bigint[])
 
+create function sparse_owner_pred() returns bool
+language plpgsql immutable as $$
+begin
+  if current_user <> 'default_perm_user' then
+    raise exception 'function run as %', current_user;
+  end if;
+  return true;
+end $$;
+create table sparse_owner(ts int, value float);
+select create_hypertable('sparse_owner', 'ts', associated_schema_name => 'public');
+     create_hypertable     
+---------------------------
+ (2,public,sparse_owner,t)
+
+insert into sparse_owner select x, x from generate_series(1, 100) x;
+create index sparse_owner_idx on sparse_owner(value) where sparse_owner_pred();
+alter table sparse_owner set (timescaledb.compress, timescaledb.order_by = 'ts desc');
+select count(compress_chunk(x)) from show_chunks('sparse_owner') x;
+ count 
+-------
+     1
+
+select current_user;
+ current_user 
+--------------
+ super_user
+
+select count(*) from sparse_owner;
+ count 
+-------
+   100
+
+drop table sparse_owner;
+drop function sparse_owner_pred();

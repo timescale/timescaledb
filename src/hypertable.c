@@ -131,6 +131,18 @@ ts_hypertable_permissions_check(Oid hypertable_oid, Oid userid)
 	return ownerid;
 }
 
+/* Creating a hypertable needs table ownership, being database owner is not enough */
+static void
+hypertable_create_owner_check(Oid table_relid, Oid userid)
+{
+	if (!has_privs_of_role(userid, ts_rel_get_owner(table_relid)))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+				 errmsg("must be owner of hypertable \"%s\"", get_rel_name(table_relid))));
+	}
+}
+
 void
 ts_hypertable_permissions_check_by_id(int32 hypertable_id)
 {
@@ -442,12 +454,13 @@ hypertable_update_catalog_tuple(ItemPointer tid, FormData_hypertable *update)
 }
 
 static bool
-lock_hypertable_tuple(int32 htid, ItemPointer tid, FormData_hypertable *form)
+lock_hypertable_tuple_mode(int32 htid, LockTupleMode lockmode, ItemPointer tid,
+						   FormData_hypertable *form)
 {
 	bool success = false;
 	ScanTupLock scantuplock = {
 		.waitpolicy = LockWaitBlock,
-		.lockmode = LockTupleExclusive,
+		.lockmode = lockmode,
 	};
 	ScanIterator iterator = ts_scan_iterator_create(HYPERTABLE, RowShareLock, CurrentMemoryContext);
 	iterator.ctx.index = catalog_get_index(ts_catalog_get(), HYPERTABLE, HYPERTABLE_ID_INDEX);
@@ -505,6 +518,22 @@ lock_hypertable_tuple(int32 htid, ItemPointer tid, FormData_hypertable *form)
 	return success;
 }
 
+static bool
+lock_hypertable_tuple(int32 htid, ItemPointer tid, FormData_hypertable *form)
+{
+	return lock_hypertable_tuple_mode(htid, LockTupleExclusive, tid, form);
+}
+
+/* Lock the hypertable catalog row until the end of the transaction */
+void
+ts_hypertable_lock_catalog_row(int32 htid, LockTupleMode lockmode)
+{
+	FormData_hypertable form;
+	ItemPointerData tid;
+	bool found = lock_hypertable_tuple_mode(htid, lockmode, &tid, &form);
+	Ensure(found, "hypertable id %d not found", htid);
+}
+
 int
 ts_hypertable_scan_with_memory_context(const char *schema, const char *table,
 									   tuple_found_func tuple_found, void *data, LOCKMODE lockmode,
@@ -553,8 +582,7 @@ ts_hypertable_create_trigger(const Hypertable *ht, CreateTrigStmt *stmt, const c
 	ObjectAddress root_trigger_addr;
 	List *chunks;
 	ListCell *lc;
-	int sec_ctx;
-	Oid saved_uid;
+	TSSecurityContext secctx;
 	Oid owner;
 
 	Assert(ht != NULL);
@@ -584,11 +612,7 @@ ts_hypertable_create_trigger(const Hypertable *ht, CreateTrigStmt *stmt, const c
 	/* switch to the hypertable owner's role -- note that this logic must be the same as
 	 * `ts_trigger_create_all_on_chunk` */
 	owner = ts_rel_get_owner(ht->main_table_relid);
-	GetUserIdAndSecContext(&saved_uid, &sec_ctx);
-	if (saved_uid != owner)
-	{
-		SetUserIdAndSecContext(owner, sec_ctx | SECURITY_LOCAL_USERID_CHANGE);
-	}
+	ts_security_context_enter(owner, 0, &secctx);
 
 	chunks = find_inheritance_children(ht->main_table_relid, NoLock);
 
@@ -609,10 +633,7 @@ ts_hypertable_create_trigger(const Hypertable *ht, CreateTrigStmt *stmt, const c
 		}
 	}
 
-	if (saved_uid != owner)
-	{
-		SetUserIdAndSecContext(saved_uid, sec_ctx);
-	}
+	ts_security_context_exit(&secctx);
 
 	return root_trigger_addr;
 }
@@ -754,29 +775,6 @@ ts_hypertable_delete_by_id(int32 hypertable_id, Oid relid)
 										  RowExclusiveLock,
 										  CurrentMemoryContext,
 										  NULL);
-}
-
-void
-ts_hypertable_drop(Hypertable *hypertable, DropBehavior behavior)
-{
-	/* The actual table might have been deleted already, but we still need to
-	 * clean up the catalog entry. */
-	if (OidIsValid(hypertable->main_table_relid))
-	{
-		ObjectAddress hypertable_addr = (ObjectAddress){
-			.classId = RelationRelationId,
-			.objectId = hypertable->main_table_relid,
-		};
-
-		/* Drop the postgres table */
-		ts_compression_settings_delete(hypertable->main_table_relid);
-		performDeletion(&hypertable_addr, behavior, 0);
-	}
-
-	/* Clean up catalog */
-	ts_hypertable_delete_by_name(NameStr(hypertable->fd.schema_name),
-								 NameStr(hypertable->fd.table_name),
-								 hypertable->main_table_relid);
 }
 
 static ScanTupleResult
@@ -1640,8 +1638,9 @@ Datum
 ts_hypertable_create_general(PG_FUNCTION_ARGS)
 {
 	Oid table_relid = PG_ARGISNULL(0) ? InvalidOid : PG_GETARG_OID(0);
-	DimensionInfo *dim_info = NULL;
-	GETARG_NOTNULL_POINTER(dim_info, 1, "dimension", DimensionInfo);
+	DimensionInfo *dim_arg = NULL;
+	GETARG_NOTNULL_POINTER(dim_arg, 1, "dimension", DimensionInfo);
+	DimensionInfo *dim_info = ts_dimension_info_from_arg(dim_arg);
 	bool create_default_indexes = PG_ARGISNULL(2) ? false : PG_GETARG_BOOL(2);
 	bool if_not_exists = PG_ARGISNULL(3) ? false : PG_GETARG_BOOL(3);
 	bool migrate_data = PG_ARGISNULL(4) ? false : PG_GETARG_BOOL(4);
@@ -1749,6 +1748,9 @@ ts_hypertable_create_from_info(Oid table_relid, int32 hypertable_id, uint32 flag
 		return false;
 	}
 
+	/* Only the table owner may take the lock below */
+	hypertable_create_owner_check(table_relid, user_oid);
+
 	/*
 	 * Serialize hypertable creation to avoid having multiple transactions
 	 * creating the same hypertable simultaneously. The lock should conflict
@@ -1793,11 +1795,8 @@ ts_hypertable_create_from_info(Oid table_relid, int32 hypertable_id, uint32 flag
 		ts_validate_basetable_columns(&rel);
 	}
 
-	/*
-	 * Check that the user has permissions to make this table into a
-	 * hypertable
-	 */
-	ts_hypertable_permissions_check(table_relid, user_oid);
+	/* Recheck ownership now that the table is locked */
+	hypertable_create_owner_check(table_relid, user_oid);
 
 	/* Is this the right kind of relation? */
 	switch (get_rel_relkind(table_relid))
@@ -2083,6 +2082,16 @@ integer_now_func_validate(Oid now_func_oid, Oid open_dim_type)
 	}
 
 	now_func = (Form_pg_proc) GETSTRUCT(tuple);
+
+	if (now_func->prokind != PROKIND_FUNCTION || now_func->proretset)
+	{
+		ReleaseSysCache(tuple);
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid custom time function"),
+				 errhint("A custom time function must be a plain function that does not return a "
+						 "set.")));
+	}
 
 	if ((now_func->provolatile != PROVOLATILE_IMMUTABLE &&
 		 now_func->provolatile != PROVOLATILE_STABLE) ||

@@ -868,18 +868,6 @@ ts_dimension_slice_scan_iterator_create(const ScanTupLock *tuplock, MemoryContex
 }
 
 void
-ts_dimension_slice_scan_iterator_set_slice_id(ScanIterator *it, int32 slice_id)
-{
-	it->ctx.index = catalog_get_index(ts_catalog_get(), DIMENSION_SLICE, DIMENSION_SLICE_ID_IDX);
-	ts_scan_iterator_scan_key_reset(it);
-	ts_scan_iterator_scan_key_init(it,
-								   Anum_dimension_slice_id_idx_id,
-								   BTEqualStrategyNumber,
-								   F_INT4EQ,
-								   Int32GetDatum(slice_id));
-}
-
-void
 ts_dimension_slice_scan_iterator_set_chunk_id(ScanIterator *it, int32 chunk_id)
 {
 	it->ctx.index = catalog_get_index(ts_catalog_get(),
@@ -891,27 +879,6 @@ ts_dimension_slice_scan_iterator_set_chunk_id(ScanIterator *it, int32 chunk_id)
 								   BTEqualStrategyNumber,
 								   F_INT4EQ,
 								   Int32GetDatum(chunk_id));
-}
-
-DimensionSlice *
-ts_dimension_slice_scan_iterator_get_by_id(ScanIterator *it, int32 slice_id)
-{
-	TupleInfo *ti;
-
-	ts_dimension_slice_scan_iterator_set_slice_id(it, slice_id);
-	ts_scan_iterator_start_or_restart_scan(it);
-	ti = ts_scan_iterator_next(it);
-
-	if (!ti)
-	{
-		return NULL;
-	}
-
-	DimensionSlice *slice = ts_dimension_slice_from_tuple(ti);
-	/* There should be only one slice with the given id */
-	Assert(ts_scan_iterator_next(it) == NULL);
-
-	return slice;
 }
 
 DimensionSlice *

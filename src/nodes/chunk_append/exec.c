@@ -591,10 +591,6 @@ init_subplans(ChunkAppendState *state, EState *estate, int eflags)
 	if (state->runtime_exclusion_parent || state->runtime_exclusion_children)
 	{
 		state->params = state->subplan_states[0]->plan->allParam;
-		/*
-		 * make sure all params are initialized for runtime exclusion
-		 */
-		state->csstate.ss.ps.chgParam = bms_copy(state->subplan_states[0]->plan->allParam);
 	}
 }
 
@@ -1414,8 +1410,7 @@ ca_get_relation_constraints(Oid relationObjectId, Index varno, bool include_notn
 		{
 			/* Add column range min/max ranges in 'CHECK CONSTRAINT' form */
 			result = list_concat(result,
-								 ts_chunk_column_stats_construct_check_constraints(relation,
-																				   relationObjectId,
+								 ts_chunk_column_stats_construct_check_constraints(relationObjectId,
 																				   varno));
 		}
 	}

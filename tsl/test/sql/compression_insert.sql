@@ -1242,3 +1242,48 @@ SELECT * FROM i9314 ORDER BY time;
 RESET timescaledb.debug_require_batch_sorted_merge;
 
 RESET timescaledb.enable_direct_compress_insert;
+
+-- Direct INSERT, COPY and MERGE into a chunk with a different column layout than the hypertable
+RESET timescaledb.enable_direct_compress_copy;
+CREATE TABLE chunk_layout(junk int, time timestamptz NOT NULL, dev text NOT NULL, val int);
+SELECT table_name FROM create_hypertable('chunk_layout', 'time', chunk_time_interval => interval '1 day');
+SELECT * FROM add_dimension('chunk_layout', by_hash('dev', 2));
+ALTER TABLE chunk_layout DROP COLUMN junk;
+INSERT INTO chunk_layout VALUES ('2025-01-01 00:00+00', 'a', 1);
+SELECT show_chunks('chunk_layout') AS "CHUNK" \gset
+
+INSERT INTO :CHUNK VALUES ('2025-01-01 01:00+00', 'a', 2);
+MERGE INTO :CHUNK c USING (VALUES ('2025-01-01 02:00+00'::timestamptz, 'a', 3)) v(time, dev, val)
+ON c.time = v.time AND c.dev = v.dev
+WHEN NOT MATCHED THEN INSERT VALUES (v.time, v.dev, v.val);
+COPY :CHUNK FROM STDIN;
+2025-01-01 03:00+00	a	4
+\.
+\set ON_ERROR_STOP 0
+INSERT INTO :CHUNK VALUES ('2025-01-05 00:00+00', 'a', 5);
+INSERT INTO :CHUNK VALUES ('2025-01-01 04:00+00', 'd', 5);
+MERGE INTO :CHUNK c USING (VALUES ('2025-01-05 00:00+00'::timestamptz, 'a', 5)) v(time, dev, val)
+ON c.time = v.time AND c.dev = v.dev
+WHEN NOT MATCHED THEN INSERT VALUES (v.time, v.dev, v.val);
+COPY :CHUNK FROM STDIN;
+2025-01-05 00:00+00	a	5
+\.
+COPY :CHUNK FROM STDIN;
+2025-01-01 04:00+00	d	5
+\.
+\set ON_ERROR_STOP 1
+SELECT * FROM chunk_layout ORDER BY time;
+
+-- Direct INSERT into a compressed chunk with a unique index and a different column layout
+CREATE UNIQUE INDEX ON chunk_layout(time, dev);
+ALTER TABLE chunk_layout SET (timescaledb.compress, timescaledb.compress_segmentby = 'dev', timescaledb.compress_orderby = 'time');
+SELECT count(compress_chunk(c)) FROM show_chunks('chunk_layout') c;
+\set ON_ERROR_STOP 0
+INSERT INTO :CHUNK VALUES ('2025-01-01 01:00+00', 'a', 6);
+COPY :CHUNK FROM STDIN;
+2025-01-01 02:00+00	a	6
+\.
+\set ON_ERROR_STOP 1
+INSERT INTO :CHUNK VALUES ('2025-01-01 01:00+00', 'a', 6) ON CONFLICT DO NOTHING;
+INSERT INTO :CHUNK VALUES ('2025-01-01 05:00+00', 'a', 6);
+SELECT * FROM chunk_layout ORDER BY time;

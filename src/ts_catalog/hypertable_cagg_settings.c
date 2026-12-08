@@ -145,6 +145,7 @@ ts_hypertable_cagg_settings_get(int32 hypertable_id, FormData_hypertable_cagg_se
 
 		hypertable_cagg_settings_formdata_fill(form, ti);
 		found = true;
+		break;
 	}
 	ts_scan_iterator_close(&iterator);
 
@@ -180,6 +181,7 @@ ts_hypertable_cagg_settings_update(const FormData_hypertable_cagg_settings *form
 
 		ts_catalog_update_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti), tuple);
 		heap_freetuple(tuple);
+		break;
 	}
 	ts_scan_iterator_close(&iterator);
 }

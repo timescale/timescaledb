@@ -1,0 +1,1 @@
+Fixes: #11325 Check NOT NULL constraints when decompressing a chunk

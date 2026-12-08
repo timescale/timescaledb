@@ -1,0 +1,1 @@
+Fixes: #11235 Block column changes on columnstore tables of chunks

@@ -1,0 +1,1 @@
+Fixes: #11296 Fix crash in cagg_get_grouping_columns when the partial view has no GROUP BY

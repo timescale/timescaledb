@@ -2,6 +2,83 @@
 
 **Please note: When updating your database, you should connect using `psql` with the `-X` flag to prevent any `.psqlrc` commands from accidentally triggering the load of a previous TimescaleDB version.**
 
+## 2.32.2 (2026-12-01)
+
+This release contains performance improvements and bug fixes since the 2.32.1 release. We recommend that you upgrade at the next available opportunity.
+
+**Bugfixes**
+* [#10487](https://github.com/timescale/timescaledb/pull/10487) Race condition because of different planner and execution snapshots
+* [#11070](https://github.com/timescale/timescaledb/pull/11070) Fix missing snapshot when a job worker exits before the scheduler sees it start
+* [#11091](https://github.com/timescale/timescaledb/pull/11091) Fix a NULL tenant value disabling granular refresh tracking on other hypertables
+* [#11134](https://github.com/timescale/timescaledb/pull/11134) Fix scheduler warning when cancelling a job whose worker already exited
+* [#11136](https://github.com/timescale/timescaledb/pull/11136) Do not use `search_path` for chunk constraint operators
+* [#11140](https://github.com/timescale/timescaledb/pull/11140) Fix "more than one bgw job stat found" error in `alter_job`
+* [#11149](https://github.com/timescale/timescaledb/pull/11149) Fix sporadic "function returned NULL" error when inserting creates a chunk on a hypertable with row triggers
+* [#11150](https://github.com/timescale/timescaledb/pull/11150) Fix telemetry failing with "certificate verify failed" on Windows
+* [#11170](https://github.com/timescale/timescaledb/pull/11170) Require table ownership in `create_hypertable`
+* [#11210](https://github.com/timescale/timescaledb/pull/11210) Fix `ALTER DATABASE RENAME`, `ALTER DATABASE SET TABLESPACE` and `CREATE DATABASE TEMPLATE` failing because the database is in use by its scheduler
+* [#11226](https://github.com/timescale/timescaledb/pull/11226) Fix crash in vectorized aggregation with polymorphic functions
+* [#11020](https://github.com/timescale/timescaledb/pull/11020) Create `NOT NULL` constraint on continuous aggregate materialization hypertables on PG18
+* [#11213](https://github.com/timescale/timescaledb/pull/11213) Block background jobs owned by a superuser when the database owner is not a superuser
+
+## 2.32.1 (2026-11-19)
+
+This release contains performance improvements, bug and security fixes since the 2.32.0 release. We recommend that you upgrade at the next available opportunity.
+
+This release is compatible with the latest PostgreSQL minor releases, 18.7, 17.12 and 16.16 ([announcement](https://www.postgresql.org/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/)) and above, and is fully backward compatible with older Postgres minor versions. Previous TimescaleDB patch versions are affected by a background worker issue on these newer PostgreSQL minor releases: every job run by the scheduler fails. We strongly recommend that, before upgrading PostgreSQL, you first upgrade TimescaleDB to this version.
+
+**Bugfixes**
+* [#10971](https://github.com/timescale/timescaledb/pull/10971), [#11086](https://github.com/timescale/timescaledb/pull/11086) Keep the wait after a job crash when the scheduler reloads jobs
+* [#11015](https://github.com/timescale/timescaledb/pull/11015) Fix background jobs failing on new PostgreSQL minor releases
+* [#11019](https://github.com/timescale/timescaledb/pull/11019) Fix internal error when a job commits inside run_job
+* [#11028](https://github.com/timescale/timescaledb/pull/11028) Create chunk indexes without switching to the catalog owner
+* [#11029](https://github.com/timescale/timescaledb/pull/11029) Analyze expressions of columns added to continuous aggregates as the calling user
+* [#11031](https://github.com/timescale/timescaledb/pull/11031) Create indexes on continuous aggregates as the calling user
+* [#11032](https://github.com/timescale/timescaledb/pull/11032) Add foreign keys to chunks as the chunk owner
+* [#11035](https://github.com/timescale/timescaledb/pull/11035) Do not switch to catalog owner for constraint drops and view updates
+* [#11037](https://github.com/timescale/timescaledb/pull/11037) Only switch to catalog owner to create tables in the internal schema
+* [#11042](https://github.com/timescale/timescaledb/pull/11042) Check ownership before validating a unique index on a compressed chunk
+* [#11036](https://github.com/timescale/timescaledb/pull/11036) Do not switch to catalog owner when setting chunk replica identity
+* [#11094](https://github.com/timescale/timescaledb/pull/11094) Fix update to 2.28.0 failing with leftover materialization ranges of dropped continuous aggregates
+
+**Thanks**
+* @erikdarlingdata for reporting crashed jobs being delayed by job list reloads
+
+## 2.31.2 (2026-11-18)
+
+This release is compatible with the latest PostgreSQL minor releases, 18.7, 17.12 and 16.16 ([announcement](https://www.postgresql.org/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/)), and is fully backward compatible with older Postgres minor versions. Previous TimescaleDB patch versions are affected by a background worker issue on these newer PostgreSQL minor releases: every job run by the scheduler fails. We strongly recommend that, before upgrading PostgreSQL, you first upgrade TimescaleDB to this version.
+
+**Bugfixes**
+* [#11015](https://github.com/timescale/timescaledb/pull/11015) Fix background jobs failing on new PostgreSQL minor releases
+
+## 2.30.3 (2026-11-18)
+
+This release is compatible with the latest PostgreSQL minor releases, 18.7, 17.12 and 16.16 ([announcement](https://www.postgresql.org/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/)), and is fully backward compatible with older Postgres minor versions. Previous TimescaleDB patch versions are affected by a background worker issue on these newer PostgreSQL minor releases: every job run by the scheduler fails. We strongly recommend that, before upgrading PostgreSQL, you first upgrade TimescaleDB to this version.
+
+**Bugfixes**
+* [#11015](https://github.com/timescale/timescaledb/pull/11015) Fix background jobs failing on new PostgreSQL minor releases
+
+## 2.29.3 (2026-11-18)
+
+This release is compatible with the latest PostgreSQL minor releases, 18.7, 17.12 and 16.16 ([announcement](https://www.postgresql.org/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/)), and is fully backward compatible with older Postgres minor versions. Previous TimescaleDB patch versions are affected by a background worker issue on these newer PostgreSQL minor releases: every job run by the scheduler fails. We strongly recommend that, before upgrading PostgreSQL, you first upgrade TimescaleDB to this version.
+
+**Bugfixes**
+* [#11015](https://github.com/timescale/timescaledb/pull/11015) Fix background jobs failing on new PostgreSQL minor releases
+
+## 2.28.5 (2026-11-17)
+
+This release is compatible with the latest PostgreSQL minor releases, 18.7, 17.12, 16.16 and 15.20 ([announcement](https://www.postgresql.org/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/)), and is fully backward compatible with older Postgres minor versions. Previous TimescaleDB patch versions are affected by a background worker issue on these newer PostgreSQL minor releases: every job run by the scheduler fails. We strongly recommend that, before upgrading PostgreSQL, you first upgrade TimescaleDB to this version.
+
+**Bugfixes**
+* [#11015](https://github.com/timescale/timescaledb/pull/11015) Fix background jobs failing on new PostgreSQL minor releases
+
+## 2.27.3 (2026-11-17)
+
+This release is compatible with the latest PostgreSQL minor releases, 18.7, 17.12, 16.16 and 15.20 ([announcement](https://www.postgresql.org/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/)), and is fully backward compatible with older Postgres minor versions. Previous TimescaleDB patch versions are affected by a background worker issue on these newer PostgreSQL minor releases: every job run by the scheduler fails. We strongly recommend that, before upgrading PostgreSQL, you first upgrade TimescaleDB to this version.
+
+**Bugfixes**
+* [#11015](https://github.com/timescale/timescaledb/pull/11015) Fix background jobs failing on new PostgreSQL minor releases
+
 ## 2.32.0 (2026-11-11)
 
 This release includes security fixes, performance improvements, and bug fixes since 2.31.0. As part of our ongoing proactive security reviews, this release includes a larger set of security fixes than usual. We recommend that you upgrade as soon as possible.

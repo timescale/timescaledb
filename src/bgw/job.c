@@ -9,6 +9,7 @@
 #include <access/xact.h>
 #include <catalog/namespace.h>
 #include <catalog/pg_authid.h>
+#include <catalog/pg_database.h>
 #include <catalog/pg_proc.h>
 #include <catalog/pg_type_d.h>
 #include <executor/execdebug.h>
@@ -21,6 +22,7 @@
 #include <postmaster/bgworker.h>
 #include <storage/ipc.h>
 #include <storage/lock.h>
+#include <storage/procarray.h>
 #include <tcop/tcopprot.h>
 #include <utils/acl.h>
 #include <utils/backend_status.h>
@@ -152,8 +154,13 @@ ts_bgw_job_run_config_check(Oid check, int32 job_id, Oid owner, Jsonb *config)
 				 errhint("Use a FUNCTION instead")));
 	}
 
+	if (ts_bgw_job_owner_is_blocked(owner))
+	{
+		ts_bgw_job_owner_blocked_error(owner);
+	}
+
 	TSSecurityContext sctx;
-	ts_security_context_enter(owner, &sctx);
+	ts_security_context_enter(owner, 0, &sctx);
 
 	job_execute_function(funcexpr);
 
@@ -650,6 +657,20 @@ bgw_job_delete_scan(ScanKeyData *scankey, int32 job_id)
 }
 
 /*
+ * Send SIGINT to a job worker, skipping pg_cancel_backend's role check that
+ * fails for a worker that has no role set yet.
+ */
+void
+ts_bgw_job_cancel_worker(pid_t pid)
+{
+	/* A worker that just finished can still count as started */
+	if (BackendPidGetProc(pid) != NULL)
+	{
+		kill(pid, SIGINT);
+	}
+}
+
+/*
  * Cancel the background worker running the given job, identified by its
  * application_name. This is best-effort: if the worker is not found or
  * already exited, we simply do nothing.
@@ -665,7 +686,7 @@ cancel_worker_for_job(const char *appname)
 		if (beentry->st_databaseid == MyDatabaseId && beentry->st_appname[0] != '\0' &&
 			strcmp(beentry->st_appname, appname) == 0)
 		{
-			DirectFunctionCall1(pg_cancel_backend, Int32GetDatum(beentry->st_procpid));
+			ts_bgw_job_cancel_worker(beentry->st_procpid);
 			break;
 		}
 	}
@@ -707,6 +728,33 @@ ts_bgw_job_delete_by_id(int32 job_id)
 	return result;
 }
 
+/* The config check only needs to run when the config or the check function changes */
+static bool
+job_config_check_needed(TupleInfo *ti, BgwJob *updated_job)
+{
+	bool isnull;
+	Datum old_config = slot_getattr(ti->slot, Anum_bgw_job_config, &isnull);
+
+	if (isnull ||
+		!DatumGetBool(
+			DirectFunctionCall2(jsonb_eq, old_config, JsonbPGetDatum(updated_job->fd.config))))
+	{
+		return true;
+	}
+
+	Datum old_check_schema = slot_getattr(ti->slot, Anum_bgw_job_check_schema, &isnull);
+	if (isnull)
+	{
+		return strlen(NameStr(updated_job->fd.check_name)) > 0;
+	}
+
+	Datum old_check_name = slot_getattr(ti->slot, Anum_bgw_job_check_name, &isnull);
+	Assert(!isnull);
+
+	return namestrcmp(DatumGetName(old_check_schema), NameStr(updated_job->fd.check_schema)) != 0 ||
+		   namestrcmp(DatumGetName(old_check_name), NameStr(updated_job->fd.check_name)) != 0;
+}
+
 /* This function only updates the fields modifiable with alter_job. */
 static ScanTupleResult
 bgw_job_tuple_update_by_id(TupleInfo *ti, void *const data)
@@ -727,6 +775,19 @@ bgw_job_tuple_update_by_id(TupleInfo *ti, void *const data)
 	Datum old_schedule_interval =
 		slot_getattr(ti->slot, Anum_bgw_job_schedule_interval, &isnull[0]);
 	Assert(!isnull[0]);
+	bool old_fixed_schedule =
+		DatumGetBool(slot_getattr(ti->slot, Anum_bgw_job_fixed_schedule, &isnull[0]));
+	Assert(!isnull[0]);
+
+	/* Validate the schedule interval when it or the fixed schedule setting changes */
+	if (updated_job->fd.fixed_schedule &&
+		(!old_fixed_schedule ||
+		 !DatumGetBool(DirectFunctionCall2(interval_eq,
+										   old_schedule_interval,
+										   IntervalPGetDatum(&updated_job->fd.schedule_interval)))))
+	{
+		ts_bgw_job_validate_schedule_interval(&updated_job->fd.schedule_interval);
+	}
 
 	/* when we update the schedule interval, modify the next start time as well*/
 	if (!DatumGetBool(DirectFunctionCall2(interval_eq,
@@ -790,7 +851,10 @@ bgw_job_tuple_update_by_id(TupleInfo *ti, void *const data)
 
 	if (updated_job->fd.config)
 	{
-		job_config_check(updated_job, updated_job->fd.config);
+		if (job_config_check_needed(ti, updated_job))
+		{
+			job_config_check(updated_job, updated_job->fd.config);
+		}
 		values[AttrNumberGetAttrOffset(Anum_bgw_job_config)] =
 			JsonbPGetDatum(updated_job->fd.config);
 	}
@@ -887,6 +951,10 @@ ts_bgw_job_check_max_retries(BgwJob *job)
 	BgwJobStat *job_stat;
 
 	job_stat = ts_bgw_job_stat_find(job->fd.id);
+	if (job_stat == NULL)
+	{
+		return;
+	}
 
 	/* stop to execute failing jobs after reached the "max_retries" option */
 	if (job->fd.max_retries >= 0 && job_stat->fd.consecutive_failures >= job->fd.max_retries)
@@ -929,6 +997,39 @@ ts_bgw_job_permission_check(BgwJob *job, const char *cmd)
 	}
 }
 
+static Oid
+database_owner(void)
+{
+	HeapTuple tuple = SearchSysCache1(DATABASEOID, ObjectIdGetDatum(MyDatabaseId));
+
+	if (!HeapTupleIsValid(tuple))
+	{
+		elog(ERROR, "cache lookup failed for database %u", MyDatabaseId);
+	}
+
+	Oid owner = ((Form_pg_database) GETSTRUCT(tuple))->datdba;
+	ReleaseSysCache(tuple);
+
+	return owner;
+}
+
+/* Superuser jobs may only run when the database owner is a superuser. */
+bool
+ts_bgw_job_owner_is_blocked(Oid owner)
+{
+	return superuser_arg(owner) && !superuser_arg(database_owner());
+}
+
+void
+ts_bgw_job_owner_blocked_error(Oid owner)
+{
+	ereport(ERROR,
+			(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+			 errmsg("permission denied to run background job as superuser \"%s\"",
+					GetUserNameFromId(owner, false)),
+			 errdetail(BGW_JOB_OWNER_BLOCKED_DETAIL)));
+}
+
 void
 ts_bgw_job_validate_job_owner(Oid owner)
 {
@@ -951,6 +1052,11 @@ ts_bgw_job_validate_job_owner(Oid owner)
 				 errhint("Hypertable owner must have LOGIN permission to run background tasks.")));
 	}
 	ReleaseSysCache(role_tup);
+
+	if (ts_bgw_job_owner_is_blocked(owner))
+	{
+		ts_bgw_job_owner_blocked_error(owner);
+	}
 }
 
 /*
@@ -998,6 +1104,25 @@ ts_bgw_job_execute(BgwJob *job)
 	return ts_cm_functions->job_execute(job);
 }
 
+static JobResult
+ts_bgw_job_execute_in_tss_scope(BgwJob *job, volatile TsTssStatementScope *tss_scope)
+{
+	JobResult volatile result = JOB_FAILURE_IN_EXECUTION;
+
+	ts_tss_statement_scope_enter(tss_scope);
+	PG_TRY();
+	{
+		result = ts_bgw_job_execute(job);
+	}
+	PG_FINALLY();
+	{
+		ts_tss_statement_scope_exit(tss_scope);
+	}
+	PG_END_TRY();
+
+	return result;
+}
+
 bool
 ts_bgw_job_has_timeout(BgwJob *job)
 {
@@ -1010,14 +1135,49 @@ ts_bgw_job_has_timeout(BgwJob *job)
 											IntervalPGetDatum(&zero_val)));
 }
 
+/* Add an interval to a timestamp, returning false instead of an error when out of range */
+bool
+ts_bgw_job_add_interval(TimestampTz ts, const Interval *interval, TimestampTz *result)
+{
+	MemoryContext oldctx = CurrentMemoryContext;
+	ResourceOwner oldowner = CurrentResourceOwner;
+	volatile bool ok = false;
+
+	BeginInternalSubTransaction("add job interval");
+	PG_TRY();
+	{
+		*result = DatumGetTimestampTz(DirectFunctionCall2(timestamptz_pl_interval,
+														  TimestampTzGetDatum(ts),
+														  IntervalPGetDatum(interval)));
+		ok = true;
+		ReleaseCurrentSubTransaction();
+	}
+	PG_CATCH();
+	{
+		RollbackAndReleaseCurrentSubTransaction();
+		MemoryContextSwitchTo(oldctx);
+		FlushErrorState();
+	}
+	PG_END_TRY();
+	MemoryContextSwitchTo(oldctx);
+	CurrentResourceOwner = oldowner;
+
+	return ok;
+}
+
 /* Return the timestamp at which to kill the job due to a timeout */
 TimestampTz
 ts_bgw_job_timeout_at(BgwJob *job, TimestampTz start_time)
 {
-	/* timestamptz plus interval */
-	return DatumGetTimestampTz(DirectFunctionCall2(timestamptz_pl_interval,
-												   TimestampTzGetDatum(start_time),
-												   IntervalPGetDatum(&job->fd.max_runtime)));
+	TimestampTz res;
+
+	/* Use no timeout when start time plus max_runtime is out of range */
+	if (!ts_bgw_job_add_interval(start_time, &job->fd.max_runtime, &res))
+	{
+		elog(LOG, "timeout for job %d is out of range: using no timeout", job->fd.id);
+		return DT_NOEND;
+	}
+	return res;
 }
 
 TS_FUNCTION_INFO_V1(ts_bgw_job_entrypoint);
@@ -1149,6 +1309,7 @@ ts_bgw_job_entrypoint(PG_FUNCTION_ARGS)
 	JobResult volatile res = JOB_FAILURE_IN_EXECUTION;
 	instr_time start;
 	instr_time duration;
+	volatile TsTssStatementScope tss_scope = TS_TSS_STATEMENT_SCOPE_INIT;
 
 	memcpy(&params, MyBgworkerEntry->bgw_extra, sizeof(BgwParams));
 	Ensure(OidIsValid(params.user_oid) && params.job_id != 0,
@@ -1207,6 +1368,8 @@ ts_bgw_job_entrypoint(PG_FUNCTION_ARGS)
 	job->job_history.execution_start = params.job_history_execution_start;
 	ts_bgw_job_stat_history_update(JOB_STAT_HISTORY_UPDATE_PID, job, JOB_SUCCESS, NULL);
 
+	bool owner_blocked = ts_bgw_job_owner_is_blocked(job->fd.owner);
+
 	PopActiveSnapshot();
 	CommitTransactionCommand();
 
@@ -1218,8 +1381,10 @@ ts_bgw_job_entrypoint(PG_FUNCTION_ARGS)
 	bool job_failed = false;
 	if (scheduler_test_hook == NULL)
 	{
-		ts_begin_tss_store_callback();
+		ts_begin_tss_store_callback(&tss_scope);
 	}
+
+	ts_bgw_job_execution_begin();
 
 	PG_TRY();
 	{
@@ -1231,7 +1396,13 @@ ts_bgw_job_entrypoint(PG_FUNCTION_ARGS)
 		zero_guc("max_parallel_workers");
 		zero_guc("max_parallel_maintenance_workers");
 
-		res = ts_bgw_job_execute(job);
+		if (owner_blocked)
+		{
+			StartTransactionCommand();
+			ts_bgw_job_owner_blocked_error(job->fd.owner);
+		}
+
+		res = ts_bgw_job_execute_in_tss_scope(job, &tss_scope);
 
 		/* The job is responsible for committing or aborting it's own txns */
 		if (IsTransactionState())
@@ -1283,10 +1454,12 @@ ts_bgw_job_entrypoint(PG_FUNCTION_ARGS)
 			job->job_history.id = params.job_history_id;
 			job->job_history.execution_start = params.job_history_execution_start;
 
-			ts_bgw_job_stat_mark_end(job,
-									 JOB_FAILURE_IN_EXECUTION,
-									 ts_errdata_to_jsonb(edata, &proc_schema, &proc_name));
-			ts_bgw_job_check_max_retries(job);
+			if (ts_bgw_job_stat_mark_end(job,
+										 JOB_FAILURE_IN_EXECUTION,
+										 ts_errdata_to_jsonb(edata, &proc_schema, &proc_name)))
+			{
+				ts_bgw_job_check_max_retries(job);
+			}
 			pfree(job);
 		}
 
@@ -1298,6 +1471,7 @@ ts_bgw_job_entrypoint(PG_FUNCTION_ARGS)
 
 		PopActiveSnapshot();
 		CommitTransactionCommand();
+		ts_bgw_job_execution_end();
 		ReThrowError(edata);
 	}
 	PG_END_TRY();
@@ -1313,7 +1487,7 @@ ts_bgw_job_entrypoint(PG_FUNCTION_ARGS)
 	 */
 	ts_bgw_job_stat_mark_end(job, res, NULL);
 
-	if (!job_failed && ts_is_tss_enabled() && scheduler_test_hook == NULL)
+	if (!job_failed && ts_tss_store_callback_started(&tss_scope) && scheduler_test_hook == NULL)
 	{
 		const char *stmt;
 #ifdef USE_TELEMETRY
@@ -1329,11 +1503,12 @@ ts_bgw_job_entrypoint(PG_FUNCTION_ARGS)
 		else
 #endif
 			stmt = ts_bgw_job_function_call_string(job);
-		ts_end_tss_store_callback(stmt, -1, (int) strlen(stmt), 0, 0);
+		ts_end_tss_store_callback(&tss_scope, stmt, -1, (int) strlen(stmt), 0, 0);
 	}
 
 	PopActiveSnapshot();
 	CommitTransactionCommand();
+	ts_bgw_job_execution_end();
 
 	INSTR_TIME_SET_CURRENT(duration);
 	INSTR_TIME_SUBTRACT(duration, start);
@@ -1564,6 +1739,18 @@ ts_bgw_job_validate_schedule_interval(Interval *schedule_interval)
 				 errmsg("month intervals cannot have day or time component"),
 				 errdetail("Fixed schedule jobs do not support such schedule intervals."),
 				 errhint("Express the interval in terms of days or time instead.")));
+	}
+
+	Interval zero = { 0 };
+
+	if (DatumGetInt32(DirectFunctionCall2(interval_cmp,
+										  IntervalPGetDatum(schedule_interval),
+										  IntervalPGetDatum(&zero))) <= 0)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("schedule interval must be greater than zero"),
+				 errdetail("Fixed schedule jobs require a positive schedule interval.")));
 	}
 }
 

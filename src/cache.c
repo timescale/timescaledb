@@ -57,7 +57,6 @@ ts_cache_init(Cache *cache)
 	Assert(cache->flags & HASH_CONTEXT);
 	cache->htab = hash_create(cache->name, cache->numelements, &cache->hctl, cache->flags);
 	cache->refcount = 1;
-	cache->handle_txn_callbacks = true;
 	cache->release_on_commit = true;
 }
 
@@ -126,16 +125,15 @@ ts_cache_pin(Cache *cache)
 
 	cp->cache = cache;
 	cp->subtxnid = GetCurrentSubTransactionId();
-	if (cache->handle_txn_callbacks)
-	{
-		pinned_caches = lappend(pinned_caches, cp);
-	}
+	pinned_caches = lappend(pinned_caches, cp);
 	MemoryContextSwitchTo(old);
 	cache->refcount++;
 	return cache;
 }
 
-static void
+/* Remove the pin and drop its reference. Returns the new refcount, or -1 if
+ * there is no pin. */
+static int
 remove_pin(Cache *cache, SubTransactionId subtxnid)
 {
 	ListCell *lc;
@@ -146,36 +144,28 @@ remove_pin(Cache *cache, SubTransactionId subtxnid)
 
 		if (cp->cache == cache && cp->subtxnid == subtxnid)
 		{
+			int refcount;
+
+			Assert(cache->refcount > 0);
+			refcount = --cache->refcount;
 			// free cache memory and then remove the pin
 			cache_destroy(&cp->cache);
 			pinned_caches = list_delete_cell(pinned_caches, lc);
 			pfree(cp);
-			return;
+			return refcount;
 		}
 	}
 
 	/* should never reach here: there should always be a pin to remove */
 	Assert(false);
+	return -1;
 }
 
 static int
 cache_release_subtxn(Cache **cache_ptr, SubTransactionId subtxnid)
 {
-	Cache *cache = *cache_ptr;
-	int refcount = cache->refcount - 1;
-
-	Assert(cache->refcount > 0);
-	cache->refcount--;
-
-	if (cache->handle_txn_callbacks)
-	{
-		remove_pin(cache, subtxnid);
-	}
-	else
-	{
-		cache_destroy(cache_ptr);
-	}
-	return refcount;
+	/* Without a pin the cache may already be freed, so do not touch it */
+	return remove_pin(*cache_ptr, subtxnid);
 }
 
 int
@@ -231,8 +221,18 @@ ts_cache_fetch(Cache *cache, CacheQuery *query)
 
 		if (action == HASH_ENTER)
 		{
+			/* Remove the half-built entry if creation fails */
+			PG_TRY();
+			{
+				query->result = cache->create_entry(cache, query);
+			}
+			PG_CATCH();
+			{
+				hash_search(cache->htab, cache->get_key(query), HASH_REMOVE, NULL);
+				PG_RE_THROW();
+			}
+			PG_END_TRY();
 			cache->stats.numelements++;
-			query->result = cache->create_entry(cache, query);
 		}
 	}
 

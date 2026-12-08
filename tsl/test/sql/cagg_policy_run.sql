@@ -175,3 +175,63 @@ DROP VIEW measurements_chunks;
 DROP MATERIALIZED VIEW measurements_daily;
 DROP TABLE measurements;
 
+
+--- Test compress_after_refresh from nested calling contexts ---
+CREATE TABLE ctx_conditions(time TIMESTAMPTZ NOT NULL, device INT, temp FLOAT);
+SELECT create_hypertable('ctx_conditions', 'time', chunk_time_interval => INTERVAL '1 day');
+INSERT INTO ctx_conditions
+SELECT t, 1, 1.0 FROM generate_series('2025-01-01'::timestamptz, '2025-01-05'::timestamptz, INTERVAL '1 hour') t;
+
+CREATE MATERIALIZED VIEW ctx_conditions_daily
+WITH (timescaledb.continuous, timescaledb.materialized_only = true) AS
+SELECT time_bucket('1 day', time) AS bucket, device, avg(temp) AS avg_temp
+FROM ctx_conditions
+GROUP BY 1, 2 WITH NO DATA;
+ALTER MATERIALIZED VIEW ctx_conditions_daily SET (timescaledb.compress = true);
+CALL refresh_continuous_aggregate('ctx_conditions_daily', NULL, NULL);
+
+CREATE VIEW ctx_cagg_chunks AS
+SELECT count(*) FILTER (WHERE is_compressed) AS compressed, count(*) AS total
+FROM timescaledb_information.chunks
+WHERE hypertable_name = (
+    SELECT materialization_hypertable_name FROM timescaledb_information.continuous_aggregates
+    WHERE view_name = 'ctx_conditions_daily');
+
+SELECT add_continuous_aggregate_policy('ctx_conditions_daily',
+    start_offset => NULL, end_offset => NULL,
+    schedule_interval => INTERVAL '1 day') AS job_id \gset
+SELECT config FROM alter_job(:job_id,
+    config => jsonb_set(
+        (SELECT config FROM _timescaledb_catalog.bgw_job WHERE id = :job_id),
+        '{compress_after_refresh}', 'true'));
+SELECT set_config('test.ctx_job', :'job_id', false) AS ignore \gset
+CREATE FUNCTION ctx_job_conf() RETURNS jsonb LANGUAGE SQL AS $$
+  SELECT config FROM _timescaledb_catalog.bgw_job WHERE id = current_setting('test.ctx_job')::int
+$$;
+
+-- PL/pgSQL function
+CREATE FUNCTION ctx_refresh_func() RETURNS int LANGUAGE PLPGSQL AS $$
+BEGIN
+  CALL _timescaledb_functions.policy_refresh_continuous_aggregate(1, ctx_job_conf());
+  RETURN 1;
+END $$;
+\set ON_ERROR_STOP 0
+SELECT ctx_refresh_func();
+\set ON_ERROR_STOP 1
+SELECT * FROM ctx_cagg_chunks;
+
+-- DO block
+DO $$ BEGIN CALL _timescaledb_functions.policy_refresh_continuous_aggregate(1, ctx_job_conf()); END $$;
+SELECT * FROM ctx_cagg_chunks;
+
+-- run_job from a DO block
+SELECT count(decompress_chunk(ch)) FROM show_chunks('ctx_conditions_daily') ch;
+DO $$ BEGIN CALL run_job(current_setting('test.ctx_job')::int); END $$;
+SELECT * FROM ctx_cagg_chunks;
+
+SELECT delete_job(:job_id);
+DROP FUNCTION ctx_refresh_func;
+DROP FUNCTION ctx_job_conf;
+DROP VIEW ctx_cagg_chunks;
+DROP MATERIALIZED VIEW ctx_conditions_daily;
+DROP TABLE ctx_conditions;

@@ -1,0 +1,72 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_lock_plain s2_attach_plain s1_commit
+step s1_begin: BEGIN;
+step s1_lock_plain: LOCK TABLE chunk_perm_plain IN ACCESS SHARE MODE;
+step s2_attach_plain: CALL attach_chunk('chunk_perm_ht', 'chunk_perm_plain', jsonb_build_object('time', ARRAY[1577836800000000, 1577923200000000]));
+ERROR:  must be owner of table chunk_perm_plain
+step s1_commit: COMMIT;
+
+starting permutation: s1_begin s1_lock_hypertable s2_attach_own s1_commit
+step s1_begin: BEGIN;
+step s1_lock_hypertable: LOCK TABLE chunk_perm_ht IN SHARE MODE;
+step s2_attach_own: CALL attach_chunk('chunk_perm_ht', 'chunk_perm_own', jsonb_build_object('time', ARRAY[1577836800000000, 1577923200000000]));
+ERROR:  must be owner of table chunk_perm_ht
+step s1_commit: COMMIT;
+
+starting permutation: s1_begin s1_lock_pg_catalog s2_attach_pg_catalog s1_commit
+step s1_begin: BEGIN;
+step s1_lock_pg_catalog: LOCK TABLE pg_catalog.pg_class IN ACCESS SHARE MODE;
+step s2_attach_pg_catalog: CALL attach_chunk('chunk_perm_ht', 'pg_catalog.pg_class', jsonb_build_object('time', ARRAY[1577836800000000, 1577923200000000]));
+ERROR:  must be owner of table pg_class
+step s1_commit: COMMIT;
+
+starting permutation: s1_begin s1_lock_chunk s2_detach_chunk s1_commit s1_count
+step s1_begin: BEGIN;
+step s1_lock_chunk: LOCK TABLE _timescaledb_internal.chunk_perm_chunk1 IN ACCESS SHARE MODE;
+step s2_detach_chunk: CALL detach_chunk('_timescaledb_internal.chunk_perm_chunk1');
+ERROR:  must be owner of table chunk_perm_ht
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) FROM show_chunks('chunk_perm_ht');
+count
+-----
+    2
+
+
+starting permutation: s1_begin s1_lock_chunk s2_merge_chunks s1_commit s1_count
+step s1_begin: BEGIN;
+step s1_lock_chunk: LOCK TABLE _timescaledb_internal.chunk_perm_chunk1 IN ACCESS SHARE MODE;
+step s2_merge_chunks: CALL merge_chunks('_timescaledb_internal.chunk_perm_chunk1', '_timescaledb_internal.chunk_perm_chunk2');
+ERROR:  must be owner of table chunk_perm_chunk1
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) FROM show_chunks('chunk_perm_ht');
+count
+-----
+    2
+
+
+starting permutation: s1_begin s1_lock_chunk s2_merge_chunks_concurrently s1_commit s1_count
+step s1_begin: BEGIN;
+step s1_lock_chunk: LOCK TABLE _timescaledb_internal.chunk_perm_chunk1 IN ACCESS SHARE MODE;
+step s2_merge_chunks_concurrently: CALL merge_chunks_concurrently(ARRAY['_timescaledb_internal.chunk_perm_chunk1', '_timescaledb_internal.chunk_perm_chunk2']::regclass[]);
+ERROR:  must be owner of table chunk_perm_chunk1
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) FROM show_chunks('chunk_perm_ht');
+count
+-----
+    2
+
+
+starting permutation: s1_begin s1_lock_pg_catalog s2_merge_pg_catalog s1_commit
+step s1_begin: BEGIN;
+step s1_lock_pg_catalog: LOCK TABLE pg_catalog.pg_class IN ACCESS SHARE MODE;
+step s2_merge_pg_catalog: CALL merge_chunks('pg_catalog.pg_class', 'pg_catalog.pg_attribute');
+ERROR:  must be owner of table pg_attribute
+step s1_commit: COMMIT;
+
+starting permutation: s1_begin s1_lock_plain_share s2_attach_to_plain s1_commit
+step s1_begin: BEGIN;
+step s1_lock_plain_share: LOCK TABLE chunk_perm_plain IN SHARE MODE;
+step s2_attach_to_plain: CALL attach_chunk('chunk_perm_plain', 'chunk_perm_own', jsonb_build_object('time', ARRAY[1577836800000000, 1577923200000000]));
+ERROR:  table "chunk_perm_plain" is not a hypertable
+step s1_commit: COMMIT;

@@ -109,6 +109,22 @@ jobs:
         sudo apt-get install flex bison lcov systemd-coredump gdb libipc-run-perl \
           libtest-most-perl pkgconf icu-devtools faketime jq ${{ matrix.extra_packages }}
 
+    # Ubuntu 26.04 uses uutils coreutils. Its mkdir (before 0.11.0) can report
+    # success for a directory that a concurrent mkdir just created, which
+    # breaks the mkdir locks in the test runners. Use GNU coreutils instead,
+    # like on the other runners. Remove this step once the runner image ships
+    # uutils 0.11.0 or newer.
+    - name: Use GNU coreutils
+      if: runner.os == 'Linux'
+      run: |
+        if mkdir --version | grep -q uutils; then
+          # Remove the uutils package in the same step, or apt keeps it and
+          # refuses to install the conflicting GNU one.
+          sudo apt-get install -y --allow-remove-essential \
+            coreutils-from-gnu coreutils-from-uutils-
+        fi
+        mkdir --version | head -1
+
     - name: Check macOS Build Dependencies
       if: runner.os == 'macOS'
       run: |
@@ -149,6 +165,11 @@ jobs:
     - name: Cache suffix
       if: runner.os == 'macOS'
       run: echo "CACHE_SUFFIX=-${ImageVersion}" >> $GITHUB_ENV
+
+    # The valgrind PostgreSQL build must have a separate cache entry
+    - name: Valgrind cache suffix
+      if: matrix.valgrind
+      run: echo "CACHE_SUFFIX=-valgrind${CACHE_SUFFIX}" >> $GITHUB_ENV
 
     - name: Restore PostgreSQL ${{ matrix.pg }} ${{ matrix.build_type }} Cache
       id: restore-postgresql-cache
@@ -202,6 +223,7 @@ jobs:
     - name: Upload config.log
       if: always() && steps.restore-postgresql-cache.outputs.cache-hit != 'true'
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: config.log for PostgreSQL ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: build-pg/config.log
@@ -239,6 +261,7 @@ jobs:
     - name: Upload CMake Logs
       if: always()
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: CMake Logs ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: |
@@ -257,13 +280,65 @@ jobs:
       if: matrix.pginstallcheck
       run: make -C build pginstallcheck
 
+    # See https://wiki.postgresql.org/wiki/Valgrind
+    - name: Wrap postgres in valgrind
+      if: matrix.valgrind
+      run: |
+        set -xeu
+        mkdir -p "${GITHUB_WORKSPACE}/valgrind_logs"
+        BIN="$(readlink -f install/bin)"
+        SUPP="$(readlink -f pg)/src/tools/valgrind.supp"
+        mv "${BIN}/postgres" "${BIN}/postgres.orig"
+        cat > "${BIN}/postgres" <<EOF
+        #!/bin/bash
+        exec valgrind --quiet --leak-check=no --trace-children=yes \
+            --exit-on-first-error=yes --error-exitcode=1 \
+            --num-callers=20 --time-stamp=yes --gen-suppressions=all \
+            --error-markers=VALGRINDERROR-BEGIN,VALGRINDERROR-END \
+            --suppressions=${SUPP} \
+            --log-file=${GITHUB_WORKSPACE}/valgrind_logs/%p.log \
+            ${BIN}/postgres.orig "\$@"
+        EOF
+        chmod +x "${BIN}/postgres"
+        postgres --version
+
     - name: make installcheck
       if: matrix.installcheck
       run: |
         set -o pipefail
         make -k -C build installcheck IGNORES="${{ join(matrix.ignored_tests, ' ') }}" \
-            SKIPS="${{ join(matrix.skipped_tests, ' ') }}" ${{ matrix.installcheck_args }} \
+            SKIPS="${{ join(matrix.skipped_tests, ' ') }} ${{ contains(matrix.os, 'ubuntu') && 'net telemetry' || '' }}" \
+            ${{ matrix.installcheck_args }} \
             | tee installcheck.log
+
+    # The net and telemetry tests check the certificates of real servers, and
+    # those look expired when the clock is moved ahead with faketime. They are
+    # skipped above and run here with the real time instead.
+    - name: Run network tests without faketime
+      if: >-
+        matrix.installcheck && matrix.build_type == 'Debug' && contains(matrix.os, 'ubuntu')
+        && !contains(matrix.ignored_tests, 'net')
+      run: |
+        set -o pipefail
+        FAKETIME= make -C build regresscheck TESTS="net telemetry" | tee -a installcheck.log
+    - name: Check valgrind logs
+      if: always() && matrix.valgrind
+      run: |
+        find valgrind_logs -type f -empty -delete
+        mapfile -t files < <(grep -l VALGRINDERROR-BEGIN valgrind_logs/* 2>/dev/null || true)
+        if (( ${#files[@]} > 0 )); then
+          tail -vn +1 "${files[@]}"
+          exit 1
+        fi
+
+    - name: Save valgrind logs
+      if: always() && matrix.valgrind
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
+      with:
+        name: Valgrind logs ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
+        path: valgrind_logs/
+        if-no-files-found: ignore
 
     - name: Wait for checks to finish
       wait-all:
@@ -301,6 +376,7 @@ jobs:
     - name: Save LCOV coverage report
       if: matrix.coverage
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: LCOV coverage report ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: ./build/coverage/lcov-report
@@ -342,6 +418,7 @@ jobs:
     - name: Save regression diffs
       if: always() && steps.collectlogs.outputs.regression_diff == 'true'
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: Regression diff ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: |
@@ -351,6 +428,7 @@ jobs:
     - name: Save PostgreSQL log
       if: always()
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: PostgreSQL log ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: postmaster.*
@@ -381,6 +459,7 @@ jobs:
     - name: Coredumps
       if: always() && steps.collectlogs.outputs.coredumps == 'true'
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: Coredumps ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: coredumps
@@ -388,6 +467,7 @@ jobs:
     - name: Save stacktraces
       if: always() && steps.collectlogs.outputs.coredumps == 'true'
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: Stacktraces ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: stacktrace.log
@@ -395,11 +475,13 @@ jobs:
     - name: Save TAP test logs
       if: always()
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      continue-on-error: true
       with:
         name: TAP test logs ${{ matrix.os }} ${{ matrix.name }} ${{ matrix.pg }}
         path: |
           build/test/tmp_check/log
           build/tsl/test/tmp_check/log
+        if-no-files-found: ignore
 
     - name: Check that no new internal program errors are introduced
       # We collect the same messages when uploading to the CI checks database,
@@ -419,6 +501,7 @@ jobs:
       # Don't upload the results of the flaky check, because the db schema only
       # supports running one test once per job.
       if: always() && matrix.installcheck && (! contains(matrix.name, 'Flaky'))
+      continue-on-error: true
       env:
         # GitHub Actions allow you neither to use the env context for the job name,
         # nor to access the job name from the step context, so we have to

@@ -416,9 +416,11 @@ SELECT delete_job(:job_id_2);
 TRUNCATE custom_log;
 -- Forced Exception
 SELECT add_job('custom_proc4', '1h', config := '{"type":"procedure"}'::jsonb, initial_start := now()) AS job_id_3 \gset
-SELECT _timescaledb_functions.restart_background_workers();
- restart_background_workers 
-----------------------------
+-- Wake the scheduler instead of restarting it here and below. The current
+-- scheduler can start the job right away, and a restart would kill it.
+SELECT pg_reload_conf();
+ pg_reload_conf 
+----------------
  t
 
 SELECT test.wait_for_job_to_run(:job_id_3, 1);
@@ -470,9 +472,9 @@ SELECT * FROM _timescaledb_internal.compressed_chunk_stats ORDER BY chunk_name;
 
 -- Compression policy
 SELECT add_compression_policy('conditions', interval '1 day') AS job_id_4 \gset
-SELECT _timescaledb_functions.restart_background_workers();
- restart_background_workers 
-----------------------------
+SELECT pg_reload_conf();
+ pg_reload_conf 
+----------------
  t
 
 SELECT test.wait_for_job_to_run(:job_id_4, 1);
@@ -507,9 +509,9 @@ select t.schedule_interval FROM alter_job(:job_id_4, next_start=> now() ) t;
 -------------------
  @ 12 hours
 
-SELECT _timescaledb_functions.restart_background_workers();
- restart_background_workers 
-----------------------------
+SELECT pg_reload_conf();
+ pg_reload_conf 
+----------------
  t
 
 SELECT test.wait_for_job_to_run(:job_id_4, 2);
@@ -554,9 +556,9 @@ GROUP BY location, bucket
 WITH NO DATA;
 -- Refresh Continous Aggregate by Job
 SELECT add_job('custom_proc5', '1h', config := '{"type":"procedure"}'::jsonb, initial_start := now()) AS job_id_5 \gset
-SELECT _timescaledb_functions.restart_background_workers();
- restart_background_workers 
-----------------------------
+SELECT pg_reload_conf();
+ pg_reload_conf 
+----------------
  t
 
 SELECT test.wait_for_job_to_run(:job_id_5, 1);
@@ -750,9 +752,8 @@ NOTICE:  This message will get printed for both NULL and not NULL config
 --------+-------------------+--------+---------------------
    1008 | @ 1 hour          | {}     | public.renamed_func
 
--- run alter again, should get a config check
+-- run alter again with the same config, no config check
 select job_id, schedule_interval, config, check_config from alter_job(:job_id, config => '{}');
-NOTICE:  This message will get printed for both NULL and not NULL config
  job_id | schedule_interval | config |    check_config     
 --------+-------------------+--------+---------------------
    1008 | @ 1 hour          | {}     | public.renamed_func
@@ -781,7 +782,6 @@ NOTICE:  This message is a substitute of the previously printed one
    1008 | @ 1 hour          | {}     | public.substitute_check_func
 
 select job_id, schedule_interval, config, check_config from alter_job(:job_id, config => '{}');
-NOTICE:  This message is a substitute of the previously printed one
  job_id | schedule_interval | config |         check_config         
 --------+-------------------+--------+------------------------------
    1008 | @ 1 hour          | {}     | public.substitute_check_func
@@ -814,13 +814,13 @@ select add_job('test_proc_with_check', '5 secs', config => '{}', check_config =>
 ERROR:  permission denied for function "test_config_check_func_privileges"
 \c :TEST_DBNAME :ROLE_SUPERUSER
 -- check that alter_job rejects a check function with invalid signature
+-- Don't schedule the job, so it does not run while alter_job reads its stats
 select add_job('test_proc_with_check', '5 secs', config => '{}', check_config => 'renamed_func',
-initial_start => :'time_zero'::timestamptz) as job_id_alter \gset
+initial_start => :'time_zero'::timestamptz, scheduled => false) as job_id_alter \gset
 NOTICE:  This message will get printed for both NULL and not NULL config
 select job_id, schedule_interval, config, check_config from alter_job(:job_id_alter, check_config => 'test_config_check_func_0args');
 ERROR:  function or procedure public.test_config_check_func_0args(config jsonb) not found
 select job_id, schedule_interval, config, check_config from alter_job(:job_id_alter);
-NOTICE:  This message will get printed for both NULL and not NULL config
  job_id | schedule_interval | config |    check_config     
 --------+-------------------+--------+---------------------
    1010 | @ 5 secs          | {}     | public.renamed_func
@@ -845,10 +845,9 @@ BEGIN
 END
 $$;
 select add_job('add_scheduled_jobs_with_check', schedule_interval => '1 hour') as last_job_id \gset
--- wait for enough time
-SELECT _timescaledb_functions.restart_background_workers();
- restart_background_workers 
-----------------------------
+SELECT pg_reload_conf();
+ pg_reload_conf 
+----------------
  t
 
 SELECT test.wait_for_job_to_run(:last_job_id, 1);
@@ -1297,10 +1296,10 @@ END
 $$;
 SELECT add_job('custom_func', '1h', config => '{}', check_config => 'check_caller') AS job_check_caller \gset
 \c :TEST_DBNAME :ROLE_SUPERUSER
-SELECT scheduled FROM alter_job(:job_check_caller, scheduled => false);
- scheduled 
------------
- f
+SELECT config FROM alter_job(:job_check_caller, config => '{"a":1}', scheduled => false);
+  config  
+----------
+ {"a": 1}
 
 SELECT caller FROM check_caller_log;
       caller       
@@ -1351,3 +1350,53 @@ SELECT delete_job(:job_commit);
 
 DROP FUNCTION run_job_func;
 DROP TABLE custom_log;
+-- Alter jobs named like the refresh policy that have no config
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE PROCEDURE policy_refresh_continuous_aggregate(job_id int, config jsonb) LANGUAGE plpgsql AS $$ BEGIN END $$;
+SELECT add_job('public.policy_refresh_continuous_aggregate', '1h') AS job_cagg_name \gset
+SELECT scheduled FROM alter_job(:job_cagg_name, scheduled => false);
+ scheduled 
+-----------
+ f
+
+SELECT delete_job(:job_cagg_name);
+ delete_job 
+------------
+ 
+
+DROP PROCEDURE policy_refresh_continuous_aggregate;
+SELECT add_job('_timescaledb_functions.policy_refresh_continuous_aggregate', '1h') AS job_cagg_name \gset
+\set ON_ERROR_STOP 0
+SELECT scheduled FROM alter_job(:job_cagg_name, scheduled => false);
+ERROR:  could not find "mat_hypertable_id" in config for job
+\set ON_ERROR_STOP 1
+SELECT delete_job(:job_cagg_name);
+ delete_job 
+------------
+ 
+
+-- alter_job_set_hypertable_id allows only one job per hypertable for single-job policies
+CREATE TABLE single_policy_ht(time timestamptz NOT NULL, value int) WITH (tsdb.hypertable);
+NOTICE:  using column "time" as partitioning column
+SELECT add_retention_policy('single_policy_ht', INTERVAL '1 month') AS single_policy_job \gset
+SELECT add_job('_timescaledb_functions.policy_retention', '1h') AS single_policy_extra \gset
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:single_policy_extra, 'single_policy_ht');
+ERROR:  hypertable already has a job for "policy_retention"
+\set ON_ERROR_STOP 1
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:single_policy_job, 'single_policy_ht') = :single_policy_job;
+ ?column? 
+----------
+ t
+
+SELECT delete_job(:single_policy_extra);
+ delete_job 
+------------
+ 
+
+SELECT remove_retention_policy('single_policy_ht');
+ remove_retention_policy 
+-------------------------
+ 
+
+DROP TABLE single_policy_ht;
