@@ -62,7 +62,7 @@ permutation "S1" "CI" "Bc" "Sc" "P" "Ic"
 permutation "F" "WPE" "CI" "DI" "Bc" "WPR" "P" "Ic" "Sc"
 
 # rename should block
-permutation "CI" "RI" "Bc" "P" "Ic" "Sc"
+permutation "CI" "RI"("CI") "Bc" "P" "Ic" "Sc"
 
 # Ideally we would declare these functions in setup, and use them to check that the actual index
 # exist on the relevant chunks in these tests. Unfortunately, in older versions of postgres

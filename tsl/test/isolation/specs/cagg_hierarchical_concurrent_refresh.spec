@@ -329,12 +329,12 @@ permutation "L1_refresh_full" "chk_1d_consistency" "WP_before_enable" "chk_hyper
 # Non-overlapping concurrent refreshes on L1. Both refreshes should succeed. Both are blocked before Txn 3.
 # Refreshing Jan 3 adds cagg invalidations that are partially overlapping with the one created by refreshing Jan 1.
 # Those invalidations are left behind, but both Jan 1 and Jan 3 are refreshed successfully.
-permutation "WP_before_enable" "chk_hyper_invals" "L1_refresh_jan1" "insert_ht" "chk_mat_invals" "L1b_refresh_jan3" "chk_mat_invals" "WP_before_release" "chk_mat_invals" "L2_refresh_full" "chk_6h_consistency" "chk_1d_consistency"
+permutation "WP_before_enable" "chk_hyper_invals" "L1_refresh_jan1" "insert_ht" "chk_mat_invals" "L1b_refresh_jan3"("L1_refresh_jan1") "chk_mat_invals" "WP_before_release" "chk_mat_invals" "L2_refresh_full" "chk_6h_consistency" "chk_1d_consistency"
 
 # Non-overlapping concurrent refresh on L2. Both refreshes should succeed. Both are blocked before Txn 3.
 # Refreshing Jan 3 adds cagg invalidations that are partially overlapping with the one created by refreshing Jan 1.
 # Those invalidations are left behind, but both Jan 1 and Jan 3 are refreshed successfully.
-permutation "L1_refresh_full" "chk_1d_consistency" "WP_before_enable" "chk_hyper_invals" "lock_L2_source" "L2_refresh_jan1" "insert_ht" "L1_refresh_full" "L2b_refresh_jan3" "WP_before_release" "unlock_L2_source" "chk_cagg_1d" "chk_1d_consistency"
+permutation "L1_refresh_full" "chk_1d_consistency" "WP_before_enable" "chk_hyper_invals" "lock_L2_source" "L2_refresh_jan1" "insert_ht" "L1_refresh_full" "L2b_refresh_jan3"("L2_refresh_jan1") "WP_before_release" "unlock_L2_source" "chk_cagg_1d" "chk_1d_consistency"
 
 # Lock cagg_6h's materialization table to block L1's refresh in txn3, before it makes any
 # change to that table. Any change there generates invalidations for L2's cagg (cagg_1d),

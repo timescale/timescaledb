@@ -165,22 +165,22 @@ permutation "C1" "Cc" "LockChunkTuple" "IBS"  "Iu1" "INu1" "UnlockChunkTuple" "I
 # - First compress chunk and insert into chunk
 # - Then start concurrent processes both recompress_chunk and insert
 # - Wait for lock on the chunk.
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IB"   "I1"   "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IBRR" "I1"   "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IBS"  "I1"   "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IB"   "Iu1"  "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IBRR" "Iu1"  "UnlockChunk" "Ic" "SH" "SA" "SChunkStat" "SU"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IBS"  "Iu1"  "UnlockChunk" "Ic" "SH" "SA" "SChunkStat" "SU"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IN1"  "UnlockChunk" "INc" "SH" "SA" "SChunkStat"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "INu1" "UnlockChunk" "INc" "SH" "SA" "SChunkStat" "SU"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IB"   "I1"  "RC"  "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IBRR" "I1"  "RC"  "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IBS"  "I1"  "RC"  "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IB"   "Iu1" "RC"  "UnlockChunk" "Ic" "SH" "SA" "SChunkStat" "SU"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IBRR" "Iu1" "RC"  "UnlockChunk" "Ic" "SH" "SA" "SChunkStat" "SU"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IBS"  "Iu1" "RC"  "UnlockChunk" "Ic" "SH" "SA" "SChunkStat" "SU"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IN1"  "RC" "UnlockChunk" "INc" "SH" "SA" "SChunkStat"
-permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "INu1" "RC" "UnlockChunk" "INc" "SH" "SA" "SChunkStat" "SU"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IB" "I1"("RC") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IBRR" "I1"("RC") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IBS" "I1"("RC") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IB" "Iu1"("RC") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IBRR" "Iu1"("RC") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat" "SU"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IBS" "Iu1"("RC") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat" "SU"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "IN1"("RC") "UnlockChunk" "INc" "SH" "SA" "SChunkStat"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "RC" "INu1"("RC") "UnlockChunk" "INc" "SH" "SA" "SChunkStat" "SU"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IB" "I1" "RC"("I1") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IBRR" "I1" "RC"("I1") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IBS" "I1" "RC"("I1") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IB" "Iu1" "RC"("Iu1") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat" "SU"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IBRR" "Iu1" "RC"("Iu1") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat" "SU"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IBS" "Iu1" "RC"("Iu1") "UnlockChunk" "Ic" "SH" "SA" "SChunkStat" "SU"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "IN1" "RC"("IN1") "UnlockChunk" "INc" "SH" "SA" "SChunkStat"
+permutation "CA1" "CAc" "I1" "SChunkStat" "LockChunk1" "INu1" "RC"("INu1") "UnlockChunk" "INc" "SH" "SA" "SChunkStat" "SU"
 
 # Decompressing a chunk should not stop any reads
 # until the end when we drop the compressed chunk

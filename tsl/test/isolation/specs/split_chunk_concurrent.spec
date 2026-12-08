@@ -179,15 +179,15 @@ permutation "s3_query_data" "s3_wp_before_routing_on" "s2_split_chunk" "s1_inser
 # split. The inserting process is blocked because the split process
 # takes ShareUpdateExclusive lock on the hypertable root to attach the
 # new chunk from the split.
-permutation "s3_query_data" "s3_wp_at_end_on" "s2_split_chunk" "s1_insert_into_new_chunk" "s3_wp_at_end_off" "s3_query_data"
-permutation "s3_query_data" "s3_wp_before_routing_on" "s2_split_chunk" "s1_insert_into_new_chunk" "s3_wp_before_routing_off" "s3_query_data"
+permutation "s3_query_data" "s3_wp_at_end_on" "s2_split_chunk" "s1_insert_into_new_chunk"("s2_split_chunk") "s3_wp_at_end_off" "s3_query_data"
+permutation "s3_query_data" "s3_wp_before_routing_on" "s2_split_chunk" "s1_insert_into_new_chunk"("s2_split_chunk") "s3_wp_before_routing_off" "s3_query_data"
 
 
 # Concurrent insert into chunk being split. The inserting process
 # should be blocked and the two inserted tuples should end up in their
 # corresponding parts of the split chunk.
-permutation "s3_query_data" "s3_wp_at_end_on" "s2_split_chunk" "s1_insert_into_splitting_chunk" "s3_wp_at_end_off" "s3_query_data"
-permutation "s3_query_data" "s3_wp_before_routing_on" "s2_split_chunk" "s1_insert_into_splitting_chunk" "s3_wp_before_routing_off" "s3_query_data"
+permutation "s3_query_data" "s3_wp_at_end_on" "s2_split_chunk" "s1_insert_into_splitting_chunk"("s2_split_chunk") "s3_wp_at_end_off" "s3_query_data"
+permutation "s3_query_data" "s3_wp_before_routing_on" "s2_split_chunk" "s1_insert_into_splitting_chunk"("s2_split_chunk") "s3_wp_before_routing_off" "s3_query_data"
 
 # Concurrent insert into chunk being split. The inserting process
 # locks the chunk first so the split should be blocked.

@@ -168,7 +168,7 @@ step "s1_check_inval_log"
 }
 
 # Permutation 1: Invalidation [-100,100], R1 goes first
-permutation "i1_insert_inval_100" "wp_enable" "r1_refresh"("wp_enable") "r2_refresh" "s1_check_inval_log" "wp_release" "s1_check_inval_log"
+permutation "i1_insert_inval_100" "wp_enable" "r1_refresh"("wp_enable") "r2_refresh"("r1_refresh") "s1_check_inval_log" "wp_release" "s1_check_inval_log"
 
 # Permutation 2: Invalidation [-100,99], R2 goes first
-permutation "i1_insert_inval_99" "wp_enable" "r2_refresh"("wp_enable") "r1_refresh" "s1_check_inval_log" "wp_release" "s1_check_inval_log"
+permutation "i1_insert_inval_99" "wp_enable" "r2_refresh"("wp_enable") "r1_refresh"("r2_refresh") "s1_check_inval_log" "wp_release" "s1_check_inval_log"

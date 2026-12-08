@@ -42,7 +42,7 @@ step "s5_insert_old_chunk" { INSERT INTO dropchunks_race_t1 VALUES ('2020-01-02 
 step "s5_insert_new_chunk" { INSERT INTO dropchunks_race_t1 VALUES ('2020-03-01 10:30', 1, 2.2); }
 
 # Test race between two drop_chunks processes.
-permutation "s3_chunks_found_wait" "s1_drop_chunks" "s2_drop_chunks" "s3_chunks_found_release" "s3_show_missing_slices" "s3_show_num_chunks" "s3_show_data"
+permutation "s3_chunks_found_wait" "s1_drop_chunks" "s2_drop_chunks"("s1_drop_chunks") "s3_chunks_found_release" "s3_show_missing_slices" "s3_show_num_chunks" "s3_show_data"
 
 # Test race between drop_chunks and an insert into a new chunk in
 # the same space partition. Each chunk owns its own dimension_slice
@@ -52,4 +52,4 @@ permutation "s4_chunks_dropped_wait" "s1_drop_chunks" "s5_insert_new_chunk" "s4_
 
 # Test race between drop_chunks and an insert into the chunk being
 # concurrently dropped. The chunk and slices should be recreated.
-permutation "s4_chunks_dropped_wait" "s1_drop_chunks" "s5_insert_old_chunk" "s4_chunks_dropped_release" "s3_show_missing_slices" "s3_show_num_chunks" "s3_show_data"
+permutation "s4_chunks_dropped_wait" "s1_drop_chunks" "s5_insert_old_chunk"("s1_drop_chunks") "s4_chunks_dropped_release" "s3_show_missing_slices" "s3_show_num_chunks" "s3_show_data"

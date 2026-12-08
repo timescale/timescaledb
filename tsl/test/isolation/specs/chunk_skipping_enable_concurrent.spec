@@ -45,5 +45,5 @@ step "s4_commit" { COMMIT; }
 
 permutation "s1_begin" "s1_enable" "s2_enable" "s1_commit" "s2_count"
 permutation "s4_lock_catalog" "s2_enable" "s3_split" "s4_commit" "s2_count" "s3_count_chunks"
-permutation "s4_lock_catalog" "s2_enable" "s3_merge" "s4_commit" "s2_count" "s3_count_chunks"
-permutation "s1_enable" "s4_lock_catalog" "s2_disable" "s3_split" "s4_commit" "s2_count" "s3_count_chunks"
+permutation "s4_lock_catalog" "s2_enable" "s3_merge"("s2_enable") "s4_commit" "s2_count" "s3_count_chunks"
+permutation "s1_enable" "s4_lock_catalog" "s2_disable" "s3_split"("s2_disable") "s4_commit" "s2_count" "s3_count_chunks"

@@ -145,7 +145,7 @@ permutation "LockChunk1" "I1" "C1" "UnlockChunk" "Ic" "Cc" "SC1" "S1"
 permutation "LockChunk1" "C1" "I1" "UnlockChunk" "Cc" "Ic"
 
 #if ddl in progress, compress_chunk blocked
-permutation "LockChunk1" "A1" "C1" "UnlockChunk" "Cc" "A2"
+permutation "LockChunk1" "A1" "C1"("A1") "UnlockChunk" "Cc" "A2"
 permutation "LockChunk1" "A1" "C1" "UnlockChunk" "A2" "Cc"
 
 #concurrent compress/decompress on same chunk errors
@@ -174,7 +174,7 @@ permutation "C1" "Cc" "I1" "Ic" "LockChunkTuple" "IR1" "INR1"  "UnlockChunkTuple
 # - First compress chunk and insert into chunk
 # - Then start concurrent processes both recompress_chunk and insert
 # - Wait for lock on the chunk.
-permutation "CA1" "CAc" "I1" "Ic" "SChunkStat" "LockChunk1" "RC1" "IN1"  "UnlockChunk" "INc" "SH" "SA" "SChunkStat"
+permutation "CA1" "CAc" "I1" "Ic" "SChunkStat" "LockChunk1" "RC1" "IN1"("RC1") "UnlockChunk" "INc" "SH" "SA" "SChunkStat"
 
 # Test concurrent recompress operations
-permutation "CA1" "CAc" "I1" "Ic" "SChunkStat" "LockChunk1" "RC1" "RC2"  "UnlockChunk" "SH" "SA" "SChunkStat"
+permutation "CA1" "CAc" "I1" "Ic" "SChunkStat" "LockChunk1" "RC1" "RC2"("RC1") "UnlockChunk" "SH" "SA" "SChunkStat"

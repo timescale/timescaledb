@@ -177,17 +177,17 @@ permutation "s3_wp_enable" "s1_compact" "s2_update" "s3_wp_release" "s1_show_sta
 permutation "s3_wp_enable" "s1_compact" "s2_delete" "s3_wp_release" "s1_show_status" "s1_count"
 
 # concurrent update after batch delete triggers serialization error
-permutation "s3_wp_enable_after_delete" "s1_compact" "s2_update" "s3_wp_release_after_delete" "s1_show_status" "s1_count"
+permutation "s3_wp_enable_after_delete" "s1_compact" "s2_update"("s1_compact") "s3_wp_release_after_delete" "s1_show_status" "s1_count"
 
 # concurrent delete after batch delete triggers serialization error
-permutation "s3_wp_enable_after_delete" "s1_compact" "s2_delete" "s3_wp_release_after_delete" "s1_show_status" "s1_count"
+permutation "s3_wp_enable_after_delete" "s1_compact" "s2_delete"("s1_compact") "s3_wp_release_after_delete" "s1_show_status" "s1_count"
 
 # Repeatable Read DML: concurrent update after batch delete.
 # s2 runs in Repeatable Read and should get a serialization error.
-permutation "s3_wp_enable_after_delete" "s1_compact" "s2_begin_rr" "s2_update" "s3_wp_release_after_delete" "s2_commit" "s1_show_status" "s1_count"
+permutation "s3_wp_enable_after_delete" "s1_compact" "s2_begin_rr" "s2_update"("s1_compact") "s3_wp_release_after_delete" "s2_commit" "s1_show_status" "s1_count"
 
 # Repeatable Read DML: concurrent delete after batch delete.
-permutation "s3_wp_enable_after_delete" "s1_compact" "s2_begin_rr" "s2_delete" "s3_wp_release_after_delete" "s2_commit" "s1_show_status" "s1_count"
+permutation "s3_wp_enable_after_delete" "s1_compact" "s2_begin_rr" "s2_delete"("s1_compact") "s3_wp_release_after_delete" "s2_commit" "s1_show_status" "s1_count"
 
 # DML mid-scan restart with batch already processed:
 # s1 compaction pauses after deleting overlapping batches. s2 UPDATE starts,
@@ -195,4 +195,4 @@ permutation "s3_wp_enable_after_delete" "s1_compact" "s2_begin_rr" "s2_delete" "
 # waitpoint. s2 resumes, hits compaction's row lock on the overlapping batch,
 # waits. s1 resumes and commits. s2 gets TM_Updated, restarts scan.
 # The UPDATE should take effect on all rows, chunk should be PARTIAL.
-permutation "s3_wp_enable_after_delete" "s3_wp_enable_dml_batch" "s1_compact_rescan" "s2_update_rescan" "s3_wp_release_dml_batch" "s3_wp_release_after_delete" "s2_check_rescan_update" "s1_rescan_status" "s1_rescan_count"
+permutation "s3_wp_enable_after_delete" "s3_wp_enable_dml_batch" "s1_compact_rescan" "s2_update_rescan"("s1_compact_rescan") "s3_wp_release_dml_batch" "s3_wp_release_after_delete" "s2_check_rescan_update" "s1_rescan_status" "s1_rescan_count"

@@ -115,7 +115,7 @@ step "s3_check_watermarks" {
 }
 
 # Check that all watermarks in all sessions are up to date after running an update 
-permutation "s3_lock_invalidation" "s1_run_update" "s2_run_update" "s3_release_invalidation" "s3_check_watermarks"("s1_run_update", "s2_run_update")
+permutation "s3_lock_invalidation" "s1_run_update" "s2_run_update"("s1_run_update") "s3_release_invalidation" "s3_check_watermarks"("s1_run_update", "s2_run_update")
 
 ###
 # Check that we don't leak the old AND the new value of the invalidation watermark during an update into another session

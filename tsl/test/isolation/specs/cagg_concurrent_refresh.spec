@@ -521,7 +521,7 @@ permutation "WP_after_materialization_enable" "R1_refresh"("WP_after_materializa
 # Refresh [60, 70) waits at the beginning of Txn3, before doing any materialization.
 # New rows are inserted and another refresh for [15, 55) generates new materialization logs.
 # Refresh [60, 70) is expected to materialize its own range without touching new materialization logs for the same range.
-permutation "WP_after_enable" "R6_materialization_logs" "R1_refresh3" "R6_materialization_logs" "RI2_invalidation" "R2_refresh_left" "R6_materialization_logs" "WP_after_release" "R6_materialization_logs"
+permutation "WP_after_enable" "R6_materialization_logs" "R1_refresh3" "R6_materialization_logs" "RI2_invalidation" "R2_refresh_left"("R1_refresh3") "R6_materialization_logs" "WP_after_release" "R6_materialization_logs"
 
 # Adjacent ranges [50, 60) and [60, 70) can be refreshed concurrently. Both
 # refreshes update the watermark at the end, so R1 can briefly wait for R3
@@ -531,4 +531,4 @@ permutation "WP_before_enable" "R6_materialization_logs" "R1_refresh3" "R3_refre
 
 # Block R1 refresh [60, 70) at Txn3 and R2 refresh [15, 55) at Txn2, right before both tries to read materialization invalidations of the same CAgg
 # They should run concurrently after releasing the lock on continuous_aggs_materialization_invalidation_log table
-permutation "WP_after_enable" "R1_refresh3" "L4_lock_mat_invals" "R2_refresh_left" "WP_after_release" "L4_unlock_mat_invals" "S1_select"
+permutation "WP_after_enable" "R1_refresh3" "L4_lock_mat_invals" "R2_refresh_left"("R1_refresh3") "WP_after_release" "L4_unlock_mat_invals" "S1_select"

@@ -170,7 +170,7 @@ step "v_tracking"
 # and other should find it.
 # both inserts wait due to the waitpoint and the refresh materializes both
 # sensors.
-permutation "wp_attach_enable" "s1_insert" "s2_insert" "wp_attach_release" "v_refresh" "v_check"
+permutation "wp_attach_enable" "s1_insert" "s2_insert"("s1_insert") "wp_attach_release" "v_refresh" "v_check"
 
 # Scenario 2 : insert during the generation flip: s1 inits the tracker; r_refresh
 # flushes sensor_a and flips generation, then parks; s2 writes sensor_b into the new

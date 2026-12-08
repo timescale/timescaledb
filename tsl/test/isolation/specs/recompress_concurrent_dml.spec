@@ -47,5 +47,5 @@ step "s3_wp_on"  { SELECT debug_waitpoint_enable('recompress_after_delete'); }
 step "s3_wp_off" { SELECT debug_waitpoint_release('recompress_after_delete'); }
 
 # Test UPDATE/DELETE when they lose to recompression and are told the row moved to the columnstore.
-permutation "s3_wp_on" "s1_recompress" "s2_update" "s3_wp_off" "s1_status" "s1_count"
-permutation "s3_wp_on" "s1_recompress" "s2_delete" "s3_wp_off" "s1_status" "s1_count"
+permutation "s3_wp_on" "s1_recompress" "s2_update"("s1_recompress") "s3_wp_off" "s1_status" "s1_count"
+permutation "s3_wp_on" "s1_recompress" "s2_delete"("s1_recompress") "s3_wp_off" "s1_status" "s1_count"

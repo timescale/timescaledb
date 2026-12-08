@@ -60,5 +60,5 @@ step "s4_merge_returning_plain"	{
 session "s3"
 step "s3_select"	{ SELECT * FROM hyper ORDER BY id; SELECT * FROM plain ORDER BY id; }
 
-permutation "s1_begin" "s1_update_id" "s2_merge" "s4_merge_plain" "s1_commit" "s3_select"
-permutation "s1_begin" "s1_update_id" "s2_merge_returning" "s4_merge_returning_plain" "s1_commit" "s3_select"
+permutation "s1_begin" "s1_update_id" "s2_merge" "s4_merge_plain"("s2_merge") "s1_commit" "s3_select"
+permutation "s1_begin" "s1_update_id" "s2_merge_returning" "s4_merge_returning_plain"("s2_merge_returning") "s1_commit" "s3_select"

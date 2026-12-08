@@ -40,8 +40,8 @@ step "s3_query"            {
 
 # Test concurrent add_dimension() call with existing data
 #
-permutation "s3_wp_enable" "s1_add_dimension" "s2_add_dimension" "s3_wp_release" "s3_query"
+permutation "s3_wp_enable" "s1_add_dimension" "s2_add_dimension"("s1_add_dimension") "s3_wp_release" "s3_query"
 
 # Test concurrent chunk creation during add_dimension() call
 #
-permutation "s3_chunk_wp_enable" "s1_create_chunk" "s2_add_dimension2" "s3_chunk_wp_release" "s3_query"
+permutation "s3_chunk_wp_enable" "s1_create_chunk" "s2_add_dimension2"("s1_create_chunk") "s3_chunk_wp_release" "s3_query"

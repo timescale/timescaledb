@@ -89,7 +89,7 @@ permutation "s3_wp_start_on" "s1_move" "s2_insert" "s2_select" "s3_wp_start_off"
 permutation "s2_begin" "s2_update" "s1_move" "s2_commit" "s1_status" "s1_count"
 
 # Scenario 3: an UPDATE loses to the move
-permutation "s3_wp_delete_on" "s1_move" "s2_update" "s3_wp_delete_off" "s1_status" "s1_count"
+permutation "s3_wp_delete_on" "s1_move" "s2_update"("s1_move") "s3_wp_delete_off" "s1_status" "s1_count"
 
 # Scenario 4a: the insert pauses just before taking the chunk tuple lock, so
 # the move creates the compressed chunk first. On release the insert takes the
@@ -98,10 +98,10 @@ permutation "s3_wp_insert_on" "s2_insert" "s1_move" "s3_wp_insert_off" "s1_statu
 
 # Scenario 4b: the move creates the compressed chunk first and holds the chunk
 # tuple lock, which delays a concurrent direct compress insert.
-permutation "s3_wp_create_on" "s1_move" "s2_insert" "s3_wp_create_off" "s1_status" "s1_count"
+permutation "s3_wp_create_on" "s1_move" "s2_insert"("s1_move") "s3_wp_create_off" "s1_status" "s1_count"
 
 # Scenario 5: the move stops early when another transaction is waiting on it.
-permutation "s1_set_limit" "s3_wp_delete_on" "s1_move" "s2_update" "s3_wp_delete_off" "s1_status" "s1_count" "s1_reset_limit"
+permutation "s1_set_limit" "s3_wp_delete_on" "s1_move" "s2_update"("s1_move") "s3_wp_delete_off" "s1_status" "s1_count" "s1_reset_limit"
 
 # Scenario 6: mark chunk partial during move compressed chunk creation
 # so that parallel inserts will be visible
@@ -110,4 +110,4 @@ permutation "s2_begin" "s2_insert_one" "s1_move" "s2_commit" "s1_status" "s1_cou
 # Scenario 7: an insert after the move has cleared the chunk partial status.
 # Inserts should wait and not insert a row when partial status being unset is
 # invisible to it.
-permutation "s3_wp_commit_on" "s1_move" "s2_insert_one" "s3_wp_commit_off" "s1_status" "s1_count"
+permutation "s3_wp_commit_on" "s1_move" "s2_insert_one"("s1_move") "s3_wp_commit_off" "s1_status" "s1_count"

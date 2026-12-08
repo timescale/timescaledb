@@ -148,7 +148,7 @@ step "CreateMatView2_Begin" {
 step "CreateMatView2_Commit" { COMMIT; }
 
 #only one refresh
-permutation "LockInvalThrEx" "Refresh" "Refresh3" (Refresh) "UnlockInvalThrEx"
+permutation "LockInvalThrEx" "Refresh" "Refresh3"(Refresh) "UnlockInvalThrEx"
 
 #refresh and insert do not block each other once refresh is out of the
 #first transaction where it moves the invalidation threshold
@@ -156,7 +156,7 @@ permutation "Ib" "LockCagg1" "I1" "Refresh" "Ic" "UnLockCagg1"
 permutation "Ib" "LockCagg1" "Refresh" "I1" "Ic" "UnLockCagg1"
 
 permutation "I2b" "LockCagg2" "I21" Refresh Refresh3(Refresh) "I2c" "UnLockCagg2"
-permutation "I2b" "LockCagg2" Refresh3 Refresh(*,Refresh3) "I21" "I2c" "UnLockCagg2"
+permutation "I2b" "LockCagg2" Refresh3 Refresh(*, Refresh3) "I21" "I2c" "UnLockCagg2"
 
 #refresh and select can run concurrently. Refresh blocked only by lock on
 # cagg's materialized hypertable. Needs RowExclusive for 2nd txn.
@@ -180,7 +180,7 @@ permutation "Ipb" "LockInval" "Ip1" "Ipc" "Refresh" "UnlockInval"
 
 #refresh and insert/select do not block each other
 #refresh1 is blocked on LockMatInval, insert is blocked on invalidation threshold. so refresh1 does not see the insert from I1
-permutation "Refresh" "SV1" "LockMatInval" "Refresh1" "Ib" "I1" "LockInvalThrEx" "Ic" "UnlockMatInval" "UnlockInvalThrEx" "SV1"
+permutation "Refresh" "SV1" "LockMatInval" "Refresh1" "Ib" "I1" "LockInvalThrEx"("Refresh1") "Ic" "UnlockMatInval" "UnlockInvalThrEx" "SV1"
 permutation "I1" "Refresh" "LockInval" "Refresh" "Sb" "S1" "Sc" "UnlockInval"
 permutation "I1" "Refresh" "LockInval" "Sb" "S1" "Refresh" "Sc" "UnlockInval"
 

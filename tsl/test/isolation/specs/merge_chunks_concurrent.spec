@@ -283,10 +283,10 @@ permutation "wp_before_heap_swap_on" "s2_show_chunks" "s1_begin" "s1_show_data" 
 
 # Same as above, but the merger takes locks before the reader/writer
 # so the reader/writer has to wait.
-permutation "wp_before_heap_swap_on" "s2_show_chunks" "s1_begin" "s2_merge_chunks" "s1_show_data"  "wp_before_heap_swap_off" "s1_commit" "s1_show_data" "s1_show_chunks"
+permutation "wp_before_heap_swap_on" "s2_show_chunks" "s1_begin" "s2_merge_chunks" "s1_show_data"("s2_merge_chunks") "wp_before_heap_swap_off" "s1_commit" "s1_show_data" "s1_show_chunks"
 
 # Test concurrent merges
-permutation "wp_before_heap_swap_on" "s2_merge_chunks" "s3_merge_chunks" "wp_before_heap_swap_off" "s1_show_data" "s1_show_chunks"
+permutation "wp_before_heap_swap_on" "s2_merge_chunks" "s3_merge_chunks"("s2_merge_chunks") "wp_before_heap_swap_off" "s1_show_data" "s1_show_chunks"
 
 # Test concurrent compress_chunk(). This will deadlock because
 # compress_chunk() takes chunk locks in a different order; it takes a
@@ -297,7 +297,7 @@ permutation "wp_before_heap_swap_on" "s2_merge_chunks" "s3_merge_chunks" "wp_bef
 #permutation "wp_before_heap_swap_on" "s2_merge_chunks" "s3_compress_chunk" "wp_before_heap_swap_off" "s1_show_data" "s1_show_chunks"
 
 # Test concurrent DROP TABLE on chunk (currently deadlocks because of locks on parent table)
-permutation "wp_before_heap_swap_on" "s2_merge_chunks" "s3_drop_chunks" "wp_before_heap_swap_off" "s1_show_data" "s1_show_chunks"
+permutation "wp_before_heap_swap_on" "s2_merge_chunks" "s3_drop_chunks"("s2_merge_chunks") "wp_before_heap_swap_off" "s1_show_data" "s1_show_chunks"
 
 # Concurrent reads and various inserters during a concurrent merge of
 # two chunks. The sessions include:
@@ -308,11 +308,11 @@ permutation "wp_before_heap_swap_on" "s2_merge_chunks" "s3_drop_chunks" "wp_befo
 # 4. Inserter into merged chunk 2 (blocked)
 # 5. Inserter into chunk 2, which is not being merged (not blocked)
 # 6. Inserter into new chunk (which didn't exist) (not blocked)
-permutation "wp_before_heap_swap_on" "wp_before_first_commit_on" "s2_merge_chunks_concurrently" "s3_insert_chunk_to_be_dropped" "s4_insert_result_chunk" "s6_insert_chunk_not_merged" "s7_insert_new_chunk" "s1_show_chunks" "s1_show_data" "s5_show_merge_rels" "wp_before_first_commit_off" "s1_show_merge" "wp_before_heap_swap_off" "s1_show_data" "s1_show_chunks" "s1_show_merge"
+permutation "wp_before_heap_swap_on" "wp_before_first_commit_on" "s2_merge_chunks_concurrently" "s3_insert_chunk_to_be_dropped"("s2_merge_chunks_concurrently") "s4_insert_result_chunk"("s3_insert_chunk_to_be_dropped") "s6_insert_chunk_not_merged" "s7_insert_new_chunk" "s1_show_chunks" "s1_show_data" "s5_show_merge_rels" "wp_before_first_commit_off" "s1_show_merge" "wp_before_heap_swap_off" "s1_show_data" "s1_show_chunks" "s1_show_merge"
 
 # Two concurrent merges of same chunks. One will fail since the the
 # first merge drops one of the chunks.
-permutation "s1_show_chunks" "wp_after_first_commit_on" "s2_merge_chunks_concurrently" "s3_merge_chunks_concurrently" "wp_after_first_commit_off" "s1_show_chunks"
+permutation "s1_show_chunks" "wp_after_first_commit_on" "s2_merge_chunks_concurrently" "s3_merge_chunks_concurrently"("s2_merge_chunks_concurrently") "wp_after_first_commit_off" "s1_show_chunks"
 
 # Two concurrent merges of different chunks. Should not block each
 # other. Use a lock on one chunk to ensure the first merge doesn't
@@ -325,10 +325,10 @@ permutation "wp_fail_merge_on" "s1_show_chunks" "s7_fail_merge" "wp_fail_merge_o
 permutation "wp_fail_merge_on" "s1_show_chunks" "s7_fail_merge" "wp_fail_merge_off" "s5_show_merge_rels" "wp_after_first_commit_on" "s6_merge_3_4_concurrently" "s5_merge_cleanup" "wp_after_first_commit_off" "s5_show_merge_rels"
 
 # Verify that no one can get a higher lock than merge in-between merge transactions
-permutation "wp_after_first_commit_on" "s5_merge_1_2_concurrently" "s2_lock_chunk_access_exclusive" "wp_after_first_commit_off" "s2_commit"
+permutation "wp_after_first_commit_on" "s5_merge_1_2_concurrently" "s2_lock_chunk_access_exclusive"("s5_merge_1_2_concurrently") "wp_after_first_commit_off" "s2_commit"
 
 # Test concurrent merges that are different but has the same result chunk
-permutation "wp_before_rewrite_on" "s1_show_chunks" "s5_merge_1_2_concurrently" "s6_merge_1_3_concurrently" "wp_before_rewrite_off" "s1_show_chunks"
+permutation "wp_before_rewrite_on" "s1_show_chunks" "s5_merge_1_2_concurrently" "s6_merge_1_3_concurrently"("s5_merge_1_2_concurrently") "wp_before_rewrite_off" "s1_show_chunks"
 
 # Decompress after a failed merge of compressed chunks and run cleanup
 permutation "s7_compress_chunks" "wp_fail_merge_on" "s7_fail_merge" "wp_fail_merge_off" "s5_show_merge_rels" "s7_decompress_chunks" "s5_show_merge_rels" "s5_merge_cleanup"
