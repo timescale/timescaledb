@@ -527,7 +527,7 @@ SELECT set_integer_now_func('test_continuous_agg_table_w_grant', 'integer_now_te
 ----------------------
  
 
-GRANT SELECT, TRIGGER ON test_continuous_agg_table_w_grant TO public;
+GRANT SELECT, TRIGGER, TRUNCATE ON test_continuous_agg_table_w_grant TO public;
 INSERT INTO test_continuous_agg_table_w_grant
     SELECT 1 , 1;
 \c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER_2
