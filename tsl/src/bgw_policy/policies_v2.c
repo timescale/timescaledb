@@ -27,6 +27,7 @@
 #include "jsonb_utils.h"
 #include "nodes/miscnodes.h"
 #include "policy_utils.h"
+#include "retention_api.h"
 #include "utils.h"
 
 /* Check if the provided argument is infinity */
@@ -161,10 +162,17 @@ validate_and_create_policies(policies_info all_policies, bool if_exists)
 		}
 		else
 		{
-			drop_after_HT = interval_to_int64(
-				IntervalPGetDatum(ts_jsonb_get_interval_field(orig_ht_reten_job->fd.config,
-															  POL_RETENTION_CONF_KEY_DROP_AFTER)),
-				INTERVALOID);
+			Interval *interval = ts_jsonb_get_interval_field(orig_ht_reten_job->fd.config,
+															 POL_RETENTION_CONF_KEY_DROP_AFTER);
+			/* Skip the overlap check when the retention job has no drop_after */
+			if (interval == NULL)
+			{
+				orig_ht_reten_job = NULL;
+			}
+			else
+			{
+				drop_after_HT = interval_to_int64(IntervalPGetDatum(interval), INTERVALOID);
+			}
 		}
 	}
 
@@ -581,6 +589,13 @@ policies_alter(PG_FUNCTION_ARGS)
 					ts_jsonb_get_int64_field(job->fd.config,
 											 POL_COMPRESSION_CONF_KEY_COMPRESS_AFTER,
 											 &found);
+				if (!found)
+				{
+					ereport(ERROR,
+							(errcode(ERRCODE_SQL_JSON_MEMBER_NOT_FOUND),
+							 errmsg("could not find %s in config for job",
+									POL_COMPRESSION_CONF_KEY_COMPRESS_AFTER)));
+				}
 				all_policies.compress->compress_after_type = cagg->partition_type;
 				switch (all_policies.compress->compress_after_type)
 				{
@@ -601,9 +616,17 @@ policies_alter(PG_FUNCTION_ARGS)
 			}
 			else
 			{
-				all_policies.compress->compress_after = IntervalPGetDatum(
+				Interval *compress_after =
 					ts_jsonb_get_interval_field(job->fd.config,
-												POL_COMPRESSION_CONF_KEY_COMPRESS_AFTER));
+												POL_COMPRESSION_CONF_KEY_COMPRESS_AFTER);
+				if (compress_after == NULL)
+				{
+					ereport(ERROR,
+							(errcode(ERRCODE_SQL_JSON_MEMBER_NOT_FOUND),
+							 errmsg("could not find %s in config for job",
+									POL_COMPRESSION_CONF_KEY_COMPRESS_AFTER)));
+				}
+				all_policies.compress->compress_after = IntervalPGetDatum(compress_after);
 				all_policies.compress->compress_after_type = INTERVALOID;
 			}
 		}
@@ -622,9 +645,7 @@ policies_alter(PG_FUNCTION_ARGS)
 			all_policies.retention = &ret;
 			if (IS_INTEGER_TYPE(cagg->partition_type))
 			{
-				int64 drop_value = ts_jsonb_get_int64_field(job->fd.config,
-															POL_RETENTION_CONF_KEY_DROP_AFTER,
-															&found);
+				int64 drop_value = policy_retention_get_drop_after_int(job->fd.config);
 				all_policies.retention->drop_after_type = cagg->partition_type;
 				switch (all_policies.retention->drop_after_type)
 				{
@@ -643,8 +664,8 @@ policies_alter(PG_FUNCTION_ARGS)
 			}
 			else
 			{
-				all_policies.retention->drop_after = IntervalPGetDatum(
-					ts_jsonb_get_interval_field(job->fd.config, POL_RETENTION_CONF_KEY_DROP_AFTER));
+				all_policies.retention->drop_after =
+					IntervalPGetDatum(policy_retention_get_drop_after_interval(job->fd.config));
 				all_policies.retention->drop_after_type = INTERVALOID;
 			}
 		}

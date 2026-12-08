@@ -1,0 +1,2 @@
+Fixes: #11088 Fix scheduler exit when a job is removed while its worker is starting
+Thanks: @medaka92 for reporting the scheduler exit when removing a job

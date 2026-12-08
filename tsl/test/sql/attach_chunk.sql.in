@@ -274,3 +274,25 @@ WHERE attrelid = 'osm_ft'::regclass AND attname = 'x' AND NOT attisdropped;
 DROP TABLE osm_ht;
 DROP SERVER attach_chunk_fdw;
 DROP EXTENSION postgres_fdw;
+
+-- attach_chunk requires ownership of the hypertable before checking rows
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE FUNCTION attach_owner_check(t timestamptz) RETURNS timestamptz
+LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  RAISE EXCEPTION 'partitioning function called';
+END $$;
+CREATE TABLE attach_owner(time timestamptz NOT NULL, val int);
+SELECT create_hypertable('attach_owner', by_range('time', interval '1 day', partition_func => 'attach_owner_check'));
+GRANT INSERT ON attach_owner TO :ROLE_DEFAULT_PERM_USER_2;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER_2
+CREATE TABLE attach_owner_chunk(time timestamptz NOT NULL, val int);
+INSERT INTO attach_owner_chunk VALUES ('2025-07-01 01:00:00+00', 1);
+\set ON_ERROR_STOP 0
+CALL attach_chunk('attach_owner', 'attach_owner_chunk', '{"time": ["2025-07-01 00:00:00+00", "2025-07-02 00:00:00+00"]}');
+SELECT * FROM _timescaledb_functions.create_chunk('attach_owner', '{"time": ["2025-07-01 00:00:00+00", "2025-07-02 00:00:00+00"]}', NULL, NULL, 'attach_owner_chunk');
+\set ON_ERROR_STOP 1
+DROP TABLE attach_owner_chunk;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+DROP TABLE attach_owner;
+DROP FUNCTION attach_owner_check(timestamptz);

@@ -69,10 +69,6 @@ extern TSDLLEXPORT void ts_stats_chunk_record_cmd(TsStatsRelids relids, CmdType 
 extern TSDLLEXPORT void ts_stats_chunk_record_decompression(TsStatsRelids relids,
 															const CompressionStatsAccumulator *a);
 
-/* Lookup TsStatsChunk based on the compressed relid. It returns true if the chunk is found, false
- * otherwise. */
-extern TSDLLEXPORT bool ts_stats_chunk_lookup(Oid compressed_relid, TsStatsChunk *out);
-
 /* Evict the chunk information for a given compressed relid. This function is called when we
  * drop a compressed chunk. */
 extern TSDLLEXPORT void ts_stats_chunk_evict(Oid compressed_relid);

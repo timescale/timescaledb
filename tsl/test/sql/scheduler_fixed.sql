@@ -127,3 +127,35 @@ select ts_test_next_scheduled_execution_slot('10 month', :'finish_time'::timesta
 select ts_test_next_scheduled_execution_slot('10 month', :'finish_time'::timestamptz, :'finish_time'::timestamptz - interval '3 sec', 'Europe/Athens');
 select ts_test_next_scheduled_execution_slot('2 month', :'finish_time'::timestamptz, :'finish_time'::timestamptz - interval '3 sec');
 select ts_test_next_scheduled_execution_slot('2 month', :'finish_time'::timestamptz, :'finish_time'::timestamptz - interval '3 sec', 'Europe/Athens');
+
+-- schedule interval with opposite signs steps by a fixed length across a DST change
+SET timezone TO 'Europe/Berlin';
+SELECT ts_test_next_scheduled_execution_slot('1 day -23 hours', '2022-03-26 03:30+01', '2022-03-01 00:00+01');
+SELECT ts_test_next_scheduled_execution_slot('1 day -23 hours', '2022-03-26 03:30+01', '2022-03-01 00:00+01', 'Europe/Berlin');
+SELECT ts_test_next_scheduled_execution_slot('1 day -23 hours', '2022-03-27 01:30+01', '2022-03-01 00:00+01', 'Europe/Berlin');
+RESET timezone;
+
+-- reject negative schedule intervals for fixed schedules
+\set ON_ERROR_STOP 0
+SELECT add_job('job_short', schedule_interval => interval '-1 day 23 hours', initial_start => :'initial_start'::timestamptz);
+SELECT add_job('job_short', schedule_interval => interval '-1 month', initial_start => :'initial_start'::timestamptz);
+SELECT add_job('job_short', schedule_interval => interval '0', initial_start => :'initial_start'::timestamptz);
+SELECT add_job('job_short', schedule_interval => interval '1 day -24 hours', initial_start => :'initial_start'::timestamptz);
+\set ON_ERROR_STOP 1
+SELECT add_job('job_short', schedule_interval => interval '1 day -23 hours', initial_start => :'initial_start'::timestamptz) AS neg_job \gset
+SELECT add_job('job_short', schedule_interval => interval '-1 day 23 hours', fixed_schedule => false) AS neg_job_drifting \gset
+\set ON_ERROR_STOP 0
+SELECT schedule_interval FROM alter_job(:neg_job, schedule_interval => interval '-1 day 23 hours');
+SELECT fixed_schedule FROM alter_job(:neg_job_drifting, fixed_schedule => true, initial_start => :'initial_start'::timestamptz);
+\set ON_ERROR_STOP 1
+SELECT schedule_interval FROM alter_job(:neg_job, schedule_interval => interval '2 days');
+SELECT delete_job(:neg_job);
+SELECT delete_job(:neg_job_drifting);
+
+-- compression policy on a hypertable with a 1 microsecond chunk interval
+CREATE TABLE tiny_chunks(time timestamptz NOT NULL, value int);
+SELECT FROM create_hypertable('tiny_chunks', 'time', chunk_time_interval => 1);
+ALTER TABLE tiny_chunks SET (timescaledb.compress);
+SELECT add_compression_policy('tiny_chunks', interval '1 day', initial_start => :'initial_start'::timestamptz) AS tiny_job \gset
+SELECT schedule_interval FROM _timescaledb_config.bgw_job WHERE id = :tiny_job;
+DROP TABLE tiny_chunks;

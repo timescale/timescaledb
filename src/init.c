@@ -106,6 +106,9 @@ _PG_init(void)
 		return;
 	}
 
+	/* Set before installing hooks so a failed init never chains them twice */
+	init_done = true;
+
 	_cache_init();
 	_hypertable_cache_init();
 	_cache_invalidate_init();
@@ -127,7 +130,6 @@ _PG_init(void)
 
 	/* Register a cleanup function to be called when the backend exits */
 	on_proc_exit(cleanup_on_pg_proc_exit, 0);
-	init_done = true;
 }
 
 TSDLLEXPORT Datum

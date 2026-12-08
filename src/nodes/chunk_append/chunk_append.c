@@ -709,9 +709,7 @@ ts_ordered_append_should_optimize(PlannerInfo *root, RelOptInfo *rel, Hypertable
 {
 	SortGroupClause *sort = linitial(root->parse->sortClause);
 	TargetEntry *tle = get_sortgroupref_tle(sort->tleSortGroupRef, root->parse->targetList);
-	RangeTblEntry *rte = root->simple_rte_array[rel->relid];
 	TypeCacheEntry *tce;
-	char *column;
 	Index ht_relid = rel->relid;
 	Index sort_relid;
 	Var *ht_var;
@@ -848,8 +846,7 @@ ts_ordered_append_should_optimize(PlannerInfo *root, RelOptInfo *rel, Hypertable
 	}
 
 	/* Check hypertable column is the first dimension of the hypertable */
-	column = strVal(list_nth(rte->eref->colnames, AttrNumberGetAttrOffset(ht_var->varattno)));
-	if (namestrcmp(&ht->space->dimensions[0].fd.column_name, column) != 0)
+	if (ht_var->varattno != ht->space->dimensions[0].column_attno)
 	{
 		return false;
 	}

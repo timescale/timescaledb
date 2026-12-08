@@ -678,3 +678,56 @@ count
 -----
     2
 
+
+starting permutation: s7_compress_chunks wp_fail_merge_on s7_fail_merge wp_fail_merge_off s5_show_merge_rels s7_decompress_chunks s5_show_merge_rels s5_merge_cleanup
+step s7_compress_chunks: 
+    select count(compress_chunk(ch)) from show_chunks('readings') ch;
+
+count
+-----
+    4
+
+step wp_fail_merge_on: SELECT debug_waitpoint_enable('merge_chunks_fail');
+debug_waitpoint_enable
+----------------------
+                      
+
+step s7_fail_merge: 
+    call merge_chunks(getchunk('readings', 0), getchunk('readings', 1), concurrently => true);
+
+ERROR:  error injected at debug point 'merge_chunks_fail'
+step wp_fail_merge_off: SELECT debug_waitpoint_release('merge_chunks_fail');
+debug_waitpoint_release
+-----------------------
+                       
+
+step s5_show_merge_rels: 
+    select count(*) from _timescaledb_catalog.chunk_rewrite;
+
+count
+-----
+    4
+
+step s7_decompress_chunks: 
+    select count(decompress_chunk(ch)) from show_chunks('readings') ch;
+
+count
+-----
+    4
+
+step s5_show_merge_rels: 
+    select count(*) from _timescaledb_catalog.chunk_rewrite;
+
+count
+-----
+    2
+
+s5: NOTICE:  cleaned up 2 orphaned rewrite relations, skipped 0
+step s5_merge_cleanup: 
+    call _timescaledb_functions.chunk_rewrite_cleanup();
+    select count(*) from _timescaledb_catalog.chunk_rewrite;
+
+count
+-----
+    0
+

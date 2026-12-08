@@ -67,6 +67,7 @@
 #include "indexing.h"
 #include "reorder.h"
 #include "ts_catalog/compression_settings.h"
+#include "utils.h"
 
 static void reorder_rel(Oid tableOid, Oid indexOid, bool verbose, Oid wait_id,
 						Oid destination_tablespace, Oid index_tablespace);
@@ -506,8 +507,14 @@ reorder_rel(Oid tableOid, Oid indexOid, bool verbose, Oid wait_id, Oid destinati
 	/* Check heap and index are valid to cluster on */
 	check_index_is_clusterable(OldHeap, indexOid, ExclusiveLock);
 
+	/* Run index expressions as the table owner, like CLUSTER */
+	TSSecurityContext secctx;
+	ts_security_context_enter(OldHeap->rd_rel->relowner, 0, &secctx);
+
 	/* rebuild_relation does all the dirty work */
 	rebuild_relation(OldHeap, indexOid, verbose, wait_id, destination_tablespace, index_tablespace);
+
+	ts_security_context_exit(&secctx);
 
 	/* NB: rebuild_relation does table_close() on OldHeap */
 }

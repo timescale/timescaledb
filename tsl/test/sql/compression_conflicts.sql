@@ -714,3 +714,141 @@ INSERT INTO nulls_not_distinct VALUES ('2024-01-01 0:00:00.5', 'd2', 'l1', 1);
 
 RESET timescaledb.debug_compression_path_info;
 DROP TABLE nulls_not_distinct;
+
+\c :TEST_DBNAME :ROLE_SUPERUSER
+
+-- unique index that exists only on the second chunk
+CREATE TABLE comp_update_chunk_index(time int NOT NULL, device text);
+SELECT table_name FROM create_hypertable('comp_update_chunk_index', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_update_chunk_index VALUES (1, 'd1'), (1, 'd2'), (1001, 'd1'), (1001, 'd2');
+SELECT pg_catalog.format('CREATE UNIQUE INDEX comp_update_chunk_index_uniq ON %s (time, device)', c)
+FROM show_chunks('comp_update_chunk_index') c OFFSET 1 \gexec
+ALTER TABLE comp_update_chunk_index SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_update_chunk_index') c;
+\set ON_ERROR_STOP 0
+UPDATE comp_update_chunk_index SET device = 'd2' WHERE device = 'd1';
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_update_chunk_index ORDER BY time, device;
+DROP TABLE comp_update_chunk_index;
+
+-- unique index that exists only on the uncompressed first chunk
+CREATE TABLE comp_update_chunk_index(time int NOT NULL, device text, value int);
+SELECT table_name FROM create_hypertable('comp_update_chunk_index', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_update_chunk_index VALUES (1, 'd1', 1), (1001, 'd1', 1), (1001, 'd2', 2);
+SELECT pg_catalog.format('CREATE UNIQUE INDEX comp_update_chunk_index_uniq ON %s (value)', c)
+FROM show_chunks('comp_update_chunk_index') c LIMIT 1 \gexec
+ALTER TABLE comp_update_chunk_index SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+SELECT count(compress_chunk(c)) FROM (SELECT c FROM show_chunks('comp_update_chunk_index') c OFFSET 1) s;
+UPDATE comp_update_chunk_index SET value = 3 WHERE device = 'd1';
+SELECT * FROM comp_update_chunk_index ORDER BY time, device;
+DROP TABLE comp_update_chunk_index;
+
+-- chunks with different column numbers
+CREATE TABLE comp_update_attno(dropped int, time int NOT NULL, device text, UNIQUE(time, device));
+SELECT table_name FROM create_hypertable('comp_update_attno', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_update_attno(time, device) VALUES (1, 'd1'), (1, 'd2');
+ALTER TABLE comp_update_attno DROP COLUMN dropped;
+INSERT INTO comp_update_attno VALUES (1001, 'd1'), (1001, 'd2'), (1001, 'd3');
+ALTER TABLE comp_update_attno SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_update_attno') c;
+UPDATE comp_update_attno SET device = 'd4' WHERE device = 'd3';
+\set ON_ERROR_STOP 0
+UPDATE comp_update_attno SET device = 'd2' WHERE device = 'd1';
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_update_attno ORDER BY time, device;
+DROP TABLE comp_update_attno;
+
+-- unique index with a whole-row expression
+CREATE FUNCTION comp_row_device(anyelement) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT to_jsonb($1)->>'device' $$;
+CREATE TABLE comp_update_wholerow(time int NOT NULL, device text);
+CREATE UNIQUE INDEX ON comp_update_wholerow (time, comp_row_device(comp_update_wholerow));
+SELECT table_name FROM create_hypertable('comp_update_wholerow', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_update_wholerow VALUES (1, 'd1'), (1, 'd2');
+ALTER TABLE comp_update_wholerow SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_update_wholerow') c;
+\set ON_ERROR_STOP 0
+UPDATE comp_update_wholerow SET device = 'd2' WHERE device = 'd1';
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_update_wholerow ORDER BY time, device;
+DROP TABLE comp_update_wholerow;
+DROP FUNCTION comp_row_device;
+
+-- unique index on a stored generated column
+CREATE TABLE comp_update_generated(time int NOT NULL, device text, value int, g text GENERATED ALWAYS AS (upper(device)) STORED, UNIQUE(time, g));
+SELECT table_name FROM create_hypertable('comp_update_generated', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_update_generated(time, device, value) VALUES (1, 'd1', 1), (1, 'd2', 2);
+ALTER TABLE comp_update_generated SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_update_generated') c;
+UPDATE comp_update_generated SET value = 3 WHERE device = 'd1';
+\set ON_ERROR_STOP 0
+UPDATE comp_update_generated SET device = 'D2' WHERE device = 'd1';
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_update_generated ORDER BY time, device;
+DROP TABLE comp_update_generated;
+
+-- generated column in a unique index together with a segmentby column
+CREATE TABLE comp_update_generated(time int NOT NULL, device text, g text GENERATED ALWAYS AS (upper(device)) STORED, UNIQUE(time, device, g));
+SELECT table_name FROM create_hypertable('comp_update_generated', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_update_generated(time, device) VALUES (1, 'd1'), (1, 'd2'), (1, 'd3');
+ALTER TABLE comp_update_generated SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_update_generated') c;
+UPDATE comp_update_generated SET device = 'd4' WHERE device = 'd3';
+\set ON_ERROR_STOP 0
+UPDATE comp_update_generated SET device = 'd2' WHERE device = 'd1';
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_update_generated ORDER BY time, device;
+DROP TABLE comp_update_generated;
+
+-- partial unique index with a predicate on a stored generated column
+CREATE TABLE comp_update_generated(time int NOT NULL, device text, value int, g int GENERATED ALWAYS AS (value * 2) STORED);
+CREATE UNIQUE INDEX ON comp_update_generated (time) WHERE g > 10;
+SELECT table_name FROM create_hypertable('comp_update_generated', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_update_generated(time, device, value) VALUES (1, 'd1', 1), (1, 'd2', 6);
+ALTER TABLE comp_update_generated SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_update_generated') c;
+\set ON_ERROR_STOP 0
+UPDATE comp_update_generated SET value = 6 WHERE device = 'd1';
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_update_generated ORDER BY time, device;
+DROP TABLE comp_update_generated;
+
+-- ON CONFLICT DO UPDATE that changes a stored generated column in a unique index
+CREATE TABLE comp_upsert_generated(time int NOT NULL, value int, g int GENERATED ALWAYS AS (value) STORED, UNIQUE(time, g));
+SELECT table_name FROM create_hypertable('comp_upsert_generated', 'time', chunk_time_interval => 1000);
+INSERT INTO comp_upsert_generated(time, value) VALUES (1, 0), (1, 1);
+ALTER TABLE comp_upsert_generated SET (timescaledb.compress, timescaledb.compress_segmentby='g');
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_upsert_generated') c;
+INSERT INTO comp_upsert_generated(time, value) VALUES (1, 0)
+  ON CONFLICT (time, g) DO UPDATE SET value = excluded.value;
+\set ON_ERROR_STOP 0
+INSERT INTO comp_upsert_generated(time, value) VALUES (1, 0)
+  ON CONFLICT (time, g) DO UPDATE SET value = 1;
+\set ON_ERROR_STOP 1
+SELECT * FROM comp_upsert_generated ORDER BY time, g;
+DROP TABLE comp_upsert_generated;
+
+-- changing the columnstore state of a chunk while it is opened for insert
+CREATE TABLE comp_check_convert(time int NOT NULL, value int, UNIQUE(time));
+SELECT table_name FROM create_hypertable('comp_check_convert', 'time', chunk_time_interval => 1000);
+CREATE FUNCTION comp_check_convert_fn() RETURNS bool LANGUAGE plpgsql IMMUTABLE AS
+$$
+BEGIN
+  IF current_setting('test.convert', true) = 'decompress' THEN
+    PERFORM decompress_chunk(c) FROM show_chunks('comp_check_convert') c;
+  END IF;
+  RETURN true;
+END
+$$;
+INSERT INTO comp_check_convert VALUES (1, 1);
+ALTER TABLE comp_check_convert ADD CONSTRAINT comp_check_convert_check CHECK (comp_check_convert_fn());
+ALTER TABLE comp_check_convert SET (timescaledb.compress);
+SELECT count(compress_chunk(c)) FROM show_chunks('comp_check_convert') c;
+\set ON_ERROR_STOP 0
+SET test.convert = 'decompress';
+INSERT INTO comp_check_convert VALUES (2, 2);
+RESET test.convert;
+\set ON_ERROR_STOP 1
+SELECT chunk_name, is_compressed FROM timescaledb_information.chunks WHERE hypertable_name = 'comp_check_convert';
+SELECT * FROM comp_check_convert ORDER BY time;
+DROP TABLE comp_check_convert;
+DROP FUNCTION comp_check_convert_fn();

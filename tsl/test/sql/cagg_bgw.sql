@@ -95,7 +95,7 @@ SELECT id as raw_table_id FROM _timescaledb_catalog.hypertable WHERE table_name=
 
 -- min distance from end should be 1
 SELECT mat_hypertable_id, user_view_schema, user_view_name FROM _timescaledb_catalog.continuous_agg;
-SELECT mat_hypertable_id, bucket_width FROM _timescaledb_catalog.continuous_aggs_bucket_function;
+SELECT mat_hypertable_id, bucket_width FROM _timescaledb_catalog.continuous_agg, _timescaledb_functions.cagg_get_bucket_function_info(mat_hypertable_id);
 
 SELECT mat_hypertable_id FROM _timescaledb_catalog.continuous_agg \gset
 SELECT id AS job_id FROM _timescaledb_catalog.bgw_job where hypertable_id=:mat_hypertable_id \gset
@@ -318,7 +318,7 @@ SELECT create_hypertable('test_continuous_agg_table_w_grant', 'time', chunk_time
 CREATE OR REPLACE FUNCTION integer_now_test1() returns int LANGUAGE SQL STABLE as $$ SELECT coalesce(max(time), 0) FROM public.test_continuous_agg_table_w_grant $$;
 
 SELECT set_integer_now_func('test_continuous_agg_table_w_grant', 'integer_now_test1');
-GRANT SELECT, TRIGGER ON test_continuous_agg_table_w_grant TO public;
+GRANT SELECT, TRIGGER, TRUNCATE ON test_continuous_agg_table_w_grant TO public;
 INSERT INTO test_continuous_agg_table_w_grant
     SELECT 1 , 1;
 
