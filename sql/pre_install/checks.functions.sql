@@ -10,9 +10,10 @@ CREATE OR REPLACE FUNCTION _timescaledb_functions.relation_validate(_relid oid, 
 RETURNS oid LANGUAGE plpgsql AS $$
 DECLARE
   _relkind "char";
+  _relpersistence "char";
   _owner oid;
 BEGIN
-  SELECT c.relkind, c.relowner INTO _relkind, _owner FROM pg_catalog.pg_class c WHERE c.oid = _relid;
+  SELECT c.relkind, c.relpersistence, c.relowner INTO _relkind, _relpersistence, _owner FROM pg_catalog.pg_class c WHERE c.oid = _relid;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION '% with OID % does not exist', _label, _relid USING ERRCODE = 'TS601';
@@ -24,6 +25,10 @@ BEGIN
 
   IF _relkind <> ALL(_relkinds) THEN
     RAISE EXCEPTION '% "%" is not a %', _label, _relid::regclass, CASE WHEN 'v' = ANY(_relkinds) THEN 'view' ELSE 'table' END USING ERRCODE = 'TS601';
+  END IF;
+
+  IF _relpersistence = 't' THEN
+    RAISE EXCEPTION '% "%" is a temporary relation', _label, _relid::regclass USING ERRCODE = 'TS601';
   END IF;
 
   RETURN _owner;
@@ -312,7 +317,7 @@ BEGIN
       FROM pg_catalog.pg_proc p
       JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = _partitioning_func_schema AND p.proname = _partitioning_func
-        AND p.pronargs = 1 AND p.provolatile = 'i' AND p.prokind = 'f'
+        AND p.pronargs = 1 AND p.provolatile = 'i' AND p.prokind = 'f' AND NOT p.proretset
         AND (p.proargtypes[0] = _coltype OR p.proargtypes[0] = 'anyelement'::regtype)
         AND CASE WHEN _num_slices IS NOT NULL THEN
             p.prorettype = 'int4'::regtype
@@ -338,6 +343,10 @@ BEGIN
     FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = _integer_now_func_schema AND p.proname = _integer_now_func AND p.pronargs = 0;
+
+    IF FOUND AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc p WHERE p.oid = _funcid AND p.prokind = 'f' AND NOT p.proretset) THEN
+      RAISE EXCEPTION 'integer now function "%.%" must be a plain function that does not return a set', _integer_now_func_schema, _integer_now_func USING ERRCODE = 'TS601';
+    END IF;
 
     IF FOUND AND NOT pg_catalog.has_function_privilege(_owner, _funcid, 'EXECUTE') THEN
       RAISE EXCEPTION 'table owner "%" cannot execute integer now function "%.%"', _owner::regrole, _integer_now_func_schema, _integer_now_func USING ERRCODE = 'TS601';

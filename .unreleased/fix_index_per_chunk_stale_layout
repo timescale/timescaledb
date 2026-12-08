@@ -1,0 +1,1 @@
+Fixes: #11296 Fix crash in CREATE INDEX with transaction_per_chunk when chunk columns change during the build

@@ -33,6 +33,7 @@
 #include "hypertable_cache.h"
 #include "indexing.h"
 #include "partitioning.h"
+#include "utils.h"
 
 static bool
 index_has_attribute(const List *indexelems, const char *attrname)
@@ -498,10 +499,6 @@ ts_indexing_root_table_create_index(IndexStmt *stmt, const char *queryString,
 	/* Run parse analysis ... */
 	stmt = transformIndexStmt(relid, stmt, queryString);
 
-	/* ... and do it */
-	EventTriggerAlterTableStart((Node *) stmt);
-
-	(void) total_parts;
 	root_table_address = DefineIndexCompat(relid, /* OID of heap relation */
 										   stmt,
 										   InvalidOid,				/* no predefined OID */
@@ -650,6 +647,20 @@ ts_index_matches(PG_FUNCTION_ARGS)
 	PG_RETURN_BOOL(result);
 }
 
+/* Build IndexInfo as the table owner since it can evaluate index expressions */
+TSDLLEXPORT IndexInfo *
+ts_indexing_build_index_info_as_owner(Relation indexrel)
+{
+	TSSecurityContext sec_ctx;
+	IndexInfo *info;
+
+	ts_security_context_enter(ts_rel_get_owner(indexrel->rd_index->indrelid), 0, &sec_ctx);
+	info = BuildIndexInfo(indexrel);
+	ts_security_context_exit(&sec_ctx);
+
+	return info;
+}
+
 /* Returns true if the indexes are equivalent */
 bool
 ts_indexing_compare(Oid index1, Oid index2)
@@ -668,8 +679,8 @@ ts_indexing_compare(Oid index1, Oid index2)
 						RelationGetRelationName(indexrel2))));
 	}
 
-	IndexInfo *info1 = BuildIndexInfo(indexrel1);
-	IndexInfo *info2 = BuildIndexInfo(indexrel2);
+	IndexInfo *info1 = ts_indexing_build_index_info_as_owner(indexrel1);
+	IndexInfo *info2 = ts_indexing_build_index_info_as_owner(indexrel2);
 
 	AttrMap *attmap = build_attrmap_by_name(RelationGetDescr(rel1), RelationGetDescr(rel2), false);
 

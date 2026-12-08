@@ -11,6 +11,7 @@
 #include <catalog/pg_namespace.h>
 #include <commands/dbcommands.h>
 #include <commands/sequence.h>
+#include <executor/executor.h>
 #include <miscadmin.h>
 #include <utils/builtins.h>
 #include <utils/inval.h>
@@ -803,11 +804,12 @@ ts_catalog_scan_all(CatalogTable table, int indexid, ScanKeyData *scankey, int n
 }
 
 /*
- * Copied verbatim from postgres source CatalogIndexInsert which is static
- * in postgres source code.
+ * Based on postgres CatalogIndexInsert which is static in postgres source code.
  * We need to have this function available because we do not want to use
  * simple_heap_insert which is used by CatalogTupleInsert which would
  * prevent using bulk inserts.
+ * Unlike CatalogIndexInsert this supports expression and partial indexes,
+ * since it is used for user-modifiable compressed chunk tables.
  */
 extern TSDLLEXPORT void
 ts_catalog_index_insert(ResultRelInfo *indstate, HeapTuple heapTuple)
@@ -818,6 +820,7 @@ ts_catalog_index_insert(ResultRelInfo *indstate, HeapTuple heapTuple)
 	Relation heapRelation;
 	TupleTableSlot *slot;
 	IndexInfo **indexInfoArray;
+	EState *estate = NULL;
 	Datum values[INDEX_MAX_KEYS];
 	bool isnull[INDEX_MAX_KEYS];
 
@@ -866,14 +869,6 @@ ts_catalog_index_insert(ResultRelInfo *indstate, HeapTuple heapTuple)
 			continue;
 		}
 
-		/*
-		 * Expressional and partial indexes on system catalogs are not
-		 * supported, nor exclusion constraints, nor deferred uniqueness
-		 */
-		Assert(indexInfo->ii_Expressions == NIL);
-		Assert(indexInfo->ii_Predicate == NIL);
-		Assert(indexInfo->ii_ExclusionOps == NULL);
-		Assert(index->rd_index->indimmediate);
 		Assert(indexInfo->ii_NumIndexKeyAttrs != 0);
 
 		/* see earlier check above */
@@ -885,15 +880,44 @@ ts_catalog_index_insert(ResultRelInfo *indstate, HeapTuple heapTuple)
 		}
 #endif /* USE_ASSERT_CHECKING */
 
+		/* Exclusion constraints and deferred uniqueness are not supported */
+		if (indexInfo->ii_ExclusionOps != NULL || !index->rd_index->indimmediate)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+					 errmsg("index \"%s\" on \"%s\" is not supported",
+							RelationGetRelationName(index),
+							RelationGetRelationName(heapRelation)),
+					 errdetail("Exclusion constraints and deferrable unique constraints are not "
+							   "supported on this table.")));
+		}
+
+		/* Expression and partial indexes need an executor state */
+		if (estate == NULL && (indexInfo->ii_Expressions != NIL || indexInfo->ii_Predicate != NIL))
+		{
+			estate = CreateExecutorState();
+			GetPerTupleExprContext(estate)->ecxt_scantuple = slot;
+		}
+
+		/* Skip partial indexes whose predicate the tuple does not satisfy */
+		if (indexInfo->ii_Predicate != NIL)
+		{
+			ExprState *predicate = ExecPrepareQual(indexInfo->ii_Predicate, estate);
+
+			if (!ExecQual(predicate, GetPerTupleExprContext(estate)))
+			{
+				continue;
+			}
+		}
+
 		/*
 		 * FormIndexDatum fills in its values and isnull parameters with the
 		 * appropriate values for the column(s) of the index.
 		 */
-		FormIndexDatum(indexInfo,
-					   slot,
-					   NULL, /* no expression eval to do */
-					   values,
-					   isnull);
+		FormIndexDatum(indexInfo, slot, estate, values, isnull);
+
+		/* The expression state lives in estate, which is freed below */
+		indexInfo->ii_ExpressionsState = NIL;
 
 		/*
 		 * The index AM does the rest.
@@ -906,6 +930,11 @@ ts_catalog_index_insert(ResultRelInfo *indstate, HeapTuple heapTuple)
 					 index->rd_index->indisunique ? UNIQUE_CHECK_YES : UNIQUE_CHECK_NO,
 					 false,
 					 indexInfo);
+	}
+
+	if (estate != NULL)
+	{
+		FreeExecutorState(estate);
 	}
 
 	ExecDropSingleTupleTableSlot(slot);

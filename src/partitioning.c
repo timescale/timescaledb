@@ -31,14 +31,17 @@
 #include "ts_catalog/catalog.h"
 #include "utils.h"
 
+/* Only plain, non-set-returning functions can be called directly via fmgr */
+#define IS_PLAIN_FUNC(proform) ((proform)->prokind == PROKIND_FUNCTION && !(proform)->proretset)
+
 #define IS_VALID_CLOSED_PARTITIONING_FUNC(proform, argtype)                                        \
-	((proform)->prorettype == INT4OID && ((proform)->provolatile == PROVOLATILE_IMMUTABLE) &&      \
-	 (proform)->pronargs == 1 &&                                                                   \
+	(IS_PLAIN_FUNC(proform) && (proform)->prorettype == INT4OID &&                                 \
+	 ((proform)->provolatile == PROVOLATILE_IMMUTABLE) && (proform)->pronargs == 1 &&              \
 	 ((proform)->proargtypes.values[0] == (argtype) ||                                             \
 	  (proform)->proargtypes.values[0] == ANYELEMENTOID))
 
 #define IS_VALID_OPEN_PARTITIONING_FUNC(proform, argtype)                                          \
-	(IS_VALID_OPEN_DIM_TYPE((proform)->prorettype) &&                                              \
+	(IS_PLAIN_FUNC(proform) && IS_VALID_OPEN_DIM_TYPE((proform)->prorettype) &&                    \
 	 ((proform)->provolatile == PROVOLATILE_IMMUTABLE) && (proform)->pronargs == 1 &&              \
 	 ((proform)->proargtypes.values[0] == (argtype) ||                                             \
 	  (proform)->proargtypes.values[0] == ANYELEMENTOID))
@@ -139,14 +142,16 @@ partitioning_func_set_func_fmgr(PartitioningFunc *pf, Oid argtype, DimensionType
 		if (dimtype == DIMENSION_TYPE_CLOSED)
 		{
 			ereport(ERROR,
-					(errmsg("invalid partitioning function"),
+					(errcode(ERRCODE_INVALID_FUNCTION_DEFINITION),
+					 errmsg("invalid partitioning function"),
 					 errhint("A partitioning function for a closed (space) dimension "
 							 "must be IMMUTABLE and have the signature (anyelement) -> integer")));
 		}
 		else
 		{
 			ereport(ERROR,
-					(errmsg("invalid partitioning function"),
+					(errcode(ERRCODE_INVALID_FUNCTION_DEFINITION),
+					 errmsg("invalid partitioning function"),
 					 errhint("A partitioning function for a open (time) dimension "
 							 "must be IMMUTABLE, take one argument, and return a supported time "
 							 "type")));

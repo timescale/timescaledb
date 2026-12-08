@@ -673,3 +673,148 @@ SELECT * FROM immutable_bucket_cagg;
 
 DROP MATERIALIZED VIEW immutable_bucket_cagg;
 NOTICE:  drop cascades to table _timescaledb_internal._hyper_20_5_chunk
+-- continuous aggregates cannot be created in a temporary schema
+CREATE TABLE temp_schema_ht(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('temp_schema_ht', 'time');
+   table_name   
+----------------
+ temp_schema_ht
+
+\set ON_ERROR_STOP 0
+CREATE MATERIALIZED VIEW pg_temp.temp_schema_cagg WITH (timescaledb.continuous) AS
+    SELECT time_bucket('1 day', time) AS bucket, sum(value) FROM temp_schema_ht GROUP BY 1 WITH NO DATA;
+ERROR:  cannot create continuous aggregate in temporary schema
+SET search_path = pg_temp, public;
+CREATE MATERIALIZED VIEW temp_schema_cagg WITH (timescaledb.continuous) AS
+    SELECT time_bucket('1 day', time) AS bucket, sum(value) FROM temp_schema_ht GROUP BY 1 WITH NO DATA;
+ERROR:  cannot create continuous aggregate in temporary schema
+RESET search_path;
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM _timescaledb_catalog.continuous_agg WHERE user_view_name = 'temp_schema_cagg';
+ count 
+-------
+     0
+
+DROP TABLE temp_schema_ht;
+-- catalog rows cannot point at a temporary view
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE TABLE temp_row_ht(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('temp_row_ht', 'time');
+ table_name  
+-------------
+ temp_row_ht
+
+CREATE MATERIALIZED VIEW temp_row_cagg WITH (timescaledb.continuous) AS
+    SELECT time_bucket('1 day', time) AS bucket, sum(value) AS v FROM temp_row_ht GROUP BY 1 WITH NO DATA;
+CREATE TEMP VIEW temp_row_view AS SELECT * FROM temp_row_cagg;
+\set ON_ERROR_STOP 0
+UPDATE _timescaledb_catalog.continuous_agg
+   SET user_view_schema = (SELECT nspname FROM pg_namespace WHERE oid = pg_my_temp_schema()),
+       user_view_name = 'temp_row_view'
+ WHERE user_view_name = 'temp_row_cagg';
+ERROR:  user view "temp_row_view" is a temporary relation
+\set ON_ERROR_STOP 1
+DROP MATERIALIZED VIEW temp_row_cagg CASCADE;
+NOTICE:  drop cascades to view temp_row_view
+-- switching to materialized-only fails on a view that is not a real-time cagg view
+\c :TEST_DBNAME :ROLE_SUPERUSER
+ALTER TABLE _timescaledb_catalog.continuous_agg DROP CONSTRAINT continuous_agg_check;
+CREATE TABLE stale_ht(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('stale_ht', 'time');
+ table_name 
+------------
+ stale_ht
+
+CREATE MATERIALIZED VIEW stale_cagg WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+    SELECT time_bucket('1 day', time) AS bucket, sum(value) AS v FROM stale_ht GROUP BY 1 WITH NO DATA;
+CREATE VIEW stale_view AS SELECT now() AS bucket, 1 AS v;
+UPDATE _timescaledb_catalog.continuous_agg SET user_view_name = 'stale_view' WHERE user_view_name = 'stale_cagg';
+\set ON_ERROR_STOP 0
+ALTER MATERIALIZED VIEW stale_view SET (timescaledb.materialized_only = true);
+ERROR:  unexpected query for real-time continuous aggregate view
+\set ON_ERROR_STOP 1
+-- a table under the user view name of a cagg is not handled as that cagg
+CREATE TABLE stale_tbl(bucket timestamptz, v int);
+UPDATE _timescaledb_catalog.continuous_agg SET user_view_name = 'stale_tbl' WHERE user_view_name = 'stale_view';
+\set ON_ERROR_STOP 0
+ALTER MATERIALIZED VIEW stale_tbl SET (timescaledb.materialized_only = true);
+ERROR:  "stale_tbl" is not a materialized view
+CALL refresh_continuous_aggregate('stale_tbl', NULL, NULL);
+ERROR:  relation "stale_tbl" is not a continuous aggregate
+\set ON_ERROR_STOP 1
+-- sort pushdown skips a real-time cagg whose view definition was replaced
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE pushdown_ht(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('pushdown_ht', 'time');
+ table_name  
+-------------
+ pushdown_ht
+
+INSERT INTO pushdown_ht VALUES ('2025-01-01 00:00+00', 1), ('2025-01-02 00:00+00', 2);
+CREATE MATERIALIZED VIEW pushdown_cagg WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+    SELECT time_bucket('1 day', time) AS bucket, sum(value) AS v FROM pushdown_ht GROUP BY 1 WITH NO DATA;
+CREATE TABLE pushdown_t1(bucket timestamptz, v bigint);
+CREATE TABLE pushdown_t2(bucket timestamptz, v bigint);
+INSERT INTO pushdown_t1 VALUES ('2025-01-02 00:00+00', 2), ('2025-01-01 00:00+00', 1);
+INSERT INTO pushdown_t2 VALUES ('2025-01-01 00:00+00', 1);
+-- two plain relations in the view
+CREATE OR REPLACE VIEW pushdown_cagg AS SELECT a.bucket, a.v FROM pushdown_t1 a, pushdown_t2 b;
+SELECT * FROM pushdown_cagg ORDER BY bucket;
+            bucket            | v 
+------------------------------+---
+ Tue Dec 31 16:00:00 2024 PST | 1
+ Wed Jan 01 16:00:00 2025 PST | 2
+
+-- UNION ALL without GROUP BY in the second branch
+CREATE OR REPLACE VIEW pushdown_cagg AS
+    SELECT bucket, v FROM pushdown_t1 UNION ALL SELECT bucket, v FROM pushdown_t2;
+SELECT * FROM pushdown_cagg ORDER BY bucket;
+            bucket            | v 
+------------------------------+---
+ Tue Dec 31 16:00:00 2024 PST | 1
+ Tue Dec 31 16:00:00 2024 PST | 1
+ Wed Jan 01 16:00:00 2025 PST | 2
+
+-- UNION ALL with a time column type that differs from the view column
+CREATE OR REPLACE VIEW pushdown_cagg AS
+    SELECT bucket::timestamp, v FROM pushdown_t1
+    UNION ALL SELECT bucket, sum(v)::bigint FROM pushdown_t2 GROUP BY 1;
+SELECT * FROM pushdown_cagg ORDER BY bucket;
+            bucket            | v 
+------------------------------+---
+ Tue Dec 31 16:00:00 2024 PST | 1
+ Tue Dec 31 16:00:00 2024 PST | 1
+ Wed Jan 01 16:00:00 2025 PST | 2
+
+-- UNION instead of UNION ALL
+CREATE OR REPLACE VIEW pushdown_cagg AS
+    SELECT bucket, v FROM pushdown_t1
+    UNION SELECT bucket, sum(v)::bigint FROM pushdown_t2 GROUP BY 1;
+SELECT * FROM pushdown_cagg ORDER BY bucket;
+            bucket            | v 
+------------------------------+---
+ Tue Dec 31 16:00:00 2024 PST | 1
+ Wed Jan 01 16:00:00 2025 PST | 2
+
+-- ORDER BY in the first branch giving another column the same sort ref
+CREATE TABLE pushdown_dev_ht(time timestamptz NOT NULL, dev int, value int);
+SELECT table_name FROM create_hypertable('pushdown_dev_ht', 'time');
+   table_name    
+-----------------
+ pushdown_dev_ht
+
+CREATE MATERIALIZED VIEW pushdown_dev_cagg WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+    SELECT dev, time_bucket('1 day', time) AS bucket, sum(value) AS v FROM pushdown_dev_ht GROUP BY dev, bucket WITH NO DATA;
+CREATE TABLE pushdown_dev_t(dev int, bucket timestamptz, v bigint);
+INSERT INTO pushdown_dev_t VALUES (2, '2025-01-01 00:00+00', 1), (1, '2025-01-02 00:00+00', 2);
+CREATE OR REPLACE VIEW pushdown_dev_cagg AS
+    (SELECT dev, bucket, v FROM pushdown_dev_t ORDER BY dev)
+    UNION ALL SELECT dev, bucket, sum(v)::bigint FROM pushdown_dev_t GROUP BY bucket, dev;
+SELECT * FROM pushdown_dev_cagg ORDER BY bucket;
+ dev |            bucket            | v 
+-----+------------------------------+---
+   2 | Tue Dec 31 16:00:00 2024 PST | 1
+   2 | Tue Dec 31 16:00:00 2024 PST | 1
+   1 | Wed Jan 01 16:00:00 2025 PST | 2
+   1 | Wed Jan 01 16:00:00 2025 PST | 2
+

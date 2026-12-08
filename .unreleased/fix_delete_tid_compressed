@@ -1,0 +1,1 @@
+Fixes: #11296 Fix DELETE with ctid conditions removing unselected rows from compressed chunks

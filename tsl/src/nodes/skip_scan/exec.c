@@ -181,6 +181,11 @@ skip_scan_begin(CustomScanState *node, EState *estate, int eflags)
 	SkipScanState *state = (SkipScanState *) node;
 	state->ctx = AllocSetContextCreate(estate->es_query_cxt, "skipscan", ALLOCSET_DEFAULT_SIZES);
 
+	/* We return the child slot, so its type is not known up front */
+	node->ss.ps.scanopsfixed = false;
+	node->ss.ps.resultopsfixed = false;
+	ExecAssignScanProjectionInfoWithVarno(&node->ss, INDEX_VAR);
+
 	node->custom_ps = list_make1((ScanState *) ExecInitNode(state->child_plan, estate, eflags));
 	ScanState *child_state = linitial(node->custom_ps);
 	if (state->child_plan == state->idx_scan)
@@ -387,19 +392,11 @@ skip_scan_update_key(SkipScanState *state, TupleTableSlot *slot)
 }
 
 static TupleTableSlot *
-skip_scan_exec(CustomScanState *node)
+skip_scan_next(CustomScanState *node)
 {
 	SkipScanState *state = (SkipScanState *) node;
 	TupleTableSlot *result;
 	ScanState *child_state;
-
-	/*
-	 * We are not supporting projection here since no plan
-	 * we generate will need it as our SkipScan node will
-	 * always be below Unique need so our targetlist
-	 * will not get modified by postgres.
-	 */
-	Assert(!node->ss.ps.ps_ProjInfo);
 
 	while (true)
 	{
@@ -500,6 +497,22 @@ skip_scan_exec(CustomScanState *node)
 				break;
 		}
 	}
+}
+
+static TupleTableSlot *
+skip_scan_exec(CustomScanState *node)
+{
+	TupleTableSlot *slot = skip_scan_next(node);
+	ProjectionInfo *projinfo = node->ss.ps.ps_ProjInfo;
+
+	if (TupIsNull(slot) || projinfo == NULL)
+	{
+		return slot;
+	}
+
+	ResetExprContext(projinfo->pi_exprContext);
+	projinfo->pi_exprContext->ecxt_scantuple = slot;
+	return ExecProject(projinfo);
 }
 
 static void

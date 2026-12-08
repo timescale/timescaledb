@@ -5,6 +5,7 @@
  */
 #include <postgres.h>
 #include <miscadmin.h>
+#include <nodes/miscnodes.h>
 #include <utils/fmgrprotos.h>
 #include <utils/guc.h>
 #include <utils/lsyscache.h>
@@ -372,19 +373,16 @@ check_default_chunk_time_interval(char **newval, void **extra, GucSource source)
 		return true;
 	}
 
-	/* Test that the text value is a valid Interval */
-	LOCAL_FCINFO(fcinfo, 3);
-	InitFunctionCallInfoData(*fcinfo, NULL, 3, InvalidOid, NULL, NULL);
-	fcinfo->args[0].value = CStringGetDatum(*newval);
-	fcinfo->args[0].isnull = false;
-	fcinfo->args[1].value = ObjectIdGetDatum(INTERVALOID);
-	fcinfo->args[1].isnull = false;
-	fcinfo->args[2].value = Int32GetDatum(-1);
-	fcinfo->args[2].isnull = false;
+	/* Test that the text value is a valid Interval without throwing */
+	ErrorSaveContext escontext = { .type = T_ErrorSaveContext };
+	Datum interval;
 
-	Datum interval = interval_in(fcinfo);
-
-	if (fcinfo->isnull)
+	if (!DirectInputFunctionCallSafe(interval_in,
+									 *newval,
+									 INTERVALOID,
+									 -1,
+									 (Node *) &escontext,
+									 &interval))
 	{
 		GUC_check_errdetail("The default chunk interval must be a valid INTERVAL.");
 		return false;

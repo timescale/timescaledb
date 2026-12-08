@@ -1,0 +1,1 @@
+Fixes: #11256 Fix crash when a dimension is added while rows are inserted into existing chunks

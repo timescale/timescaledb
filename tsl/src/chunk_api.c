@@ -57,24 +57,39 @@ hypercube_to_jsonb_value(Hypercube *hc, Hyperspace *hs, JsonbInState *state)
 {
 	int i;
 
-	Assert(hs->num_dimensions == hc->num_slices);
+	if (hs->num_dimensions != hc->num_slices)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("dimensions of hypertable changed during the statement")));
+	}
 
 	pushJsonbValueCompat(state, WJB_BEGIN_OBJECT, NULL);
 
 	for (i = 0; i < hc->num_slices; i++)
 	{
 		JsonbValue k, v;
-		char *dim_name = NameStr(hs->dimensions[i].fd.column_name);
-		Datum range_start =
-			DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_start));
-		Datum range_end =
-			DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_end));
+		const Dimension *dim =
+			ts_hyperspace_get_dimension_by_id(hs, hc->slices[i]->fd.dimension_id);
+		const char *dim_name;
+		Datum range_start;
+		Datum range_end;
 
-		Assert(hs->dimensions[i].fd.id == hc->slices[i]->fd.dimension_id);
+		if (dim == NULL)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("dimensions of hypertable changed during the statement")));
+		}
+
+		dim_name = NameStr(dim->fd.column_name);
+		range_start =
+			DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_start));
+		range_end = DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_end));
 
 		k.type = jbvString;
 		k.val.string.len = strlen(dim_name);
-		k.val.string.val = dim_name;
+		k.val.string.val = (char *) dim_name;
 
 		pushJsonbValueCompat(state, WJB_KEY, &k);
 		pushJsonbValueCompat(state, WJB_BEGIN_ARRAY, NULL);
@@ -394,6 +409,12 @@ validate_and_check_privileges_for_creating_chunk(Oid hyper_relid, Oid chunk_tabl
 						   OBJECT_TABLE /* only table is allowed */,
 						   get_rel_name(chunk_table_relid));
 		}
+
+		/* Like ATTACH PARTITION, require ownership of the hypertable too */
+		if (!object_ownercheck(RelationRelationId, hyper_relid, GetUserId()))
+		{
+			aclcheck_error(ACLCHECK_NOT_OWNER, OBJECT_TABLE, get_rel_name(hyper_relid));
+		}
 	}
 
 	AclResult acl_result = pg_class_aclcheck(hyper_relid, GetUserId(), ACL_INSERT);
@@ -521,6 +542,8 @@ chunk_detach(PG_FUNCTION_ARGS)
 				 errmsg("hypertable not found for the chunk")));
 	}
 
+	ts_check_relation_owner(ht_rel, false);
+
 	/* Take the same locks taken by PostgreSQL partitioning to be consistent */
 	LockRelationOid(ht_rel, ShareUpdateExclusiveLock);
 	LockRelationOid(chunk_relid, AccessExclusiveLock);
@@ -604,6 +627,28 @@ chunk_attach(PG_FUNCTION_ARGS)
 	}
 
 	DEBUG_WAITPOINT("chunk_attach_before_lock");
+
+	/* Reject non-hypertables before locking them */
+	const char *ht_name = get_rel_name(ht_relid);
+	if (ht_name == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_TABLE),
+				 errmsg("relation with OID %u does not exist", ht_relid)));
+	}
+
+	if (!ts_is_hypertable(ht_relid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_TS_HYPERTABLE_NOT_EXIST),
+				 errmsg("table \"%s\" is not a hypertable", ht_name)));
+	}
+
+	/* Check privileges before locking, and again after the relations are locked */
+	validate_and_check_privileges_for_creating_chunk(ht_relid,
+													 chunk_relid,
+													 slices,
+													 /* for_attach_chunk = */ true);
 
 	/* Take the same locks taken by PostgreSQL partitioning to be consistent */
 	LockRelationOid(ht_relid, ShareUpdateExclusiveLock);

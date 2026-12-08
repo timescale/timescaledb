@@ -1637,3 +1637,47 @@ ALTER TABLE :alter_notnull_mat ALTER COLUMN device SET NOT NULL;
 DROP VIEW alter_notnull_cols;
 DROP MATERIALIZED VIEW alter_notnull_cagg;
 DROP TABLE alter_notnull_ht;
+
+-- renames and schema changes of internal views through ALTER TABLE and ALTER INDEX
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE SCHEMA view_move_schema AUTHORIZATION :ROLE_DEFAULT_PERM_USER;
+SET ROLE :ROLE_DEFAULT_PERM_USER;
+CREATE TABLE view_rename_ht(time timestamptz NOT NULL, value float);
+SELECT create_hypertable('view_rename_ht', 'time');
+INSERT INTO view_rename_ht VALUES ('2025-01-01 00:00:00+00', 1.0);
+CREATE MATERIALIZED VIEW view_rename_cagg WITH (tsdb.continuous, tsdb.materialized_only = true) AS
+SELECT time_bucket('1 day', time) AS bucket, avg(value) AS avg_value
+FROM view_rename_ht GROUP BY 1 WITH NO DATA;
+SELECT format('%I.%I', partial_view_schema, partial_view_name) AS partial_view,
+       format('%I.%I', direct_view_schema, direct_view_name) AS direct_view,
+       format('view_move_schema.%I', partial_view_name) AS old_partial_view,
+       format('view_move_schema.%I', direct_view_name) AS old_direct_view,
+       partial_view_name, direct_view_name
+FROM _timescaledb_catalog.continuous_agg WHERE user_view_name = 'view_rename_cagg' \gset
+
+ALTER TABLE :partial_view SET SCHEMA view_move_schema;
+ALTER TABLE view_move_schema.:partial_view_name RENAME TO partial_renamed;
+ALTER TABLE :direct_view SET SCHEMA view_move_schema;
+ALTER INDEX view_move_schema.:direct_view_name RENAME TO direct_renamed;
+SELECT partial_view_schema, partial_view_name, direct_view_schema, direct_view_name
+FROM _timescaledb_catalog.continuous_agg WHERE user_view_name = 'view_rename_cagg';
+
+-- hypertable renamed with ALTER INDEX
+ALTER INDEX view_rename_ht RENAME TO view_rename_ht2;
+SELECT table_name FROM _timescaledb_catalog.hypertable WHERE table_name LIKE 'view_rename_ht%';
+ALTER INDEX view_rename_ht2 RENAME TO view_rename_ht;
+
+-- tables under the old names are not picked up
+CREATE TABLE :old_partial_view(a int);
+CREATE TABLE :old_direct_view(a int);
+SELECT * FROM _timescaledb_functions.cagg_get_grouping_columns('view_rename_cagg');
+ALTER MATERIALIZED VIEW view_rename_cagg SET (timescaledb.materialized_only = false);
+CALL refresh_continuous_aggregate('view_rename_cagg', NULL, NULL);
+SELECT * FROM view_rename_cagg;
+
+DROP MATERIALIZED VIEW view_rename_cagg;
+DROP TABLE :old_partial_view;
+DROP TABLE :old_direct_view;
+DROP TABLE view_rename_ht;
+RESET ROLE;
+DROP SCHEMA view_move_schema;

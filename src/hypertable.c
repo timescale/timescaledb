@@ -454,12 +454,13 @@ hypertable_update_catalog_tuple(ItemPointer tid, FormData_hypertable *update)
 }
 
 static bool
-lock_hypertable_tuple(int32 htid, ItemPointer tid, FormData_hypertable *form)
+lock_hypertable_tuple_mode(int32 htid, LockTupleMode lockmode, ItemPointer tid,
+						   FormData_hypertable *form)
 {
 	bool success = false;
 	ScanTupLock scantuplock = {
 		.waitpolicy = LockWaitBlock,
-		.lockmode = LockTupleExclusive,
+		.lockmode = lockmode,
 	};
 	ScanIterator iterator = ts_scan_iterator_create(HYPERTABLE, RowShareLock, CurrentMemoryContext);
 	iterator.ctx.index = catalog_get_index(ts_catalog_get(), HYPERTABLE, HYPERTABLE_ID_INDEX);
@@ -515,6 +516,22 @@ lock_hypertable_tuple(int32 htid, ItemPointer tid, FormData_hypertable *form)
 	}
 	ts_scan_iterator_close(&iterator);
 	return success;
+}
+
+static bool
+lock_hypertable_tuple(int32 htid, ItemPointer tid, FormData_hypertable *form)
+{
+	return lock_hypertable_tuple_mode(htid, LockTupleExclusive, tid, form);
+}
+
+/* Lock the hypertable catalog row until the end of the transaction */
+void
+ts_hypertable_lock_catalog_row(int32 htid, LockTupleMode lockmode)
+{
+	FormData_hypertable form;
+	ItemPointerData tid;
+	bool found = lock_hypertable_tuple_mode(htid, lockmode, &tid, &form);
+	Ensure(found, "hypertable id %d not found", htid);
 }
 
 int
@@ -758,29 +775,6 @@ ts_hypertable_delete_by_id(int32 hypertable_id, Oid relid)
 										  RowExclusiveLock,
 										  CurrentMemoryContext,
 										  NULL);
-}
-
-void
-ts_hypertable_drop(Hypertable *hypertable, DropBehavior behavior)
-{
-	/* The actual table might have been deleted already, but we still need to
-	 * clean up the catalog entry. */
-	if (OidIsValid(hypertable->main_table_relid))
-	{
-		ObjectAddress hypertable_addr = (ObjectAddress){
-			.classId = RelationRelationId,
-			.objectId = hypertable->main_table_relid,
-		};
-
-		/* Drop the postgres table */
-		ts_compression_settings_delete(hypertable->main_table_relid);
-		performDeletion(&hypertable_addr, behavior, 0);
-	}
-
-	/* Clean up catalog */
-	ts_hypertable_delete_by_name(NameStr(hypertable->fd.schema_name),
-								 NameStr(hypertable->fd.table_name),
-								 hypertable->main_table_relid);
 }
 
 static ScanTupleResult
@@ -1644,8 +1638,9 @@ Datum
 ts_hypertable_create_general(PG_FUNCTION_ARGS)
 {
 	Oid table_relid = PG_ARGISNULL(0) ? InvalidOid : PG_GETARG_OID(0);
-	DimensionInfo *dim_info = NULL;
-	GETARG_NOTNULL_POINTER(dim_info, 1, "dimension", DimensionInfo);
+	DimensionInfo *dim_arg = NULL;
+	GETARG_NOTNULL_POINTER(dim_arg, 1, "dimension", DimensionInfo);
+	DimensionInfo *dim_info = ts_dimension_info_from_arg(dim_arg);
 	bool create_default_indexes = PG_ARGISNULL(2) ? false : PG_GETARG_BOOL(2);
 	bool if_not_exists = PG_ARGISNULL(3) ? false : PG_GETARG_BOOL(3);
 	bool migrate_data = PG_ARGISNULL(4) ? false : PG_GETARG_BOOL(4);
@@ -2087,6 +2082,16 @@ integer_now_func_validate(Oid now_func_oid, Oid open_dim_type)
 	}
 
 	now_func = (Form_pg_proc) GETSTRUCT(tuple);
+
+	if (now_func->prokind != PROKIND_FUNCTION || now_func->proretset)
+	{
+		ReleaseSysCache(tuple);
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid custom time function"),
+				 errhint("A custom time function must be a plain function that does not return a "
+						 "set.")));
+	}
 
 	if ((now_func->provolatile != PROVOLATILE_IMMUTABLE &&
 		 now_func->provolatile != PROVOLATILE_STABLE) ||

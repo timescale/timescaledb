@@ -279,3 +279,30 @@ SELECT set_partitioning_interval('test_time', INTERVAL '1 day', 'time');
 SELECT time_interval FROM timescaledb_information.dimensions WHERE hypertable_name = 'test_time' AND column_name = 'time';
 
 DROP TABLE test_time;
+
+-- Reuse a stored dimension_info value across several hypertable calls
+CREATE TABLE dim_store(d _timescaledb_internal.dimension_info);
+INSERT INTO dim_store SELECT by_range('time', INTERVAL '1 day');
+CREATE TABLE dim_reuse1(time timestamptz NOT NULL, device int);
+CREATE TABLE dim_reuse2(time timestamptz NOT NULL, device int);
+CREATE TABLE dim_reuse3(time timestamptz NOT NULL, device int);
+CREATE TABLE dim_reuse4(id int NOT NULL, time timestamptz NOT NULL);
+CREATE TABLE dim_reuse5(time timestamptz NOT NULL, device int);
+SELECT create_hypertable('dim_reuse4', by_range('id', 10));
+SELECT add_dimension('dim_reuse4', d) FROM dim_store;
+SELECT add_dimension('dim_reuse4', d, if_not_exists => true) FROM dim_store;
+SELECT create_hypertable('dim_reuse1', d) FROM dim_store;
+SELECT create_hypertable('dim_reuse2', d) FROM dim_store;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+SELECT create_hypertable('dim_reuse3', d) FROM dim_store;
+DO $$
+DECLARE
+    dim _timescaledb_internal.dimension_info := by_range('time', INTERVAL '1 day');
+BEGIN
+    PERFORM add_dimension('dim_reuse4', dim, if_not_exists => true);
+    PERFORM create_hypertable('dim_reuse5', dim);
+END;
+$$;
+SELECT hypertable_name, column_name, time_interval FROM timescaledb_information.dimensions
+WHERE hypertable_name LIKE 'dim_reuse%' ORDER BY 1, 2;
+DROP TABLE dim_store, dim_reuse1, dim_reuse2, dim_reuse3, dim_reuse4, dim_reuse5;

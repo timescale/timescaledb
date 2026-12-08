@@ -123,6 +123,12 @@ ts_hyperspace_get_dimension_by_attno(const Hyperspace *hs, DimensionType type, A
 {
 	int i;
 
+	/* Whole-row and system columns are never dimensions */
+	if (attno <= 0)
+	{
+		return NULL;
+	}
+
 	for (i = 0; i < hs->num_dimensions; i++)
 	{
 		const Dimension *dim = &hs->dimensions[i];
@@ -651,6 +657,28 @@ ts_dimension_scan(int32 hypertable_id, Oid main_table_relid, int16 num_dimension
 	return space;
 }
 
+/* Count the dimensions of a hypertable in the catalog. */
+int
+ts_dimension_count_by_hypertable_id(int32 hypertable_id)
+{
+	ScanKeyData scankey[1];
+
+	ScanKeyInit(&scankey[0],
+				Anum_dimension_hypertable_id_column_name_idx_hypertable_id,
+				BTEqualStrategyNumber,
+				F_INT4EQ,
+				Int32GetDatum(hypertable_id));
+
+	return dimension_scan_internal(scankey,
+								   1,
+								   NULL,
+								   NULL,
+								   0,
+								   DIMENSION_HYPERTABLE_ID_COLUMN_NAME_IDX,
+								   AccessShareLock,
+								   CurrentMemoryContext);
+}
+
 DimensionVec *
 ts_dimension_get_slices(const Dimension *dim)
 {
@@ -902,6 +930,19 @@ ts_dimension_get_partition_type(const Dimension *dim)
 	return dim->partitioning != NULL ? dim->partitioning->partfunc.rettype : dim->fd.column_type;
 }
 
+/* Error out if the catalog type of the dimension column is not its actual type */
+void
+ts_dimension_check_column_type(const Dimension *dim, Oid atttypid)
+{
+	if (atttypid != dim->fd.column_type)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("type of partitioning column \"%s\" does not match its dimension",
+						NameStr(dim->fd.column_name))));
+	}
+}
+
 int
 ts_dimension_set_name(Dimension *dim, const char *newname)
 {
@@ -992,12 +1033,31 @@ ts_hyperspace_calculate_point(const Hyperspace *hs, TupleTableSlot *slot)
 		bool isnull;
 		Oid dimtype;
 
+		if (d->column_attno == InvalidAttrNumber)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_COLUMN),
+					 errmsg("partitioning column \"%s\" does not exist",
+							NameStr(d->fd.column_name))));
+		}
+
 		if (NULL != d->partitioning)
 		{
 			datum = ts_partitioning_func_apply_slot(d->partitioning, slot, &isnull);
 		}
 		else
 		{
+			/* Refuse to read the value as the wrong type if the catalog is stale */
+			if (d->column_attno > slot->tts_tupleDescriptor->natts ||
+				TupleDescAttr(slot->tts_tupleDescriptor, AttrNumberGetAttrOffset(d->column_attno))
+						->atttypid != d->fd.column_type)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_DATATYPE_MISMATCH),
+						 errmsg("type of partitioning column \"%s\" does not match its dimension",
+								NameStr(d->fd.column_name))));
+			}
+
 			datum = slot_getattr(slot, d->column_attno, &isnull);
 		}
 
@@ -1960,11 +2020,25 @@ ts_range_dimension(PG_FUNCTION_ARGS)
 	PG_RETURN_POINTER(info);
 }
 
+/* Build a private DimensionInfo with only the fields set by the constructors */
+DimensionInfo *
+ts_dimension_info_from_arg(const DimensionInfo *arg)
+{
+	DimensionInfo *info = make_dimension_info((Name) &arg->colname, arg->type);
+
+	info->chunk_interval = arg->chunk_interval;
+	info->num_slices = arg->num_slices;
+	info->num_slices_is_set = arg->num_slices_is_set;
+	info->partitioning_func = arg->partitioning_func;
+	return info;
+}
+
 Datum
 ts_dimension_add_general(PG_FUNCTION_ARGS)
 {
-	DimensionInfo *info = NULL;
-	GETARG_NOTNULL_POINTER(info, 1, "dimension", DimensionInfo);
+	DimensionInfo *arg = NULL;
+	GETARG_NOTNULL_POINTER(arg, 1, "dimension", DimensionInfo);
+	DimensionInfo *info = ts_dimension_info_from_arg(arg);
 	GETARG_NOTNULL_OID(info->table_relid, 0, "hypertable");
 	if (PG_GETARG_BOOL(2))
 	{
