@@ -34,3 +34,4 @@ typedef struct
 extern TSDLLEXPORT ts_indexed_tlist *ts_build_tlist_index(List *tlist);
 extern TSDLLEXPORT Node *ts_replace_tlist_expr(Node *node, ts_indexed_tlist *subplan_itlist,
 											   int newvarno, int rtoffset);
+extern TSDLLEXPORT TargetEntry *ts_tlist_member(Expr *node, List *targetlist, bool rejectjunk);
