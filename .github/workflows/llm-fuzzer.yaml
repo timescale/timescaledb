@@ -222,7 +222,7 @@ jobs:
     - name: make installcheck (smoke test)
       run: |
         set -o pipefail
-        make -k -C build installcheck TESTS=vector_agg_text \
+        make -k -C build installcheck TESTS=vector_agg_groupagg \
           | tee installcheck.log
         grep 'ok.*vector_agg_text' installcheck.log
 
