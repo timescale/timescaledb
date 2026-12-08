@@ -65,9 +65,11 @@ SELECT * FROM ht_settings;
 -- create chunk
 INSERT INTO metrics VALUES ('2000-01-01');
 ALTER TABLE metrics SET (timescaledb.compress_segmentby='d1');
+
 -- settings should be updated
 SELECT * FROM settings;
 SELECT * FROM ht_settings;
+
 
 SELECT compress_chunk(show_chunks('metrics'));
 -- settings for compressed chunk should be present
@@ -212,6 +214,7 @@ ALTER TABLE test_column_limit_alter SET (
 \set ON_ERROR_STOP 1
 \set VERBOSITY terse
 
+drop table test_column_limit_alter cascade;
 
 -- Test NOTICE when changing compression settings on a table that already has compression enabled
 SET timescaledb.enable_direct_compress_insert = true;
@@ -226,4 +229,61 @@ ALTER TABLE notice_test SET (timescaledb.index='bloom(temp)');
 INSERT INTO notice_test SELECT t, 'dev1', 1.0, t + interval '1 hour' FROM generate_series('2000-04-01'::timestamptz, '2000-04-02', '1 minute') t;
 SELECT * FROM settings;
 RESET timescaledb.enable_direct_compress_insert;
-DROP TABLE notice_test;
+DROP TABLE notice_test CASCADE;
+DROP TABLE metrics2 CASCADE;
+
+-- Tests for users with USAGE on some schemas but not all the schemas.
+-- Users should see compression settings only on schema objects with USAGE privilege
+
+\c :TEST_DBNAME :ROLE_SUPERUSER
+
+/* has USAGE on "columnstore_repro_a" ONLY */
+create role columnstore_repro_user nologin;
+create schema columnstore_repro_a authorization columnstore_repro_user;
+
+create schema columnstore_repro_b;
+
+create table columnstore_repro_a.metrics (time timestamptz not null, device text, value float);
+create table columnstore_repro_b.metrics (time timestamptz not null, device text, value float);
+
+SELECT schema_name, table_name FROM create_hypertable('columnstore_repro_a.metrics','time');
+SELECT schema_name, table_name FROM create_hypertable('columnstore_repro_b.metrics','time');
+
+ALTER TABLE columnstore_repro_a.metrics SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+ALTER TABLE columnstore_repro_b.metrics SET (timescaledb.compress, timescaledb.compress_segmentby='device');
+
+INSERT INTO columnstore_repro_a.metrics VALUES ('2000-01-01'), ('2001-01-01');
+INSERT INTO columnstore_repro_b.metrics VALUES ('2000-01-01'), ('2001-01-01');
+
+SELECT count(compress_chunk(ch)) from show_chunks('columnstore_repro_a.metrics') ch;
+SELECT count(compress_chunk(ch)) from show_chunks('columnstore_repro_b.metrics') ch;
+
+/* "columnstore_repro_user" should see compression settings in "columnstore_repro_a" only */
+SET ROLE columnstore_repro_user;
+
+SELECT * FROM timescaledb_information.compression_settings ORDER BY 1;
+
+SELECT * FROM timescaledb_information.hypertable_compression_settings ORDER BY 1;
+
+SELECT * FROM timescaledb_information.hypertable_columnstore_settings ORDER BY 1;
+
+SELECT * FROM timescaledb_information.chunk_compression_settings ORDER BY 1, 2;
+
+SELECT * FROM timescaledb_information.chunk_columnstore_settings ORDER BY 1, 2;
+
+/* DB owner should see compression settings for columnstores in both schemas */
+RESET ROLE;
+
+SELECT * FROM timescaledb_information.compression_settings ORDER BY 1;
+
+SELECT * FROM timescaledb_information.hypertable_compression_settings ORDER BY 1;
+
+SELECT * FROM timescaledb_information.hypertable_columnstore_settings ORDER BY 1;
+
+SELECT * FROM timescaledb_information.chunk_compression_settings ORDER BY 1, 2;
+
+SELECT * FROM timescaledb_information.chunk_columnstore_settings ORDER BY 1, 2;
+
+drop schema columnstore_repro_a cascade;
+drop schema columnstore_repro_b cascade;
+drop user columnstore_repro_user;
