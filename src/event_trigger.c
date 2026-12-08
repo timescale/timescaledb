@@ -165,6 +165,20 @@ make_event_trigger_drop_table(Oid relid, const char *table_name, const char *sch
 	return obj;
 }
 
+static EventTriggerDropTableColumn *
+make_event_trigger_drop_table_column(Oid relid, const char *column)
+{
+	EventTriggerDropTableColumn *obj = palloc(sizeof(*obj));
+
+	*obj = (EventTriggerDropTableColumn){
+		.obj = { .type = EVENT_TRIGGER_DROP_TABLE_COLUMN },
+		.relid = relid,
+		.column = column,
+	};
+
+	return obj;
+}
+
 static EventTriggerDropView *
 make_event_trigger_drop_view(char *view_name, char *schema)
 {
@@ -283,7 +297,12 @@ ts_event_trigger_dropped_objects(void)
 
 				addrnames = extract_addrnames(DatumGetArrayTypeP(values[10]));
 
-				if (strcmp(objtype, "index") == 0)
+				if (DatumGetInt32(values[2]) > 0)
+				{
+					eventobj = make_event_trigger_drop_table_column(DatumGetObjectId(values[1]),
+																	lthird(addrnames));
+				}
+				else if (strcmp(objtype, "index") == 0)
 				{
 					eventobj =
 						make_event_trigger_drop_index(lsecond(addrnames), linitial(addrnames));

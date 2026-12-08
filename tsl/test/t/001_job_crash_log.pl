@@ -84,9 +84,12 @@ while (slurp_file($pglog, $log_offset) !~
 is($node->poll_query_until('postgres', undef, ''),
 	1, "reconnected after SIGKILL");
 
-my $errlog = $node->safe_psql('postgres',
-	'select count(*) from _timescaledb_internal.bgw_job_stat_history where job_id = 1000 and succeeded is false'
-);
-is($errlog, "1", "there is a row for the crash in the error log");
+# The restarted scheduler records the crash when it loads its jobs, which can
+# be after we can connect again, so wait for the row
+ok( $node->poll_query_until(
+		'postgres',
+		'select count(*) from _timescaledb_internal.bgw_job_stat_history where job_id = 1000 and succeeded is false',
+		'1'),
+	"there is a row for the crash in the error log");
 
 done_testing();

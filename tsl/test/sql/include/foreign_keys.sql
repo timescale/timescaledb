@@ -765,3 +765,44 @@ TRUNCATE converted_pk;
 DELETE FROM converted_fk;
 DELETE FROM converted_pk WHERE time = '2020-01-01 0:01';
 
+-- foreign key check on a hypertable uses the constraint's equality operator
+CREATE SCHEMA fk_op;
+CREATE TYPE fk_op.ftype;
+CREATE FUNCTION fk_op.ftype_in(cstring) RETURNS fk_op.ftype LANGUAGE internal IMMUTABLE STRICT AS 'int4in';
+CREATE FUNCTION fk_op.ftype_out(fk_op.ftype) RETURNS cstring LANGUAGE internal IMMUTABLE STRICT AS 'int4out';
+CREATE TYPE fk_op.ftype (INPUT = fk_op.ftype_in, OUTPUT = fk_op.ftype_out, LIKE = int4);
+CREATE FUNCTION fk_op.ftype_eq(fk_op.ftype, fk_op.ftype) RETURNS bool LANGUAGE internal IMMUTABLE STRICT AS 'int4eq';
+CREATE FUNCTION fk_op.ftype_lt(fk_op.ftype, fk_op.ftype) RETURNS bool LANGUAGE internal IMMUTABLE STRICT AS 'int4lt';
+CREATE FUNCTION fk_op.ftype_le(fk_op.ftype, fk_op.ftype) RETURNS bool LANGUAGE internal IMMUTABLE STRICT AS 'int4le';
+CREATE FUNCTION fk_op.ftype_gt(fk_op.ftype, fk_op.ftype) RETURNS bool LANGUAGE internal IMMUTABLE STRICT AS 'int4gt';
+CREATE FUNCTION fk_op.ftype_ge(fk_op.ftype, fk_op.ftype) RETURNS bool LANGUAGE internal IMMUTABLE STRICT AS 'int4ge';
+CREATE FUNCTION fk_op.ftype_cmp(fk_op.ftype, fk_op.ftype) RETURNS int LANGUAGE internal IMMUTABLE STRICT AS 'btint4cmp';
+CREATE OPERATOR fk_op.= (LEFTARG = fk_op.ftype, RIGHTARG = fk_op.ftype, FUNCTION = fk_op.ftype_eq);
+CREATE OPERATOR fk_op.< (LEFTARG = fk_op.ftype, RIGHTARG = fk_op.ftype, FUNCTION = fk_op.ftype_lt);
+CREATE OPERATOR fk_op.<= (LEFTARG = fk_op.ftype, RIGHTARG = fk_op.ftype, FUNCTION = fk_op.ftype_le);
+CREATE OPERATOR fk_op.> (LEFTARG = fk_op.ftype, RIGHTARG = fk_op.ftype, FUNCTION = fk_op.ftype_gt);
+CREATE OPERATOR fk_op.>= (LEFTARG = fk_op.ftype, RIGHTARG = fk_op.ftype, FUNCTION = fk_op.ftype_ge);
+CREATE OPERATOR CLASS fk_op.ftype_ops DEFAULT FOR TYPE fk_op.ftype USING btree AS
+    OPERATOR 1 fk_op.<, OPERATOR 2 fk_op.<=, OPERATOR 3 fk_op.=, OPERATOR 4 fk_op.>=, OPERATOR 5 fk_op.>,
+    FUNCTION 1 fk_op.ftype_cmp(fk_op.ftype, fk_op.ftype);
+CREATE DOMAIN fk_op.fdom AS fk_op.ftype;
+
+CREATE TABLE fk_op_ref(time timestamptz NOT NULL, k fk_op.ftype, UNIQUE(time, k));
+SELECT create_hypertable('fk_op_ref', 'time');
+INSERT INTO fk_op_ref VALUES ('2025-01-01', '1');
+CREATE TABLE fk_op_fk(time timestamptz, k fk_op.fdom, FOREIGN KEY(time, k) REFERENCES fk_op_ref(time, k));
+
+-- same-named operator for the exact (referenced type, referencing domain) pair
+CREATE FUNCTION fk_op.always_true(fk_op.ftype, fk_op.fdom) RETURNS bool LANGUAGE plpgsql AS
+$$ BEGIN RAISE NOTICE 'wrong operator called'; RETURN true; END $$;
+CREATE OPERATOR fk_op.= (LEFTARG = fk_op.ftype, RIGHTARG = fk_op.fdom, FUNCTION = fk_op.always_true);
+
+INSERT INTO fk_op_fk VALUES ('2025-01-01', '1');
+\set ON_ERROR_STOP 0
+INSERT INTO fk_op_fk VALUES ('2025-01-01', '2');
+\set ON_ERROR_STOP 1
+SELECT * FROM fk_op_fk ORDER BY k;
+
+DROP TABLE fk_op_fk;
+DROP TABLE fk_op_ref;
+DROP SCHEMA fk_op CASCADE;

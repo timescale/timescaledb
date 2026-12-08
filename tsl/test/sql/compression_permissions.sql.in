@@ -338,9 +338,14 @@ INSERT INTO attached_chunk_2 VALUES ('2024-01-02 12:00', 2);
 \c :TEST_DBNAME :ROLE_SUPERUSER
 CALL attach_chunk('chunk_owner_test', 'attached_chunk_1', '{"time": ["2024-01-01", "2024-01-02"]}');
 CALL attach_chunk('chunk_owner_test', 'attached_chunk_2', '{"time": ["2024-01-02", "2024-01-03"]}');
+-- Compression requires the chunk and hypertable to have the same owner
+\set ON_ERROR_STOP 0
 SELECT compress_chunk('attached_chunk_2');
+\set ON_ERROR_STOP 1
+INSERT INTO chunk_owner_test VALUES ('2023-12-28 12:00', 7);
+SELECT compress_chunk(show_chunks('chunk_owner_test', older_than => '2024-01-01')) AS "OWNED_CHUNK" \gset
 SELECT compress_relid AS "COMPRESSED_CHUNK" FROM _timescaledb_catalog.compression_settings
-WHERE relid = 'attached_chunk_2'::regclass \gset
+WHERE relid = :'OWNED_CHUNK'::regclass \gset
 CREATE TABLE other_owner_compressed (LIKE :COMPRESSED_CHUNK);
 ALTER TABLE other_owner_compressed OWNER TO :ROLE_DEFAULT_PERM_USER_2;
 
@@ -385,8 +390,10 @@ SELECT decompress_chunk('attached_chunk_2');
 \set ON_ERROR_STOP 1
 
 \c :TEST_DBNAME :ROLE_SUPERUSER
+\set ON_ERROR_STOP 0
 SELECT compress_chunk('attached_chunk_1');
 SELECT decompress_chunk('attached_chunk_2');
+\set ON_ERROR_STOP 1
 DROP TABLE chunk_owner_test;
 DROP TABLE other_owner_compressed;
 
@@ -404,7 +411,9 @@ INSERT INTO merge_attached_chunk VALUES ('2024-02-01 12:00', 1);
 
 \c :TEST_DBNAME :ROLE_SUPERUSER
 CALL attach_chunk('merge_owner_test', 'merge_attached_chunk', '{"time": ["2024-02-01", "2024-02-02"]}');
+\set ON_ERROR_STOP 0
 SELECT compress_chunk('merge_attached_chunk');
+\set ON_ERROR_STOP 1
 
 \c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
 INSERT INTO merge_owner_test VALUES ('2024-02-02 12:00', 2);
@@ -417,3 +426,42 @@ ORDER BY c.range_start;
 
 \c :TEST_DBNAME :ROLE_SUPERUSER
 DROP TABLE merge_owner_test;
+
+-- Index predicates are evaluated as the hypertable owner during compression
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE FUNCTION index_pred_user(int) RETURNS bool LANGUAGE plpgsql IMMUTABLE AS
+$$ BEGIN RAISE NOTICE 'index predicate run as %', current_user; RETURN true; END $$;
+CREATE TABLE index_pred_test (time TIMESTAMPTZ NOT NULL, value INT);
+SELECT FROM create_hypertable('index_pred_test', 'time');
+ALTER TABLE index_pred_test SET (timescaledb.compress, timescaledb.compress_orderby = 'time');
+INSERT INTO index_pred_test VALUES ('2024-03-01 12:00', 1);
+CREATE INDEX ON index_pred_test (value) WHERE index_pred_user(1);
+CREATE INDEX ON index_pred_test (time) WHERE index_pred_user(value);
+\c :TEST_DBNAME :ROLE_SUPERUSER
+SELECT count(compress_chunk(ch)) FROM show_chunks('index_pred_test') ch;
+SELECT count(decompress_chunk(ch)) FROM show_chunks('index_pred_test') ch;
+DROP TABLE index_pred_test;
+DROP FUNCTION index_pred_user(int);
+
+-- The table attached as compressed chunk must be owned by the hypertable owner
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER_2
+CREATE TABLE attach_owner_test (time TIMESTAMPTZ NOT NULL, value INT);
+SELECT FROM create_hypertable('attach_owner_test', 'time', chunk_time_interval => INTERVAL '1 day');
+ALTER TABLE attach_owner_test SET (timescaledb.compress);
+GRANT SELECT ON attach_owner_test TO :ROLE_DEFAULT_PERM_USER;
+INSERT INTO attach_owner_test VALUES ('2024-04-01 12:00', 1), ('2024-04-05 12:00', 2);
+SELECT compress_chunk(show_chunks('attach_owner_test', older_than => '2024-04-02')) AS "ATTACH_COMPRESSED" \gset
+SELECT show_chunks('attach_owner_test', newer_than => '2024-04-02') AS "ATTACH_TARGET" \gset
+SELECT compress_relid AS "ATTACH_COMPRESSED_REL" FROM _timescaledb_catalog.compression_settings
+WHERE relid = :'ATTACH_COMPRESSED'::regclass \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+ALTER DATABASE :TEST_DBNAME OWNER TO :ROLE_DEFAULT_PERM_USER;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE dbowner_compressed (LIKE :ATTACH_COMPRESSED_REL);
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.create_compressed_chunk(:'ATTACH_TARGET', 'dbowner_compressed', 0, 0, 0, 0, 0, 0, 0, 0);
+\set ON_ERROR_STOP 1
+\c :TEST_DBNAME :ROLE_SUPERUSER
+ALTER DATABASE :TEST_DBNAME OWNER TO :ROLE_SUPERUSER;
+DROP TABLE dbowner_compressed;
+DROP TABLE attach_owner_test;

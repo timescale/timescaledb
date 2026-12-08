@@ -708,7 +708,9 @@ continuous_agg_scan_refresh_window_ranges(const ContinuousAgg *cagg,
 		if (refresh->bucketing_refresh_window)
 		{
 			bucketed_refresh_window =
-				compute_circumscribed_bucketed_refresh_window(&invalidation, cagg->bucket_function);
+				compute_circumscribed_bucketed_refresh_window(&invalidation,
+															  ts_continuous_agg_bucket_function(
+																  cagg));
 		}
 		(*exec_func)(&bucketed_refresh_window, context, count, seqnum, func_arg1);
 
@@ -967,6 +969,8 @@ continuous_agg_refresh_batched(ContinuousAgg *cagg, InternalTimeRange *refresh_w
 	 * lives here rather than in anything the batches own. */
 	CaggRefreshStats stats = { 0 };
 
+	context->execution.refresh_window_start = refresh_window->start;
+
 	List *refresh_window_list =
 		continuous_agg_split_refresh_window(cagg,
 											refresh_window,
@@ -1199,6 +1203,39 @@ continuous_agg_refresh(PG_FUNCTION_ARGS)
 	PG_RETURN_VOID();
 }
 
+/* Decide under the cagg tuple lock, using the whole invocation's window.
+ * An INVALID active generation always flushes. */
+static bool
+refresh_window_needs_tenant_flush(const ContinuousAgg *cagg,
+								  const ContinuousAggRefreshExecutionState *execution)
+{
+	TenantTracking *tracking = ts_tenant_tracker_lookup(cagg->data.raw_hypertable_id);
+	int64 late_window_start, late_window_end;
+
+	/* Reset an INVALID generation whatever the window, so granular refresh
+	 * resumes after one run of any policy. */
+	if (tracking != NULL && ts_tenant_tracker_active_generation_is_invalid(tracking))
+	{
+		return true;
+	}
+
+	/* fetch the values based on current now() calculation. we should check the passed in
+	 * window against that */
+	(void) ts_hypertable_cagg_settings_get_tenant_tracking_window(cagg->data.raw_hypertable_id,
+																  &late_window_start,
+																  &late_window_end);
+
+	/* The late window is empty when its start lands after its end, e.g. offsets
+	 * '1 month' / '29 days' on March 15 give [Feb 15, Feb 14); with no window to
+	 * compare against, always flush. */
+	if (late_window_start >= late_window_end)
+	{
+		return true;
+	}
+
+	return execution->refresh_window_start < late_window_end;
+}
+
 /*
  * Transaction 2, Step 1: drain the in-memory per-tenant invalidation tracker
  * and persist it into _timescaledb_catalog.continuous_aggs_tenant_tracking,
@@ -1264,7 +1301,7 @@ process_cagg_invalidations_and_refresh_txn2(int mat_hypertable_id,
 	/* fetch cagg information again. settings could have changed .e.g. granular refresh */
 	ContinuousAgg *cagg = ts_continuous_agg_find_by_mat_hypertable_id(mat_hypertable_id, false);
 
-	/* Transaction 2, Step 1: drain the per-tenant invalidation tracker while we
+	/* Transaction 2, Step 1: decide whether to drain the tenant tracker once while we
 	 * hold the per-cagg serialization lock taken just above. The lock above ensures that
 	 * only 1 refresh will ever attempt to flush tracking entries.
 	 * NOTE: when we support multiple caggs with granular refresh, we have to modify the
@@ -1290,9 +1327,13 @@ process_cagg_invalidations_and_refresh_txn2(int mat_hypertable_id,
 	 * cagg1 could flush the shared tracker while DDL disables cagg2.
 	 * NEEDS change when we support multiple caggs with granular refresh.
 	 */
-	if (cagg->data.granular_refresh_enabled && !execution->tenant_tracking_flushed)
+	if (cagg->data.granular_refresh_enabled && !execution->tenant_flush_decided)
 	{
-		execution->tenant_tracking_flushed = flush_tenant_tracking(cagg);
+		execution->tenant_flush_decided = true;
+		if (refresh_window_needs_tenant_flush(cagg, execution))
+		{
+			execution->tenant_tracking_flushed = flush_tenant_tracking(cagg);
+		}
 	}
 
 	invalidation_process_cagg_log(cagg, refresh_window);
@@ -1310,6 +1351,10 @@ process_cagg_invalidations_and_refresh_txn2(int mat_hypertable_id,
 	return cagg;
 }
 
+/* Invariant: if we process an invalidation entry with a seqnum, one of these 2 conditions hold:
+ *  1) all the tenant tracker entries for this seqnum have been persisted (OR)
+ *  2) None
+ */
 static bool
 process_cagg_invalidations_and_refresh_txn3(const ContinuousAgg *cagg,
 											const InternalTimeRange *refresh_window,
@@ -1473,7 +1518,8 @@ continuous_agg_refresh_internal(const ContinuousAgg *cagg_arg,
 		!(refresh_window_arg->start_isnull && refresh_window_arg->end_isnull))
 	{
 		refresh_window =
-			compute_inscribed_bucketed_refresh_window(refresh_window_arg, cagg->bucket_function);
+			compute_inscribed_bucketed_refresh_window(refresh_window_arg,
+													  ts_continuous_agg_bucket_function(cagg));
 	}
 
 	/* If there is no other policy defined after this, the inscribed bucket calculated above
@@ -1485,8 +1531,9 @@ continuous_agg_refresh_internal(const ContinuousAgg *cagg_arg,
 	 */
 	if (apply_extend && !(refresh_window_arg->start_isnull && refresh_window_arg->end_isnull))
 	{
-		refresh_window.end =
-			cagg_next_bucket_start(refresh_window.end, refresh_window.type, cagg->bucket_function);
+		refresh_window.end = cagg_next_bucket_start(refresh_window.end,
+													refresh_window.type,
+													ts_continuous_agg_bucket_function(cagg));
 	}
 
 	if (refresh_window.start >= refresh_window.end)
@@ -1599,7 +1646,7 @@ continuous_agg_refresh_internal(const ContinuousAgg *cagg_arg,
 			computed_invalidation_threshold_for_cagg =
 				cagg_current_bucket_start(invalidation_threshold,
 										  refresh_window.type,
-										  cagg->bucket_function);
+										  ts_continuous_agg_bucket_function(cagg));
 		}
 
 		if (refresh_window.end > computed_invalidation_threshold_for_cagg)
@@ -1752,7 +1799,7 @@ continuous_agg_split_refresh_window(ContinuousAgg *cagg, InternalTimeRange *orig
 		}
 		refresh_window.start = cagg_current_bucket_start(slice->fd.range_start,
 														 refresh_window.type,
-														 cagg->bucket_function);
+														 ts_continuous_agg_bucket_function(cagg));
 		refresh_window.start_isnull = false;
 	}
 
@@ -1794,15 +1841,18 @@ continuous_agg_split_refresh_window(ContinuousAgg *cagg, InternalTimeRange *orig
 			return NIL;
 		}
 
-		refresh_window.end =
-			cagg_next_bucket_start(maxval, refresh_window.type, cagg->bucket_function);
+		refresh_window.end = cagg_next_bucket_start(maxval,
+													refresh_window.type,
+													ts_continuous_agg_bucket_function(cagg));
 		refresh_window.end_isnull = false;
 	}
 
 	/* Compute the inscribed bucket for the capped refresh window range */
-	const int64 bucket_width = ts_continuous_agg_bucket_width(cagg->bucket_function);
+	const int64 bucket_width =
+		ts_continuous_agg_bucket_width(ts_continuous_agg_bucket_function(cagg));
 	refresh_window =
-		compute_inscribed_bucketed_refresh_window(&refresh_window, cagg->bucket_function);
+		compute_inscribed_bucketed_refresh_window(&refresh_window,
+												  ts_continuous_agg_bucket_function(cagg));
 
 	/* Check if the refresh size is large enough to produce bathes, if not then return no batches */
 	const int64 refresh_window_size = i64abs(refresh_window.end - refresh_window.start);
@@ -1931,7 +1981,7 @@ continuous_agg_split_refresh_window(ContinuousAgg *cagg, InternalTimeRange *orig
 	 * A batch is emitted only when it overlaps both an active dimension slice and
 	 * an active invalidation range.
 	 */
-	const ContinuousAggBucketFunction *bf = cagg->bucket_function;
+	const ContinuousAggBucketFunction *bf = ts_continuous_agg_bucket_function(cagg);
 	int64 fixed_batch_size = bf->bucket_fixed_interval ? ts_continuous_agg_fixed_bucket_width(bf) *
 															 (int64) buckets_per_batch :
 														 0;

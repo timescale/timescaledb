@@ -6,6 +6,7 @@
 #pragma once
 
 #include <postgres.h>
+#include <access/tupconvert.h>
 #include <executor/nodeModifyTable.h>
 
 #include "chunk_insert_state.h"
@@ -23,6 +24,9 @@ typedef struct ChunkTupleRouting
 	Relation root_rel;
 	ResultRelInfo *root_rri;
 	bool single_chunk_insert;
+	/* Conversion of chunk-layout rows to hypertable layout for single chunk inserts */
+	TupleConversionMap *chunk_to_hyper_map;
+	TupleTableSlot *hyper_slot;
 
 	SubspaceStore *subspace;
 	EState *estate;
@@ -48,7 +52,8 @@ ChunkTupleRouting *ts_chunk_tuple_routing_create(EState *estate, Hypertable *ht,
 												 ResultRelInfo *rri);
 void ts_chunk_tuple_routing_destroy(ChunkTupleRouting *ctr);
 ChunkInsertState *ts_chunk_tuple_routing_find_chunk(ChunkTupleRouting *ctr, Point *point);
-extern void ts_chunk_tuple_routing_decompress_for_insert(ChunkInsertState *cis,
-														 ResultRelInfo *root_rri,
-														 TupleTableSlot *slot, EState *estate,
-														 bool update_counter);
+TupleTableSlot *ts_chunk_tuple_routing_hypertable_slot(ChunkTupleRouting *ctr,
+													   TupleTableSlot *slot);
+extern void ts_chunk_tuple_routing_decompress_for_insert(ChunkTupleRouting *ctr,
+														 ChunkInsertState *cis,
+														 TupleTableSlot *slot, bool update_counter);

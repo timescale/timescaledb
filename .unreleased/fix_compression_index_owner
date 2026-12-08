@@ -1,0 +1,1 @@
+Fixes: #11235 Run index expressions as the table owner when converting chunks to and from the columnstore
