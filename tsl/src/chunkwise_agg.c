@@ -143,7 +143,7 @@ copy_append_path(PlannerInfo *root, AppendPath *path, List *subpaths, PathTarget
 
 	/*
 	 * Single-child append inherits its pathkeys from child, but the costing
-	 * fuction doesn't like that. We're replacing the child list as well, so
+	 * function doesn't like that. We're replacing the child list as well, so
 	 * need to replace these pathkeys below.
 	 */
 	newPath->path.pathkeys = NIL;
