@@ -521,6 +521,10 @@ check_chunk_constraint_violated(Oid chunk_relid, const Dimension *dim, const Dim
 
 	PushActiveSnapshot(GetLatestSnapshot());
 	rel = table_open(chunk_relid, AccessShareLock);
+	ts_dimension_check_column_type(dim,
+								   TupleDescAttr(RelationGetDescr(rel),
+												 AttrNumberGetAttrOffset(attno))
+									   ->atttypid);
 	scandesc = table_beginscan_compat(rel, GetActiveSnapshot(), 0, NULL, 0);
 	slot = table_slot_create(rel, NULL);
 

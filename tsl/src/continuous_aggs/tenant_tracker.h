@@ -109,6 +109,8 @@ extern TenantTracking *ts_tenant_tracker_lookup_wstate(int32 hypertable_id,
 
 extern void ts_tenant_tracker_get_info(TenantTracking *tracking, TenantTrackerInfo *info);
 
+extern bool ts_tenant_tracker_active_generation_is_invalid(TenantTracking *tracking);
+
 /*
  * List every hypertable present in the tracker map, across all databases.
  * Returns the number of entries and sets *entries to a palloc'd array of that

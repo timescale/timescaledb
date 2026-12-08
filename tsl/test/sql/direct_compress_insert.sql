@@ -631,3 +631,23 @@ JOIN _timescaledb_catalog.compression_settings cs ON (cs.relid = chunk)
 JOIN pg_class c ON (c.oid = cs.compress_relid);
 
 DROP TABLE dc_insert_only;
+
+-- decompressing a chunk the INSERT has already written to is an error
+CREATE TABLE dc_in_use (time TIMESTAMPTZ NOT NULL, device TEXT, value float)
+    WITH (tsdb.hypertable, tsdb.orderby='time', tsdb.chunk_interval='1 day', tsdb.direct_compress);
+CREATE FUNCTION dc_in_use_decompress(i int) RETURNS float LANGUAGE plpgsql AS $$
+BEGIN
+    IF i = 3 THEN
+        PERFORM decompress_chunk(c) FROM show_chunks('dc_in_use') c ORDER BY c LIMIT 1;
+    END IF;
+    RETURN i;
+END $$;
+INSERT INTO dc_in_use VALUES ('2025-01-01 00:00:00+00', 'd1', 0), ('2025-01-05 00:00:00+00', 'd1', 0);
+SELECT DISTINCT _timescaledb_functions.chunk_status_text(chunk) FROM show_chunks('dc_in_use') chunk;
+\set ON_ERROR_STOP 0
+INSERT INTO dc_in_use SELECT t, 'd1', dc_in_use_decompress(i)
+    FROM (VALUES (1, '2025-01-01 01:00:00+00'::timestamptz), (2, '2025-01-05 01:00:00+00'), (3, '2025-01-01 02:00:00+00')) v(i, t);
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM dc_in_use;
+DROP TABLE dc_in_use;
+DROP FUNCTION dc_in_use_decompress;

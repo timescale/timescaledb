@@ -448,8 +448,23 @@ cagg_sort_pushdown(Query *parse, int *cursor_opts)
 			continue;
 		}
 
+		/* The view definition can be replaced, so check it is a UNION ALL of two subqueries */
+		SetOperationStmt *setop = (SetOperationStmt *) rte->subquery->setOperations;
+		if (!setop || !IsA(setop, SetOperationStmt) || setop->op != SETOP_UNION || !setop->all)
+		{
+			continue;
+		}
+
 		RangeTblEntry *mat_rte = linitial_node(RangeTblEntry, rte->subquery->rtable);
 		RangeTblEntry *rt_rte = lsecond_node(RangeTblEntry, rte->subquery->rtable);
+
+		if (mat_rte->rtekind != RTE_SUBQUERY || mat_rte->subquery == NULL ||
+			rt_rte->rtekind != RTE_SUBQUERY || rt_rte->subquery == NULL || time_col < 1 ||
+			time_col > list_length(mat_rte->subquery->targetList) ||
+			time_col > list_length(rt_rte->subquery->targetList))
+		{
+			continue;
+		}
 
 		TargetEntry *mat_tle = list_nth(mat_rte->subquery->targetList, time_col - 1);
 		TargetEntry *rt_tle = list_nth(rt_rte->subquery->targetList, time_col - 1);
@@ -460,11 +475,39 @@ cagg_sort_pushdown(Query *parse, int *cursor_opts)
 			continue;
 		}
 
+		SortGroupClause *cagg_group =
+			get_sortgroupref_clause_noerr(rt_tle->ressortgroupref, rt_rte->subquery->groupClause);
+
+		/* The sort operator must apply to the time column of both subqueries */
+		Oid time_type = exprType((Node *) tle->expr);
+		if (!cagg_group || mat_rte->subquery->groupClause || mat_rte->subquery->distinctClause ||
+			mat_rte->subquery->windowClause || exprType((Node *) mat_tle->expr) != time_type ||
+			exprType((Node *) rt_tle->expr) != time_type || mat_rte->subquery->limitCount ||
+			mat_rte->subquery->limitOffset || rt_rte->subquery->limitCount ||
+			rt_rte->subquery->limitOffset)
+		{
+			continue;
+		}
+
+		/* The sort ref assigned to the time column must not be used by another column */
+		bool ref_conflict = false;
+		ListCell *lc_tle;
+		foreach (lc_tle, mat_rte->subquery->targetList)
+		{
+			TargetEntry *other = lfirst_node(TargetEntry, lc_tle);
+			if (other != mat_tle && other->ressortgroupref == rt_tle->ressortgroupref)
+			{
+				ref_conflict = true;
+			}
+		}
+		if (ref_conflict)
+		{
+			continue;
+		}
+
 		mat_rte->subquery->sortClause = list_copy(parse->sortClause);
 		rt_rte->subquery->sortClause = list_copy(parse->sortClause);
 
-		SortGroupClause *cagg_group =
-			get_sortgroupref_clause(rt_tle->ressortgroupref, rt_rte->subquery->groupClause);
 		cagg_group->sortop = sort->sortop;
 		cagg_group->nulls_first = sort->nulls_first;
 #if PG18_GE

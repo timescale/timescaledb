@@ -614,3 +614,142 @@ FROM show_chunks('uncompressed_index') c;
 DROP TABLE uncompressed_index;
 
 
+-- expression and partial indexes on the compressed chunk are maintained
+CREATE TABLE compressed_expr_index (time timestamptz not null, device int, value float);
+SELECT create_hypertable('compressed_expr_index', 'time');
+ALTER TABLE compressed_expr_index SET (timescaledb.compress, timescaledb.compress_segmentby = 'device');
+INSERT INTO compressed_expr_index SELECT '2024-01-01', d, d FROM generate_series(1, 4) d;
+SELECT compress_chunk(c) FROM show_chunks('compressed_expr_index') c;
+SELECT compressed_chunk_schema || '.' || compressed_chunk_name AS "COMPRESSED_CHUNK"
+FROM compressed_chunk_info_view WHERE hypertable_name = 'compressed_expr_index' \gset
+CREATE INDEX compressed_expr_index_expr ON :COMPRESSED_CHUNK ((device * 10));
+CREATE INDEX compressed_expr_index_partial ON :COMPRESSED_CHUNK (device) WHERE device > 4;
+INSERT INTO compressed_expr_index SELECT '2024-01-01 01:00', d, d FROM generate_series(1, 6) d;
+SELECT compress_chunk(c) FROM show_chunks('compressed_expr_index') c;
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+SELECT device FROM :COMPRESSED_CHUNK WHERE device * 10 = 50;
+SELECT device FROM :COMPRESSED_CHUNK WHERE device > 4 ORDER BY device;
+RESET enable_seqscan;
+RESET enable_bitmapscan;
+SELECT count(*) FROM compressed_expr_index;
+
+-- exclusion constraints on the compressed chunk raise an error
+ALTER TABLE :COMPRESSED_CHUNK ADD CONSTRAINT compressed_expr_index_excl EXCLUDE USING btree (device WITH =) WHERE (device > 6);
+INSERT INTO compressed_expr_index VALUES ('2024-01-01 02:00', 7, 7);
+\set ON_ERROR_STOP 0
+SELECT compress_chunk(c) FROM show_chunks('compressed_expr_index') c;
+\set ON_ERROR_STOP 1
+DROP TABLE compressed_expr_index;
+
+-- recompression and compaction only use a compressed chunk index with the expected layout
+CREATE SCHEMA swapped_chunks AUTHORIZATION :ROLE_DEFAULT_PERM_USER;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE swapped_index (time timestamptz NOT NULL, name text, dev int, value float)
+WITH (tsdb.hypertable, tsdb.associated_schema = 'swapped_chunks', tsdb.segmentby = 'name, dev', tsdb.orderby = 'time');
+INSERT INTO swapped_index
+SELECT '2024-01-01'::timestamptz + (i || ' s')::interval, 'a', 1, i FROM generate_series(1, 2000) i;
+SELECT count(compress_chunk(c)) FROM show_chunks('swapped_index') c;
+SELECT c AS "CHUNK", cs.compress_relid::regclass AS "COMPRESSED_CHUNK"
+FROM show_chunks('swapped_index') c
+JOIN _timescaledb_catalog.compression_settings cs ON cs.relid = c \gset
+SELECT indexrelid::regclass AS "DEFAULT_INDEX", pg_get_indexdef(indexrelid) AS "DEFAULT_INDEXDEF"
+FROM pg_index WHERE indrelid = :'COMPRESSED_CHUNK'::regclass \gset
+SELECT replace(:'DEFAULT_INDEXDEF', '(name, dev, ', '(dev, name, ') AS "SWAPPED_INDEXDEF" \gset
+DROP INDEX :DEFAULT_INDEX;
+:SWAPPED_INDEXDEF;
+SELECT pg_get_indexdef(indexrelid) LIKE '%(dev, name, %' AS swapped
+FROM pg_index WHERE indrelid = :'COMPRESSED_CHUNK'::regclass;
+SELECT _timescaledb_functions.get_compressed_chunk_index_for_recompression(:'CHUNK');
+SET timescaledb.enable_direct_compress_insert = true;
+SET timescaledb.enable_direct_compress_insert_client_sorted = false;
+INSERT INTO swapped_index
+SELECT '2024-01-01'::timestamptz + (i || ' s')::interval + '1 ms'::interval, 'a', 1, -i FROM generate_series(1, 2000) i;
+RESET timescaledb.enable_direct_compress_insert;
+RESET timescaledb.enable_direct_compress_insert_client_sorted;
+SELECT _timescaledb_functions.chunk_status_text(:'CHUNK'::regclass);
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.compact_chunk(:'CHUNK');
+\set ON_ERROR_STOP 1
+INSERT INTO swapped_index VALUES ('2024-01-01 00:30', 'b', 2, 0);
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.recompress_chunk_segmentwise(:'CHUNK');
+\set ON_ERROR_STOP 1
+SELECT count(compress_chunk(c)) FROM show_chunks('swapped_index') c;
+SELECT count(*), sum(value) FROM swapped_index;
+-- an index with the default layout is used again
+SELECT cs.compress_relid::regclass AS "COMPRESSED_CHUNK"
+FROM _timescaledb_catalog.compression_settings cs WHERE cs.relid = :'CHUNK'::regclass \gset
+SELECT indexrelid::regclass AS "DEFAULT_INDEX", pg_get_indexdef(indexrelid) AS "DEFAULT_INDEXDEF"
+FROM pg_index WHERE indrelid = :'COMPRESSED_CHUNK'::regclass \gset
+DROP INDEX :DEFAULT_INDEX;
+:DEFAULT_INDEXDEF;
+SELECT _timescaledb_functions.get_compressed_chunk_index_for_recompression(:'CHUNK') = :'DEFAULT_INDEX'::regclass;
+DROP TABLE swapped_index;
+\c :TEST_DBNAME :ROLE_SUPERUSER
+DROP SCHEMA swapped_chunks;
+
+-- recompression finds the default compressed chunk index for a name segmentby column
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE name_segmentby (time int NOT NULL, dev name, value int)
+WITH (tsdb.hypertable, tsdb.partition_column = 'time', tsdb.chunk_interval = 100000, tsdb.segmentby = 'dev', tsdb.orderby = 'time');
+INSERT INTO name_segmentby SELECT i, 'd' || (i % 3), i FROM generate_series(1, 1000) i;
+SELECT count(compress_chunk(c)) FROM show_chunks('name_segmentby') c;
+SELECT c AS "CHUNK" FROM show_chunks('name_segmentby') c \gset
+SELECT _timescaledb_functions.get_compressed_chunk_index_for_recompression(:'CHUNK') IS NOT NULL AS index_found;
+INSERT INTO name_segmentby VALUES (5, 'd1', 5);
+SELECT _timescaledb_functions.recompress_chunk_segmentwise(:'CHUNK') = :'CHUNK'::regclass;
+SELECT _timescaledb_functions.chunk_status_text(:'CHUNK'::regclass);
+INSERT INTO name_segmentby VALUES (6, 'd2', 6);
+SELECT count(compress_chunk(c)) FROM show_chunks('name_segmentby') c;
+SELECT _timescaledb_functions.chunk_status_text(:'CHUNK'::regclass);
+SELECT count(*), sum(value) FROM name_segmentby;
+DROP TABLE name_segmentby;
+
+-- recompression finds the default compressed chunk index for a name orderby column
+CREATE TABLE name_orderby (time int NOT NULL, dev int, n name)
+WITH (tsdb.hypertable, tsdb.partition_column = 'time', tsdb.chunk_interval = 100000, tsdb.segmentby = 'dev', tsdb.orderby = 'n');
+INSERT INTO name_orderby SELECT i, i % 3, 'n' || i FROM generate_series(1, 1000) i;
+SELECT count(compress_chunk(c)) FROM show_chunks('name_orderby') c;
+SELECT c AS "CHUNK" FROM show_chunks('name_orderby') c \gset
+SELECT _timescaledb_functions.get_compressed_chunk_index_for_recompression(:'CHUNK') IS NOT NULL AS index_found;
+INSERT INTO name_orderby VALUES (5, 1, 'n5');
+SELECT _timescaledb_functions.recompress_chunk_segmentwise(:'CHUNK') = :'CHUNK'::regclass;
+SET timescaledb.enable_direct_compress_insert = true;
+SET timescaledb.enable_direct_compress_insert_client_sorted = false;
+INSERT INTO name_orderby SELECT i, i % 3, 'm' || i FROM generate_series(1, 1000) i;
+RESET timescaledb.enable_direct_compress_insert;
+RESET timescaledb.enable_direct_compress_insert_client_sorted;
+SELECT _timescaledb_functions.compact_chunk(:'CHUNK') = :'CHUNK'::regclass;
+SELECT count(*), count(DISTINCT n) FROM name_orderby;
+DROP TABLE name_orderby;
+
+-- an ASC index does not replace the default index of a DESC orderby column
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE SCHEMA desc_chunks AUTHORIZATION :ROLE_DEFAULT_PERM_USER;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE desc_orderby (time int NOT NULL, dev int, value int)
+WITH (tsdb.hypertable, tsdb.partition_column = 'time', tsdb.chunk_interval = 100000, tsdb.associated_schema = 'desc_chunks', tsdb.segmentby = 'dev', tsdb.orderby = 'time DESC');
+INSERT INTO desc_orderby SELECT i, i % 2, i FROM generate_series(1, 5000) i;
+SELECT count(compress_chunk(c)) FROM show_chunks('desc_orderby') c;
+SELECT c AS "CHUNK", cs.compress_relid::regclass AS "COMPRESSED_CHUNK"
+FROM show_chunks('desc_orderby') c
+JOIN _timescaledb_catalog.compression_settings cs ON cs.relid = c \gset
+SELECT indexrelid::regclass AS "DEFAULT_INDEX", pg_get_indexdef(indexrelid) AS "DEFAULT_INDEXDEF"
+FROM pg_index WHERE indrelid = :'COMPRESSED_CHUNK'::regclass \gset
+SELECT replace(:'DEFAULT_INDEXDEF', ' DESC', '') AS "ASC_INDEXDEF" \gset
+DROP INDEX :DEFAULT_INDEX;
+:ASC_INDEXDEF;
+SELECT pg_get_indexdef(indexrelid) NOT LIKE '%DESC%' AS asc_index
+FROM pg_index WHERE indrelid = :'COMPRESSED_CHUNK'::regclass;
+SELECT _timescaledb_functions.get_compressed_chunk_index_for_recompression(:'CHUNK') IS NULL AS index_rejected;
+INSERT INTO desc_orderby SELECT i, i % 2, -i FROM generate_series(10, 4990, 7) i;
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.recompress_chunk_segmentwise(:'CHUNK');
+\set ON_ERROR_STOP 1
+SELECT count(compress_chunk(c)) FROM show_chunks('desc_orderby') c;
+SELECT _timescaledb_functions.chunk_status_text(:'CHUNK'::regclass);
+SELECT count(*), sum(value) FROM desc_orderby;
+DROP TABLE desc_orderby;
+\c :TEST_DBNAME :ROLE_SUPERUSER
+DROP SCHEMA desc_chunks;

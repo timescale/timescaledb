@@ -264,7 +264,13 @@ ts_hypercubes_collide(const Hypercube *cube1, const Hypercube *cube2)
 {
 	int i;
 
-	Assert(cube1->num_slices == cube2->num_slices);
+	if (cube1->num_slices != cube2->num_slices)
+	{
+		elog(ERROR,
+			 "cannot compare hypercubes with %d and %d slices",
+			 cube1->num_slices,
+			 cube2->num_slices);
+	}
 
 	for (i = 0; i < cube1->num_slices; i++)
 	{

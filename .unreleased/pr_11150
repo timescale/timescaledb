@@ -1,1 +1,0 @@
-Fixes: #11150 Fix telemetry failing with "certificate verify failed" on Windows

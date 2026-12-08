@@ -1,0 +1,1 @@
+Fixes: #11322 Lock the table before checking ALTER TABLE and RENAME COLUMN on chunks

@@ -227,6 +227,11 @@ ts_jsonb_get_str_field(const Jsonb *jsonb, const char *key)
 	LOCAL_FCINFO(fcinfo, 2);
 	Datum result;
 
+	if (jsonb == NULL)
+	{
+		return NULL;
+	}
+
 	InitFunctionCallInfoData(*fcinfo, NULL, 2, InvalidOid, NULL, NULL);
 
 	FC_SET_ARG(fcinfo, 0, PointerGetDatum(jsonb));
@@ -311,27 +316,6 @@ ts_jsonb_get_interval_field(const Jsonb *json, const char *key)
 		DirectFunctionCall3(interval_in, CStringGetDatum(interval_str), InvalidOid, -1);
 
 	return DatumGetIntervalP(interval_datum);
-}
-
-bool
-ts_jsonb_equal(const Jsonb *left, const Jsonb *right)
-{
-	/* Quick exit if both are NULL or point to same thing. */
-	if (left == right)
-	{
-		return true;
-	}
-
-	if (left == NULL || right == NULL)
-	{
-		return false;
-	}
-
-	Assert(left != NULL && right != NULL);
-
-	Datum result = DirectFunctionCall2(jsonb_eq, PointerGetDatum(left), PointerGetDatum(right));
-
-	return DatumGetBool(result);
 }
 
 /*

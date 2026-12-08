@@ -53,12 +53,17 @@ m_advisory = {
 
 # Ignored tests that are known to be flaky or have known issues.
 default_ignored_tests = {
+    "telemetry",
+    "net",
+}
+
+# Background worker tests depend on worker timing, so they stay off the slow
+# valgrind and macOS runs.
+bgw_tests = {
     "bgw_db_scheduler",
     "bgw_db_scheduler_fixed",
     "bgw_job_stat_history",
     "bgw_launcher",
-    "telemetry",
-    "net",
 }
 
 # Some tests are ignored on PG earlier than 17 due to broken MergeAppend cost model there.
@@ -73,6 +78,8 @@ flaky_exclude_tests = {
     # easily interferes with other tests.
     "bgw_scheduler_restart",
 }
+
+valgrind_exclude_tests = flaky_exclude_tests | default_ignored_tests | bgw_tests
 
 
 # helper functions to generate matrix entries
@@ -154,11 +161,11 @@ def build_apache_config(overrides):
 
 
 def macos_config(overrides):
-    macos_ignored_tests = {
-        "bgw_launcher",
+    macos_ignored_tests = bgw_tests | {
         "pg_dump",
         "compression_bgw",
         "compressed_collation",
+        "collation_icu_bugs",
         "compressed_collation_icu",
         "hash_collation_icu",
     }
@@ -354,7 +361,7 @@ elif len(sys.argv) > 2:
         )
         sys.exit(1)
     tests = set()
-    test_count = 1
+    test_count = 0
     for f in output.decode().split("\n"):
         print(f)
         if not f:
@@ -399,6 +406,29 @@ elif len(sys.argv) > 2:
                         "name": "Flaky Check Debug",
                         "pg": PG18_LATEST,
                         "pginstallcheck": False,
+                    }
+                )
+            )
+
+        valgrind_tests = [t for t in tests if t not in valgrind_exclude_tests]
+        if valgrind_tests:
+            random.shuffle(valgrind_tests)
+            m_advisory["include"].append(
+                build_debug_config(
+                    {
+                        "coverage": False,
+                        "installcheck_args": f'TESTS="{" ".join(valgrind_tests)}"',
+                        "name": "Valgrind Changed Tests Debug",
+                        "pg": PG18_LATEST,
+                        "pginstallcheck": False,
+                        "valgrind": True,
+                        "extra_packages": "clang llvm llvm-dev valgrind",
+                        "tsdb_build_args": "-DWARNINGS_AS_ERRORS=ON -DTEST_TIMEOUT=600",
+                        "pg_extra_args": (
+                            "--enable-debug --enable-cassert "
+                            "--with-llvm LLVM_CONFIG=llvm-config "
+                            'CFLAGS="-gdwarf-4 -Og -DUSE_VALGRIND"'
+                        ),
                     }
                 )
             )

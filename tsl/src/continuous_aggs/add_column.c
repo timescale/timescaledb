@@ -127,7 +127,7 @@ add_columns_to_mat_hypertable(Oid mat_ht_oid, AlterTableStmt *stmt)
 		stripped_defs = lappend(stripped_defs, dst_def);
 	}
 
-	AlterTableInternal(mat_ht_oid, cmds, true /* recurse */);
+	ts_alter_table_with_event_trigger(mat_ht_oid, NULL, cmds, true /* recurse */);
 	CommandCounterIncrement();
 
 	Hypertable *mat_ht = ts_hypertable_get_by_id(ts_hypertable_relid_to_id(mat_ht_oid));
@@ -216,7 +216,7 @@ rebuild_cagg_view(NameData schema, NameData name, List *new_targets)
 
 	if (atcmds != NIL)
 	{
-		AlterTableInternal(view_oid, atcmds, true);
+		ts_alter_table_with_event_trigger(view_oid, NULL, atcmds, true);
 		CommandCounterIncrement();
 	}
 	StoreViewQuery(view_oid, query, true);
