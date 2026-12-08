@@ -100,7 +100,8 @@ SELECT
   NULL::name AS integer_now_func,
   NULL::smallint AS num_partitions;
 
-CREATE OR REPLACE VIEW timescaledb_information.compression_settings AS
+CREATE OR REPLACE VIEW timescaledb_information.compression_settings
+WITH (security_barrier = true) AS
 SELECT
   NULL::name AS hypertable_schema,
   NULL::name AS hypertable_name,
@@ -145,7 +146,8 @@ BEGIN
 END
 $$;
 
-CREATE OR REPLACE VIEW timescaledb_information.hypertable_compression_settings AS
+CREATE OR REPLACE VIEW timescaledb_information.hypertable_compression_settings
+WITH (security_barrier = true) AS
 SELECT
   NULL::regclass AS hypertable,
   NULL::text AS segmentby,
@@ -153,7 +155,8 @@ SELECT
   NULL::text AS compress_interval_length,
   NULL::jsonb AS index;
 
-CREATE OR REPLACE VIEW timescaledb_information.chunk_compression_settings AS
+CREATE OR REPLACE VIEW timescaledb_information.chunk_compression_settings
+WITH (security_barrier = true) AS
 SELECT
   NULL::regclass AS hypertable,
   NULL::regclass AS chunk,
@@ -161,7 +164,8 @@ SELECT
   NULL::text AS orderby,
   NULL::jsonb AS index;
 
-CREATE OR REPLACE VIEW timescaledb_information.hypertable_columnstore_settings AS
+CREATE OR REPLACE VIEW timescaledb_information.hypertable_columnstore_settings
+WITH (security_barrier = true) AS
 SELECT
   NULL::regclass AS hypertable,
   NULL::text AS segmentby,
@@ -169,7 +173,8 @@ SELECT
   NULL::text AS compress_interval_length,
   NULL::jsonb AS index;
 
-CREATE OR REPLACE VIEW timescaledb_information.chunk_columnstore_settings AS
+CREATE OR REPLACE VIEW timescaledb_information.chunk_columnstore_settings
+WITH (security_barrier = true) AS
 SELECT
   NULL::regclass AS hypertable,
   NULL::regclass AS chunk,
