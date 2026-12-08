@@ -1,0 +1,1 @@
+Fixes: #11235 Fix crash when sorting by a time column plus a NULL interval

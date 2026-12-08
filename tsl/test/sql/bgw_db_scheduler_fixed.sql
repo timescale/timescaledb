@@ -868,3 +868,19 @@ WHERE job_id = :jobid_fixed_2;
 SELECT * FROM _timescaledb_internal.bgw_job_stat WHERE job_id = :jobid_fixed_2;
 -- next start is now updated
 SELECT alter_job(:jobid_fixed_2, fixed_schedule => false);
+
+-- scheduler keeps running for jobs whose intervals cannot be added to a timestamp
+\c :TEST_DBNAME :ROLE_SUPERUSER
+TRUNCATE bgw_log;
+TRUNCATE _timescaledb_internal.bgw_job_stat;
+SELECT ts_bgw_params_reset_time();
+DELETE FROM _timescaledb_catalog.bgw_job;
+ALTER SEQUENCE _timescaledb_catalog.bgw_job_id_seq RESTART;
+SELECT insert_job('zero_interval', 'bgw_test_job_1', INTERVAL '0', INTERVAL '100s', INTERVAL '1s') AS zero_job \gset
+SELECT insert_job('huge_runtime', 'bgw_test_job_1', INTERVAL '1s', INTERVAL '300000 years', INTERVAL '1s', fixed_schedule => false) AS huge_job \gset
+SELECT insert_job('cancelling_runtime', 'bgw_test_job_1', INTERVAL '1s', INTERVAL '3560000 months' + make_interval(secs => -9.2e12), INTERVAL '1s', fixed_schedule => false) AS cancelling_job \gset
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+SELECT ts_bgw_db_scheduler_test_run_and_wait_for_scheduler_finish(25);
+SELECT job_id, next_start, last_run_success, total_runs, total_successes, total_failures, total_crashes
+FROM _timescaledb_internal.bgw_job_stat ORDER BY job_id;
+SELECT application_name, msg FROM sorted_bgw_log WHERE msg NOT LIKE '[TESTING]%';

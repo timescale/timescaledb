@@ -208,7 +208,15 @@ dimension_restrict_info_open_add(DimensionRestrictInfoOpen *dri, StrategyNumber 
 		return false;
 	}
 
-	Assert(dimvalues->num_values == 1 || !dimvalues->use_or);
+	/*
+	 * We can end up with zero values in cases like "time = any(array[])",
+	 * Postgres doesn't optimize out the empty array. time = any(array[]) is a
+	 * constant false, and "= all(array[])" is constant true. It's awkward to
+	 * do anything smart for these clauses from this place, so don't add them to
+	 * hypertable restriction info and let the standard Postgres machinery
+	 * handle them.
+	 */
+	Assert(dimvalues->num_values <= 1 || !dimvalues->use_or);
 
 	for (int i = 0; i < dimvalues->num_values; i++)
 	{
@@ -235,10 +243,17 @@ dimension_restrict_info_open_add(DimensionRestrictInfoOpen *dri, StrategyNumber 
 				}
 				break;
 			case BTEqualStrategyNumber:
-				dri->lower_bound = value;
-				dri->upper_bound = value;
-				dri->lower_strategy = BTGreaterEqualStrategyNumber;
-				dri->upper_strategy = BTLessEqualStrategyNumber;
+				/* Intersect with the existing bounds, never widen them */
+				if (dri->lower_strategy == InvalidStrategy || value > dri->lower_bound)
+				{
+					dri->lower_strategy = BTGreaterEqualStrategyNumber;
+					dri->lower_bound = value;
+				}
+				if (dri->upper_strategy == InvalidStrategy || value < dri->upper_bound)
+				{
+					dri->upper_strategy = BTLessEqualStrategyNumber;
+					dri->upper_bound = value;
+				}
 				restriction_added = true;
 				break;
 			default:
@@ -450,6 +465,11 @@ hypertable_restrict_info_add_expr(HypertableRestrictInfo *hri, PlannerInfo *root
 	bool is_array = OidIsValid(const_element_type);
 	if (is_array)
 	{
+		/* ALL over an array with NULL is never true, so NULLs cannot be skipped */
+		if (!use_or && array_contains_nulls(DatumGetArrayTypeP(c->constvalue)))
+		{
+			return false;
+		}
 		consttype = const_element_type;
 	}
 
@@ -564,6 +584,15 @@ hypertable_restrict_info_add_expr(HypertableRestrictInfo *hri, PlannerInfo *root
 		proven_true_by_hri = dimension_restrict_info_open_add((DimensionRestrictInfoOpen *) dri,
 															  strategy,
 															  dimvalues);
+
+		/*
+		 * A bound on the partitioning function result does not imply the clause.
+		 * Neither does a bound on a UUID, which keeps only its millisecond time.
+		 */
+		if (dri->dimension->partitioning != NULL || IS_UUID_TYPE(columntype))
+		{
+			proven_true_by_hri = false;
+		}
 	}
 
 	if (proven_true_by_hri)

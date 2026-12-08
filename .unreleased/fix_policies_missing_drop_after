@@ -1,0 +1,1 @@
+Fixes: #11241 Fix crash in add_policies and alter_policies when the hypertable retention job has no drop_after

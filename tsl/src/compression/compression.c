@@ -16,6 +16,9 @@
 #include <catalog/heap.h>
 #include <catalog/indexing.h>
 #include <catalog/pg_am.h>
+#include <catalog/pg_index.h>
+#include <catalog/pg_opclass.h>
+#include <commands/trigger.h>
 #include <common/base64.h>
 #include <funcapi.h>
 #include <libpq/pqformat.h>
@@ -196,18 +199,35 @@ get_compressed_data_header(Datum data)
 	return header;
 }
 
+/* Check for open scans and pending trigger events in this session */
+static bool
+relation_in_use(Relation rel, int expected_refcnt)
+{
+	return rel->rd_refcnt != expected_refcnt || AfterTriggerPendingOnRel(RelationGetRelid(rel));
+}
+
 /* Truncate the relation WITHOUT applying triggers. This is the
  * main difference with ExecuteTruncate. Triggers aren't applied
  * because the data remains, just in compressed form. Also don't
  * restart sequences. Use the transactional branch through ExecuteTruncate.
  */
 static void
-truncate_relation(Oid table_oid)
+truncate_relation(Oid table_oid, int other_refcnt)
 {
 	/* Take an access exclusive lock now. Note that this may very well
 	 *  be a lock upgrade. */
 	Relation rel = table_open(table_oid, AccessExclusiveLock);
 	Oid toast_relid;
+
+	/* Reject uses that would keep pointing into the replaced storage */
+	if (relation_in_use(rel, 1 + other_refcnt))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_IN_USE),
+				 errmsg("cannot compress chunk \"%s\" because it is being used by active queries "
+						"in this session",
+						RelationGetRelationName(rel))));
+	}
 
 	CheckTableForSerializableConflictIn(rel);
 
@@ -298,7 +318,7 @@ calculate_reltuples_to_report(float4 reltuples)
 }
 
 CompressionStats
-compress_chunk(Oid in_table, Oid out_table, int insert_options)
+compress_chunk(Oid in_table, Oid out_table, int insert_options, int caller_refcnt)
 {
 	int n_keys;
 	ListCell *lc;
@@ -570,16 +590,23 @@ compress_chunk(Oid in_table, Oid out_table, int insert_options)
 		{
 			case COMPRESS_TRUNCATE_ONLY:
 				DEBUG_WAITPOINT("compression_done_before_truncate_uncompressed");
-				truncate_relation(in_table);
+				truncate_relation(in_table, 1 + caller_refcnt);
 				DEBUG_WAITPOINT("compression_done_after_truncate_uncompressed");
 				break;
 			case COMPRESS_TRUNCATE_OR_DELETE:
 				DEBUG_WAITPOINT("compression_done_before_truncate_or_delete_uncompressed");
+				/* Delete instead of truncate if this session still uses the chunk */
+				if (relation_in_use(in_rel, 1 + caller_refcnt))
+				{
+					delete_relation_rows(in_table);
+					DEBUG_WAITPOINT("compression_done_after_truncate_or_delete_uncompressed");
+					break;
+				}
 				while (true)
 				{
 					if (ConditionalLockRelation(in_rel, AccessExclusiveLock))
 					{
-						truncate_relation(in_table);
+						truncate_relation(in_table, 1 + caller_refcnt);
 						break;
 					}
 
@@ -773,51 +800,314 @@ compress_chunk_populate_sort_info_for_column(const CompressionSettings *settings
 	ReleaseSysCache(tp);
 }
 
+/* Return the type an index stores for a key column: the opclass key type, or the column type. */
+static Oid
+index_key_column_storage_type(Relation index_relation, int keyno, Oid column_typid)
+{
+	Oid opclass = get_index_column_opclass(RelationGetRelid(index_relation), keyno + 1);
+	HeapTuple tp = SearchSysCache1(CLAOID, ObjectIdGetDatum(opclass));
+	Oid keytype;
+
+	if (!HeapTupleIsValid(tp))
+	{
+		elog(ERROR, "cache lookup failed for opclass %u", opclass);
+	}
+	keytype = ((Form_pg_opclass) GETSTRUCT(tp))->opckeytype;
+	ReleaseSysCache(tp);
+
+	return OidIsValid(keytype) ? keytype : column_typid;
+}
+
+/* Check that an index key column is a plain column of the expected type and btree ordering. */
+static bool
+index_key_column_matches(Relation index_relation, int keyno, AttrNumber expected_attno,
+						 Oid expected_typid, Oid expected_collid, int16 expected_indoption)
+{
+	Oid indrelid = index_relation->rd_index->indrelid;
+
+	if (expected_attno == InvalidAttrNumber ||
+		index_relation->rd_index->indkey.values[keyno] != expected_attno)
+	{
+		return false;
+	}
+
+	if (get_atttype(indrelid, expected_attno) != expected_typid ||
+		index_relation->rd_indcollation[keyno] != expected_collid ||
+		index_relation->rd_indoption[keyno] != expected_indoption)
+	{
+		return false;
+	}
+
+	TypeCacheEntry *tce = lookup_type_cache(expected_typid, TYPECACHE_BTREE_OPFAMILY);
+	if (!OidIsValid(tce->btree_opf) || index_relation->rd_opfamily[keyno] != tce->btree_opf)
+	{
+		return false;
+	}
+
+	return TupleDescAttr(RelationGetDescr(index_relation), keyno)->atttypid ==
+		   index_key_column_storage_type(index_relation, keyno, expected_typid);
+}
+
+/* Check that index key columns keyno and keyno + 1 are the given column pair in either order. */
+static bool
+index_key_pair_matches(Relation index_relation, int keyno, AttrNumber attno1, AttrNumber attno2,
+					   Oid expected_typid, Oid expected_collid, int16 expected_indoption)
+{
+	return (index_key_column_matches(index_relation,
+									 keyno,
+									 attno1,
+									 expected_typid,
+									 expected_collid,
+									 expected_indoption) &&
+			index_key_column_matches(index_relation,
+									 keyno + 1,
+									 attno2,
+									 expected_typid,
+									 expected_collid,
+									 expected_indoption)) ||
+		   (index_key_column_matches(index_relation,
+									 keyno,
+									 attno2,
+									 expected_typid,
+									 expected_collid,
+									 expected_indoption) &&
+			index_key_column_matches(index_relation,
+									 keyno + 1,
+									 attno1,
+									 expected_typid,
+									 expected_collid,
+									 expected_indoption));
+}
+
 /*
- * Find segment by index on compressed chunk needed when doing index scans
- * over compressed data
+ * Check that the index has the layout of the default compressed chunk index:
+ * a valid, plain btree index on the segmentby columns followed by a metadata
+ * pair for each orderby column.
+ */
+static bool
+compressed_chunk_index_matches(Relation index_relation, IndexInfo *index_info,
+							   const CompressionSettings *settings)
+{
+	Form_pg_index index = index_relation->rd_index;
+	Oid compressed_relid = index->indrelid;
+	int num_segmentby_columns = ts_array_length(settings->fd.segmentby);
+	int num_orderby_columns = ts_array_length(settings->fd.orderby);
+
+	if (index_relation->rd_rel->relam != BTREE_AM_OID || !index->indisvalid || !index->indisready ||
+		!index->indislive || index_info->ii_Expressions != NIL || index_info->ii_Predicate != NIL ||
+		index_info->ii_NumIndexKeyAttrs != num_segmentby_columns + (num_orderby_columns * 2))
+	{
+		return false;
+	}
+
+	for (int i = 0; i < num_segmentby_columns; i++)
+	{
+		const char *attname = ts_array_get_element_text(settings->fd.segmentby, i + 1);
+		AttrNumber attno = get_attnum(compressed_relid, attname);
+		Oid typid;
+		int32 typmod;
+		Oid collid;
+
+		get_atttypetypmodcoll(settings->fd.relid,
+							  get_attnum(settings->fd.relid, attname),
+							  &typid,
+							  &typmod,
+							  &collid);
+		if (!index_key_column_matches(index_relation, i, attno, typid, collid, 0))
+		{
+			return false;
+		}
+	}
+
+	for (int i = 0; i < num_orderby_columns; i++)
+	{
+		int keyno = num_segmentby_columns + i * 2;
+		const char *attname = ts_array_get_element_text(settings->fd.orderby, i + 1);
+		const char *attnames[1] = { attname };
+		Oid typid;
+		int32 typmod;
+		Oid collid;
+		int16 indoption = 0;
+
+		get_atttypetypmodcoll(settings->fd.relid,
+							  get_attnum(settings->fd.relid, attname),
+							  &typid,
+							  &typmod,
+							  &collid);
+		if (ts_array_get_element_bool(settings->fd.orderby_desc, i + 1))
+		{
+			indoption |= INDOPTION_DESC;
+		}
+		if (ts_array_get_element_bool(settings->fd.orderby_nullsfirst, i + 1))
+		{
+			indoption |= INDOPTION_NULLS_FIRST;
+		}
+
+		AttrNumber min_attno = get_attnum(compressed_relid, column_segment_min_name(i + 1));
+		AttrNumber max_attno = get_attnum(compressed_relid, column_segment_max_name(i + 1));
+		AttrNumber first_attno =
+			get_attnum(compressed_relid, compressed_column_metadata_name_v2("first", attnames, 1));
+		AttrNumber last_attno =
+			get_attnum(compressed_relid, compressed_column_metadata_name_v2("last", attnames, 1));
+
+		/* Either the min/max or the first/last metadata pair, in either order. */
+		if (!index_key_pair_matches(index_relation,
+									keyno,
+									min_attno,
+									max_attno,
+									typid,
+									collid,
+									indoption) &&
+			!index_key_pair_matches(index_relation,
+									keyno,
+									first_attno,
+									last_attno,
+									typid,
+									collid,
+									indoption))
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/*
+ * Find the segmentby index on the compressed chunk needed when doing index
+ * scans over compressed data. Only an index with the exact layout of the
+ * default compressed chunk index qualifies.
  */
 Oid
 get_compressed_chunk_index(ResultRelInfo *resultRelInfo, const CompressionSettings *settings)
 {
-	int num_segmentby_columns = ts_array_length(settings->fd.segmentby);
-	int num_orderby_columns = ts_array_length(settings->fd.orderby);
-
 	for (int i = 0; i < resultRelInfo->ri_NumIndices; i++)
 	{
-		bool matches = true;
 		Relation index_relation = resultRelInfo->ri_IndexRelationDescs[i];
 		IndexInfo *index_info = resultRelInfo->ri_IndexRelationInfo[i];
 
-		/* The index must include all segment by columns and at least two metadata columns.
-		 * Default index we build includes all segmentby columns and metadata columns (min and max,
-		 * in that order) for all orderby columns.*/
-		if (index_info->ii_NumIndexKeyAttrs != num_segmentby_columns + (num_orderby_columns * 2))
+		if (compressed_chunk_index_matches(index_relation, index_info, settings))
 		{
-			continue;
+			return RelationGetRelid(index_relation);
 		}
-
-		for (int j = 0; j < num_segmentby_columns - 1; j++)
-		{
-			AttrNumber attno = index_relation->rd_index->indkey.values[j];
-			const char *attname = get_attname(index_relation->rd_index->indrelid, attno, false);
-
-			if (!ts_array_is_member(settings->fd.segmentby, attname))
-			{
-				matches = false;
-				break;
-			}
-		}
-
-		if (!matches)
-		{
-			continue;
-		}
-
-		return RelationGetRelid(index_relation);
 	}
 
 	return InvalidOid;
+}
+
+/* Check that the columnstore table has a column with the type the compressor writes. */
+static void
+check_compressed_column(const TupleDesc out_desc, AttrNumber attno, const char *name,
+						Oid expected_type)
+{
+	if (!AttributeNumberIsValid(attno) || attno > out_desc->natts ||
+		TupleDescAttr(out_desc, AttrNumberGetAttrOffset(attno))->attisdropped)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_COLUMN),
+				 errmsg("missing column \"%s\" in columnstore table", name)));
+	}
+
+	Form_pg_attribute attr = TupleDescAttr(out_desc, AttrNumberGetAttrOffset(attno));
+	if (attr->atttypid != expected_type)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("column \"%s\" of columnstore table has type %s but %s was expected",
+						NameStr(attr->attname),
+						format_type_be(attr->atttypid),
+						format_type_be(expected_type))));
+	}
+}
+
+/* Check the type of a columnstore table column if it exists. */
+static void
+check_compressed_column_if_present(const TupleDesc desc, Oid relid, const char *name,
+								   Oid expected_type)
+{
+	AttrNumber attno = get_attnum(relid, name);
+
+	if (AttributeNumberIsValid(attno))
+	{
+		check_compressed_column(desc, attno, name, expected_type);
+	}
+}
+
+/* Check the types of the columnstore table columns that DML reads before decompression. */
+void
+validate_compressed_chunk_columns(const CompressionSettings *settings, Relation chunk_rel,
+								  Relation compressed_rel)
+{
+	TupleDesc chunk_desc = RelationGetDescr(chunk_rel);
+	TupleDesc compressed_desc = RelationGetDescr(compressed_rel);
+	Oid chunk_relid = RelationGetRelid(chunk_rel);
+	Oid compressed_relid = RelationGetRelid(compressed_rel);
+	Oid compressed_data_type = ts_custom_type_cache_get(CUSTOM_TYPE_COMPRESSED_DATA)->type_oid;
+	Oid bloom_type = ts_custom_type_cache_get(CUSTOM_TYPE_BLOOM1)->type_oid;
+	char bloom_name_prefix[NAMEDATALEN];
+
+	check_compressed_column(compressed_desc,
+							get_attnum(compressed_relid, COMPRESSION_COLUMN_METADATA_COUNT_NAME),
+							COMPRESSION_COLUMN_METADATA_COUNT_NAME,
+							INT4OID);
+
+	for (int i = 0; i < chunk_desc->natts; i++)
+	{
+		Form_pg_attribute attr = TupleDescAttr(chunk_desc, i);
+
+		if (attr->attisdropped)
+		{
+			continue;
+		}
+
+		if (ts_array_is_member(settings->fd.segmentby, NameStr(attr->attname)))
+		{
+			check_compressed_column_if_present(compressed_desc,
+											   compressed_relid,
+											   NameStr(attr->attname),
+											   attr->atttypid);
+			continue;
+		}
+
+		check_compressed_column_if_present(compressed_desc,
+										   compressed_relid,
+										   NameStr(attr->attname),
+										   compressed_data_type);
+
+		const char *meta_types[] = { "min", "max" };
+		for (size_t j = 0; j < lengthof(meta_types); j++)
+		{
+			AttrNumber meta_attno = compressed_column_metadata_attno(settings,
+																	 chunk_relid,
+																	 attr->attnum,
+																	 compressed_relid,
+																	 meta_types[j]);
+			if (AttributeNumberIsValid(meta_attno))
+			{
+				check_compressed_column(compressed_desc, meta_attno, meta_types[j], attr->atttypid);
+			}
+		}
+	}
+
+	/* single and composite bloom filter columns */
+	snprintf(bloom_name_prefix,
+			 sizeof(bloom_name_prefix),
+			 "%sv2_%s_",
+			 COMPRESSION_COLUMN_METADATA_PREFIX,
+			 bloom1_column_prefix);
+	for (int i = 0; i < compressed_desc->natts; i++)
+	{
+		Form_pg_attribute attr = TupleDescAttr(compressed_desc, i);
+
+		if (!attr->attisdropped &&
+			strncmp(NameStr(attr->attname), bloom_name_prefix, strlen(bloom_name_prefix)) == 0)
+		{
+			check_compressed_column(compressed_desc,
+									attr->attnum,
+									bloom1_column_prefix,
+									bloom_type);
+		}
+	}
 }
 
 static void
@@ -857,10 +1147,18 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 			foreach (name_cell, column_names)
 			{
 				const char *col_name = (const char *) lfirst(name_cell);
-				AttrNumber attnum = get_attnum(settings->fd.relid, col_name);
-				Ensure(AttributeNumberIsValid(attnum), "could not find column '%s'", col_name);
-				attnums[col_idx] = attnum;
-				type_oids[col_idx] = get_atttype(settings->fd.relid, attnum);
+				/* Look up in the input chunk, which can differ from settings->fd.relid */
+				Form_pg_attribute in_attr = NULL;
+				for (int i = 0; i < in_desc->natts && in_attr == NULL; i++)
+				{
+					if (strcmp(NameStr(TupleDescAttr(in_desc, i)->attname), col_name) == 0)
+					{
+						in_attr = TupleDescAttr(in_desc, i);
+					}
+				}
+				Ensure(in_attr != NULL, "could not find column '%s'", col_name);
+				attnums[col_idx] = in_attr->attnum;
+				type_oids[col_idx] = in_attr->atttypid;
 				col_idx++;
 			}
 
@@ -871,6 +1169,10 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 			{
 				continue;
 			}
+			check_compressed_column(out_desc,
+									bloom_attr_number,
+									bloom_col_name,
+									ts_custom_type_cache_get(CUSTOM_TYPE_BLOOM1)->type_oid);
 
 			int bloom_attr_offset = AttrNumberGetAttrOffset(bloom_attr_number);
 			metadata_builders = lappend(metadata_builders,
@@ -896,35 +1198,27 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 			PerColumn *column = &columns[AttrNumberGetAttrOffset(attr->attnum)];
 			AttrNumber compressed_colnum =
 				get_attnum(settings->fd.compress_relid, NameStr(attr->attname));
-			Form_pg_attribute compressed_column_attr =
-				TupleDescAttr(out_desc, AttrNumberGetAttrOffset(compressed_colnum));
-			map[AttrNumberGetAttrOffset(attr->attnum)] = AttrNumberGetAttrOffset(compressed_colnum);
-
 			bool is_segmentby = ts_array_is_member(settings->fd.segmentby, NameStr(attr->attname));
 			bool is_orderby = ts_array_is_member(settings->fd.orderby, NameStr(attr->attname));
 
+			check_compressed_column(out_desc,
+									compressed_colnum,
+									NameStr(attr->attname),
+									is_segmentby ? attr->atttypid : compressed_data_type_oid);
+			map[AttrNumberGetAttrOffset(attr->attnum)] = AttrNumberGetAttrOffset(compressed_colnum);
+
 			if (!is_segmentby)
 			{
-				if (compressed_column_attr->atttypid != compressed_data_type_oid)
-				{
-					ereport(ERROR,
-							(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-							 errmsg("expected column '%s' to be a compressed data type",
-									NameStr(attr->attname))));
-				}
-
 				AttrNumber segment_min_attr_number =
-					compressed_column_metadata_attno(settings,
-													 settings->fd.relid,
-													 attr->attnum,
-													 settings->fd.compress_relid,
-													 "min");
+					compressed_column_metadata_attno_by_name(settings,
+															 NameStr(attr->attname),
+															 settings->fd.compress_relid,
+															 "min");
 				AttrNumber segment_max_attr_number =
-					compressed_column_metadata_attno(settings,
-													 settings->fd.relid,
-													 attr->attnum,
-													 settings->fd.compress_relid,
-													 "max");
+					compressed_column_metadata_attno_by_name(settings,
+															 NameStr(attr->attname),
+															 settings->fd.compress_relid,
+															 "max");
 				int16 segment_min_attr_offset = segment_min_attr_number - 1;
 				int16 segment_max_attr_offset = segment_max_attr_number - 1;
 
@@ -937,6 +1231,14 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 						   "could not find the min metadata column");
 					Ensure(segment_max_attr_number != InvalidAttrNumber,
 						   "could not find the min metadata column");
+					check_compressed_column(out_desc,
+											segment_min_attr_number,
+											"min",
+											attr->atttypid);
+					check_compressed_column(out_desc,
+											segment_max_attr_number,
+											"max",
+											attr->atttypid);
 					metadata_builders =
 						lappend(metadata_builders,
 								batch_metadata_builder_minmax_create(attr->atttypid,
@@ -947,13 +1249,16 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 				}
 
 				const AttrNumber bloom_attr_number =
-					compressed_column_metadata_attno(settings,
-													 settings->fd.relid,
-													 attr->attnum,
-													 settings->fd.compress_relid,
-													 bloom1_column_prefix);
+					compressed_column_metadata_attno_by_name(settings,
+															 NameStr(attr->attname),
+															 settings->fd.compress_relid,
+															 bloom1_column_prefix);
 				if (AttributeNumberIsValid(bloom_attr_number))
 				{
+					check_compressed_column(out_desc,
+											bloom_attr_number,
+											bloom1_column_prefix,
+											ts_custom_type_cache_get(CUSTOM_TYPE_BLOOM1)->type_oid);
 					Oid type_oid = attr->atttypid;
 					AttrNumber attnum = attr->attnum;
 					const int bloom_attr_offset = AttrNumberGetAttrOffset(bloom_attr_number);
@@ -966,22 +1271,22 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 				}
 
 				const AttrNumber first_attr_number =
-					compressed_column_metadata_attno(settings,
-													 settings->fd.relid,
-													 attr->attnum,
-													 settings->fd.compress_relid,
-													 "first");
+					compressed_column_metadata_attno_by_name(settings,
+															 NameStr(attr->attname),
+															 settings->fd.compress_relid,
+															 "first");
 				const AttrNumber last_attr_number =
-					compressed_column_metadata_attno(settings,
-													 settings->fd.relid,
-													 attr->attnum,
-													 settings->fd.compress_relid,
-													 "last");
+					compressed_column_metadata_attno_by_name(settings,
+															 NameStr(attr->attname),
+															 settings->fd.compress_relid,
+															 "last");
 				bool has_firstlast_metadata = false;
 				if (AttributeNumberIsValid(first_attr_number) &&
 					AttributeNumberIsValid(last_attr_number))
 				{
 					has_firstlast_metadata = true;
+					check_compressed_column(out_desc, first_attr_number, "first", attr->atttypid);
+					check_compressed_column(out_desc, last_attr_number, "last", attr->atttypid);
 					const int16 first_attr_offset = AttrNumberGetAttrOffset(first_attr_number);
 					const int16 last_attr_offset = AttrNumberGetAttrOffset(last_attr_number);
 					metadata_builders =
@@ -1002,14 +1307,6 @@ build_column_map(const CompressionSettings *settings, const TupleDesc in_desc,
 			}
 			else
 			{
-				if (attr->atttypid != compressed_column_attr->atttypid)
-				{
-					ereport(ERROR,
-							(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-							 errmsg("expected segment by column \"%s\" to be same type as "
-									"uncompressed column",
-									NameStr(attr->attname))));
-				}
 				int16 index = ts_array_position(settings->fd.segmentby, NameStr(attr->attname));
 				*column = (PerColumn){
 					.segment_info = segment_info_new(attr),
@@ -1292,6 +1589,13 @@ tsl_compressor_init(Relation in_rel, BulkWriter **bulk_writer, bool sort, int so
 					bool created_compressed_chunk)
 {
 	CompressionSettings *settings = ts_compression_settings_get(in_rel->rd_id);
+	if (settings == NULL || !OidIsValid(settings->fd.compress_relid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("columnstore settings not found for chunk \"%s\"",
+						RelationGetRelationName(in_rel))));
+	}
 	Relation out_rel = table_open(settings->fd.compress_relid, RowExclusiveLock);
 	RowCompressor *compressor = palloc0(sizeof(RowCompressor));
 	row_compressor_init(compressor, settings, RelationGetDescr(in_rel), RelationGetDescr(out_rel));
@@ -1334,12 +1638,10 @@ row_compressor_init(RowCompressor *row_compressor, const CompressionSettings *se
 	AttrNumber count_metadata_column_num =
 		get_attnum(settings->fd.compress_relid, COMPRESSION_COLUMN_METADATA_COUNT_NAME);
 
-	if (count_metadata_column_num == InvalidAttrNumber)
-	{
-		elog(ERROR,
-			 "missing metadata column '%s' in columnstore table",
-			 COMPRESSION_COLUMN_METADATA_COUNT_NAME);
-	}
+	check_compressed_column(compressed_tupdesc,
+							count_metadata_column_num,
+							COMPRESSION_COLUMN_METADATA_COUNT_NAME,
+							INT4OID);
 
 	MemoryContext row_compressor_context = AllocSetContextCreate(CurrentMemoryContext,
 																 "row compressor context",
@@ -2086,7 +2388,10 @@ build_decompressor(const TupleDesc in_desc, const TupleDesc out_desc, Oid in_oid
 	AttrNumber count_meta_attnum = InvalidAttrNumber;
 	AttrMap *attrmap = build_decompress_attrmap(out_desc, in_desc, &count_meta_attnum);
 
-	Assert(AttributeNumberIsValid(count_meta_attnum));
+	check_compressed_column(in_desc,
+							count_meta_attnum,
+							COMPRESSION_COLUMN_METADATA_COUNT_NAME,
+							INT4OID);
 
 	/*
 	 * Use a value that is lower than the typical target batch size, so that we
@@ -2155,10 +2460,10 @@ row_decompressor_reset(RowDecompressor *decompressor)
 		CompressedColumnValues *column_values = &decompressor->column_values[i];
 		column_values->decompression_type = DT_Invalid;
 		column_values->arrow = NULL;
-		column_values->by_ref_storage = NULL;
+		column_values->by_ref_output_storage = NULL;
 		for (int j = 0; j < 4; j++)
 		{
-			column_values->buffers[j] = NULL;
+			column_values->storage.buffers[j] = NULL;
 		}
 	}
 	decompressor->batches_decompressed = 0;
@@ -2384,22 +2689,27 @@ init_column(RowDecompressor *decompressor, int input_column, bool use_bulk)
 		return;
 	}
 
-	/* because we filter out cases of existing bulk decompressed data
-	 * we can safely assume, that buffers[1] is only non-NULL when we
-	 * have an invalidated iterator and we need to re-initialize it.
+	/*
+	 * Detoast the compressed column if needed.
 	 *
-	 * this saves us from having to detoast the compressed data again
-	 * when we need to re-initialize the iterator. */
-	const CompressedDataHeader *header = column_values->buffers[1];
-	if (header == NULL)
+	 * If we have iterator columns, the iterator might need to be initialized
+	 * twice: first time when we're checking if the batch passes the filters for
+	 * decompression, and second time when we're actually decompressing it. We
+	 * want to avoid detoasting the compressed value twice in this case, so save
+	 * it in the decompressor as well.
+	 */
+	Datum compressed_datum = decompressor->compressed_datums[input_column];
+	if (VARATT_IS_EXTENDED(DatumGetPointer(compressed_datum)))
 	{
-		Datum compressed_datum = PointerGetDatum(
-			detoaster_detoast_attr_copy((struct varlena *) DatumGetPointer(
-											decompressor->compressed_datums[input_column]),
+		compressed_datum = PointerGetDatum(
+			detoaster_detoast_attr_copy((struct varlena *) DatumGetPointer(compressed_datum),
 										&decompressor->detoaster,
-										CurrentMemoryContext));
-		header = get_compressed_data_header(compressed_datum);
+										decompressor->per_compressed_row_ctx));
+		decompressor->compressed_datums[input_column] = compressed_datum;
+		Assert(!VARATT_IS_EXTENDED(DatumGetPointer(compressed_datum)));
 	}
+
+	const CompressedDataHeader *header = (const CompressedDataHeader *) compressed_datum;
 
 	/* Special compression block with the NULL compression algorithm, tells
 	 * that all values in the compressed block are NULLs. */
@@ -2420,12 +2730,9 @@ init_column(RowDecompressor *decompressor, int input_column, bool use_bulk)
 	if (decompress_all == NULL)
 	{
 		column_values->decompression_type = DT_Iterator;
-		column_values->buffers[0] =
+		column_values->storage.iterator =
 			definitions[header->compression_algorithm]
 				.iterator_init_forward(PointerGetDatum(header), column_info->decompressed_type);
-		/* the compressed data is kept in buffers[1] so we can re-initialize
-		 * the iterator if we need to decompress the column again in the same batch */
-		column_values->buffers[1] = header;
 		return;
 	}
 
@@ -2498,7 +2805,7 @@ row_decompressor_init_batch(RowDecompressor *decompressor, AttrNumber *attnos, i
 		if (column_values->decompression_type == DT_Iterator)
 		{
 			column_values->decompression_type = DT_Invalid;
-			column_values->buffers[0] = NULL;
+			column_values->storage.iterator = NULL;
 		}
 
 		/* Only initialize required columns if specified. */
@@ -2638,7 +2945,7 @@ decompress_batch(RowDecompressor *decompressor, AttrNumber *attnos, int num_attn
 		{
 			continue;
 		}
-		DecompressionIterator *iterator = (DecompressionIterator *) column_values->buffers[0];
+		DecompressionIterator *iterator = (DecompressionIterator *) column_values->storage.iterator;
 		const DecompressResult value = iterator->try_next(iterator);
 		CheckCompressedData(value.is_done);
 	}
@@ -2671,7 +2978,15 @@ decompress_single_column(RowDecompressor *decompressor, AttrNumber attno, bool *
 			break;
 		}
 	}
-	Assert(column_info && target_col > -1);
+	if (target_col < 0)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("compressed data has no compressed column for \"%s\"",
+						NameStr(
+							TupleDescAttr(decompressor->out_desc, AttrNumberGetAttrOffset(attno))
+								->attname))));
+	}
 
 	if (decompressor->compressed_is_nulls[target_col])
 	{
@@ -2707,10 +3022,46 @@ decompress_single_column(RowDecompressor *decompressor, AttrNumber attno, bool *
 	}
 }
 
+/*
+ * Raise an error if a decompressed row has NULL in a column with a valid
+ * NOT NULL constraint. Virtual generated columns are always NULL in the heap.
+ */
+static void
+check_decompressed_not_null(RowDecompressor *decompressor, Relation rel, int n_batch_rows)
+{
+	for (int attno = 1; attno <= decompressor->out_desc->natts; attno++)
+	{
+		Form_pg_attribute att = TupleDescAttr(decompressor->out_desc, attno - 1);
+#if PG18_GE
+		bool notnull = TupleDescCompactAttr(decompressor->out_desc, attno - 1)->attnullability ==
+						   ATTNULLABLE_VALID &&
+					   att->attgenerated != ATTRIBUTE_GENERATED_VIRTUAL;
+#else
+		bool notnull = att->attnotnull;
+#endif
+
+		for (int row = 0; notnull && row < n_batch_rows; row++)
+		{
+			if (slot_attisnull(decompressor->decompressed_slots[row], attno))
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_NOT_NULL_VIOLATION),
+						 errmsg("null value in column \"%s\" of relation \"%s\" violates "
+								"not-null constraint",
+								NameStr(att->attname),
+								RelationGetRelationName(rel)),
+						 errtablecol(rel, attno)));
+			}
+		}
+	}
+}
+
 int
 row_decompressor_decompress_row_to_table(RowDecompressor *decompressor, BulkWriter *writer)
 {
 	const int n_batch_rows = decompress_batch(decompressor, NULL, 0);
+
+	check_decompressed_not_null(decompressor, writer->out_rel, n_batch_rows);
 
 	MemoryContext old_ctx = MemoryContextSwitchTo(decompressor->per_compressed_row_ctx);
 
