@@ -13,10 +13,12 @@
 #include <catalog/indexing.h>
 #include <catalog/namespace.h>
 #include <catalog/objectaccess.h>
+#include <catalog/objectaddress.h>
 #include <catalog/pg_am.h>
 #include <catalog/pg_authid_d.h>
 #include <catalog/pg_cast.h>
 #include <catalog/pg_inherits.h>
+#include <catalog/pg_namespace.h>
 #include <catalog/pg_operator.h>
 #include <catalog/pg_type.h>
 #include <commands/event_trigger.h>
@@ -2028,6 +2030,34 @@ ts_relation_set_reloption(Relation rel, List *options, LOCKMODE lockmode)
 	}
 }
 
+/* Error out unless the current user owns the relation, or its schema if allowed. */
+TSDLLEXPORT void
+ts_check_relation_owner(Oid relid, bool allow_schema_owner)
+{
+	HeapTuple tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(relid));
+
+	if (!HeapTupleIsValid(tuple))
+	{
+		return;
+	}
+
+	Form_pg_class classform = (Form_pg_class) GETSTRUCT(tuple);
+	Oid owner = classform->relowner;
+	Oid nspid = classform->relnamespace;
+	char relkind = classform->relkind;
+	char *relname = pstrdup(NameStr(classform->relname));
+
+	ReleaseSysCache(tuple);
+
+	if (has_privs_of_role(GetUserId(), owner) ||
+		(allow_schema_owner && object_ownercheck(NamespaceRelationId, nspid, GetUserId())))
+	{
+		return;
+	}
+
+	aclcheck_error(ACLCHECK_NOT_OWNER, get_relkind_objtype(relkind), relname);
+}
+
 /* this function fills in a jsonb with the non-null fields of
  the error data and also includes the proc name and schema in the jsonb
  we include these here to avoid adding these fields to the table */
@@ -2302,4 +2332,32 @@ ts_security_context_exit(const TSSecurityContext *ctx)
 	AtEOXact_GUC(false, ctx->save_nestlevel);
 	/* Restore the caller's identity and security context */
 	SetUserIdAndSecContext(ctx->save_userid, ctx->save_sec_context);
+}
+
+/* Error out unless the current user may lock the relation, same rules as LOCK TABLE. */
+TSDLLEXPORT void
+ts_check_lock_privilege(Oid relid, LOCKMODE lockmode)
+{
+	AclMode aclmask = ACL_UPDATE | ACL_DELETE | ACL_TRUNCATE;
+	AclResult aclresult;
+
+#if PG17_GE
+	aclmask |= ACL_MAINTAIN;
+#endif
+
+	if (lockmode <= AccessShareLock)
+	{
+		aclmask |= ACL_SELECT;
+	}
+
+	if (lockmode <= RowExclusiveLock)
+	{
+		aclmask |= ACL_INSERT;
+	}
+
+	aclresult = pg_class_aclcheck(relid, GetUserId(), aclmask);
+	if (aclresult != ACLCHECK_OK)
+	{
+		aclcheck_error(aclresult, get_relkind_objtype(get_rel_relkind(relid)), get_rel_name(relid));
+	}
 }
