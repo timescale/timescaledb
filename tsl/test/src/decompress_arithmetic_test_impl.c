@@ -42,7 +42,20 @@ FUNCTION_NAME3(compare_results, CTYPE, ALGO)(DecompressResult *fwd, DecompressRe
 							   i)));
 		}
 
-		if (!fwd[i].is_null && IS_NOT_EQUAL(DATUM_TO_CTYPE(fwd[i].val), DATUM_TO_CTYPE(rev[i].val)))
+		if (fwd[i].is_null)
+		{
+			continue;
+		}
+
+		const CTYPE fwd_value = DATUM_TO_CTYPE(fwd[i].val);
+		const CTYPE rev_value = DATUM_TO_CTYPE(rev[i].val);
+
+		/*
+		 * Floats can also be NaN/infinite and the comparison doesn't
+		 * work in that case.
+		 */
+		if (IS_FINITE(fwd_value) != IS_FINITE(rev_value) ||
+			(IS_FINITE(fwd_value) && IS_NOT_EQUAL(fwd_value, rev_value)))
 		{
 			ereport(ERROR,
 					(errcode(ERRCODE_INTERNAL_ERROR),

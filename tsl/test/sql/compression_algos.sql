@@ -365,6 +365,177 @@ CREATE TABLE base_doubles AS SELECT row_number() OVER() as rn, NULLIF(NULLIF(NUL
 \ir include/compression_test.sql
 DROP TABLE base_doubles;
 
+----------------------------
+-- AFC FLOAT4 Compression --
+----------------------------
+
+SELECT
+  $$
+  select item from base_floats order by rn
+  $$ AS "QUERY"
+\gset
+\set TABLE_NAME base_floats
+SELECT 'real' as "TYPE" \gset
+\set COMPRESSION_CMD _timescaledb_internal.compress_afc(item)
+SELECT '_timescaledb_internal.decompress_forward(c::_timescaledb_internal.compressed_data, NULL::float4)' AS "DECOMPRESS_FORWARD_CMD" \gset
+SELECT '_timescaledb_internal.decompress_reverse(c::_timescaledb_internal.compressed_data, NULL::float4)' AS "DECOMPRESS_REVERSE_CMD" \gset
+
+-- random order
+CREATE TABLE base_floats AS SELECT row_number() OVER() as rn, item::float4 FROM
+    (select sub.item from (SELECT generate_series(1, 1000) item) as sub ORDER BY mix(item)) sub;
+\ir include/compression_test.sql
+DROP TABLE base_floats;
+
+-- every block type in one batch: a run of 300 equal values gives an RLE
+-- block, and each following group of 256 values fills one block. the
+-- groups hold values with two decimal places (DECIMAL), 60 keys without a
+-- decimal form (DICT_RAW), 60 keys with two decimal places (DICT_DEC),
+-- values under a common exponent (ALP_RD), and values with random signs
+-- and exponents (RAW). the reverse decompression crosses every block type.
+CREATE TABLE base_floats AS SELECT row_number() OVER() as rn, item::float4 FROM
+    (SELECT CASE WHEN i < 300 THEN 1.5
+                 WHEN i < 556 THEN (hashint4(i) & 1048575) / 100.0
+                 WHEN i < 812 THEN sqrt(2 + (hashint4(i) & 2147483647) % 60) * 1e12
+                 WHEN i < 1068 THEN ((hashint4(i) & 2147483647) % 60) * 1000.25 - 30000
+                 WHEN i < 1324 THEN (1 + (hashint4(i) & 8388607) / 8388608.0) * 1099511627776
+                 ELSE (1 - 2 * (hashint4(i + 1) & 1)) * (1 + (hashint4(i) & 8388607) / 8388608.0)
+                      * power(2::float8, CASE WHEN hashint4(i + 2) & 1 = 0 THEN 31 ELSE -125 END
+                                         + (hashint4(i + 3) & 2147483647) % 90) END AS item
+     FROM generate_series(0, 1579) i) sub;
+\ir include/compression_test.sql
+DROP TABLE base_floats;
+
+-- single element
+CREATE TABLE base_floats AS SELECT row_number() OVER() as rn, item::float4 FROM (SELECT generate_series(1, 1) item) sub;
+\ir include/compression_test.sql
+DROP TABLE base_floats;
+
+--special values
+CREATE TABLE base_floats AS SELECT row_number() over () as rn, item FROM
+    (
+        VALUES
+           --special
+           (0::float4), ('Infinity'), ('-Infinity'), ('NaN'),
+           --big deltas
+           (0), ('Infinity'), ('-Infinity'), ('Infinity'), ('-Infinity'),
+           (0), ('-Infinity'), (32), (5), ('-Infinity'), (-52), ('Infinity'),
+           (1000),
+           --big delta_deltas
+            (0), ('Infinity'), ('Infinity'), ('-Infinity'), ('-Infinity'), ('Infinity'), ('Infinity')
+    ) as t(item);
+\ir include/compression_test.sql
+DROP TABLE base_floats;
+
+-- all 0s
+CREATE TABLE base_floats AS SELECT row_number() over () as rn, 0::float4 as item FROM (SELECT generate_series(1, 1000) ) j;
+\ir include/compression_test.sql
+DROP TABLE base_floats;
+
+-- NULLs
+CREATE TABLE base_floats AS SELECT row_number() OVER() as rn, NULLIF(i, 5)::float4 item FROM generate_series(1, 10) i;
+\ir include/compression_test.sql
+DROP TABLE base_floats;
+
+CREATE TABLE base_floats AS SELECT row_number() OVER() as rn, NULLIF(i, 1)::float4 item FROM generate_series(1, 10) i;
+\ir include/compression_test.sql
+DROP TABLE base_floats;
+
+CREATE TABLE base_floats AS SELECT row_number() OVER() as rn, NULLIF(i, 10)::float4 item FROM generate_series(1, 10) i;
+\ir include/compression_test.sql
+DROP TABLE base_floats;
+
+CREATE TABLE base_floats AS SELECT row_number() OVER() as rn, NULLIF(NULLIF(NULLIF(NULLIF(i, 2), 4), 5), 8)::float4 item FROM generate_series(1, 10) i;
+\ir include/compression_test.sql
+DROP TABLE base_floats;
+
+----------------------------
+-- AFC DOUBLE Compression --
+----------------------------
+
+SELECT
+  $$
+  select item from base_doubles order by rn
+  $$ AS "QUERY"
+\gset
+\set TABLE_NAME base_doubles
+SELECT 'DOUBLE PRECISION' as "TYPE" \gset
+\set COMPRESSION_CMD _timescaledb_internal.compress_afc(item)
+SELECT '_timescaledb_internal.decompress_forward(c::_timescaledb_internal.compressed_data, NULL::DOUBLE PRECISION)' AS "DECOMPRESS_FORWARD_CMD" \gset
+SELECT '_timescaledb_internal.decompress_reverse(c::_timescaledb_internal.compressed_data, NULL::DOUBLE PRECISION)' AS "DECOMPRESS_REVERSE_CMD" \gset
+
+-- random order
+CREATE TABLE base_doubles AS SELECT row_number() OVER() as rn, item::double precision FROM
+    (select sub.item from (SELECT generate_series(1, 1000) item) as sub ORDER BY mix(item)) sub;
+\ir include/compression_test.sql
+DROP TABLE base_doubles;
+
+-- every block type in one batch, laid out as in the FLOAT4 test above
+CREATE TABLE base_doubles AS SELECT row_number() OVER() as rn, item::double precision FROM
+    (SELECT CASE WHEN i < 300 THEN 0.1
+                 WHEN i < 556 THEN (hashint4(i) & 1073741823) / 100.0
+                 WHEN i < 812 THEN sqrt(2 + (hashint4(i) & 2147483647) % 60) * 1e-3
+                 WHEN i < 1068 THEN ((hashint4(i) & 2147483647) % 60) * 1000000.25 - 30000000
+                 WHEN i < 1324 THEN (1 + ((hashint4(i) & 67108863)::float8 * 67108864 + (hashint4(i + 1) & 67108863)) / 4503599627370496.0)
+                                    * power(2::float8, -20)
+                 ELSE (1 - 2 * (hashint4(i + 2) & 1))
+                      * (1 + ((hashint4(i) & 67108863)::float8 * 67108864 + (hashint4(i + 1) & 67108863)) / 4503599627370496.0)
+                      * power(2::float8, (hashint4(i + 3) & 2147483647) % 2000 - 1000) END AS item
+     FROM generate_series(0, 1579) i) sub;
+\ir include/compression_test.sql
+DROP TABLE base_doubles;
+
+-- single element
+CREATE TABLE base_doubles AS SELECT row_number() OVER() as rn, item::double precision FROM (SELECT generate_series(1, 1) item) sub;
+\ir include/compression_test.sql
+DROP TABLE base_doubles;
+
+--special values
+CREATE TABLE base_doubles AS SELECT row_number() over () as rn, item FROM
+    (
+        VALUES
+           --special
+           (0::double precision), ('Infinity'), ('-Infinity'), ('NaN'),
+           --big deltas
+           (0), ('Infinity'), ('-Infinity'), ('Infinity'), ('-Infinity'),
+           (0), ('-Infinity'), (32), (5), ('-Infinity'), (-52), ('Infinity'),
+           (1000),
+           --big delta_deltas
+            (0), ('Infinity'), ('Infinity'), ('-Infinity'), ('-Infinity'), ('Infinity'), ('Infinity')
+    ) as t(item);
+\ir include/compression_test.sql
+DROP TABLE base_doubles;
+
+-- all 0s
+CREATE TABLE base_doubles AS SELECT row_number() over () as rn, 0::FLOAT(50) as item FROM (SELECT generate_series(1, 1000) ) j;
+\ir include/compression_test.sql
+DROP TABLE base_doubles;
+
+-- NULLs
+CREATE TABLE base_doubles AS SELECT row_number() OVER() as rn, NULLIF(i, 5)::DOUBLE PRECISION item FROM generate_series(1, 10) i;
+\ir include/compression_test.sql
+DROP TABLE base_doubles;
+
+CREATE TABLE base_doubles AS SELECT row_number() OVER() as rn, NULLIF(i, 1)::DOUBLE PRECISION item FROM generate_series(1, 10) i;
+\ir include/compression_test.sql
+DROP TABLE base_doubles;
+
+CREATE TABLE base_doubles AS SELECT row_number() OVER() as rn, NULLIF(i, 10)::DOUBLE PRECISION item FROM generate_series(1, 10) i;
+\ir include/compression_test.sql
+DROP TABLE base_doubles;
+
+CREATE TABLE base_doubles AS SELECT row_number() OVER() as rn, NULLIF(NULLIF(NULLIF(NULLIF(i, 2), 4), 5), 8)::DOUBLE PRECISION item FROM generate_series(1, 10) i;
+\ir include/compression_test.sql
+DROP TABLE base_doubles;
+
+-----------------------------------
+-- AFC serialization determinism --
+-----------------------------------
+-- Groups 1 and 3 compress the same values and must serialize identically.
+SET enable_hashagg = off;
+SELECT g, right(_timescaledb_internal.compress_afc(CASE WHEN g = 2 THEN i * 0.25 + 1 ELSE (i % 8) * 0.5 END::float8)::text, 32)
+FROM generate_series(1, 3) g, generate_series(0, CASE WHEN g = 2 THEN 200 ELSE 100 END) i GROUP BY g ORDER BY g;
+RESET enable_hashagg;
+
 ------------------------
 -- Dictionary Compression --
 ------------------------
@@ -692,6 +863,24 @@ group by 2, 3 order by 1 desc
 
 \set algo aic
 \set type int2
+select count(*)
+    , coalesce((bulk.rows >= 0)::text, bulk.sqlstate) bulk_result
+    , coalesce((rowbyrow.rows >= 0)::text, rowbyrow.sqlstate) rowbyrow_result
+from :fn true) bulk join :fn false) rowbyrow using (path)
+group by 2, 3 order by 1 desc
+;
+
+\set algo afc
+\set type float4
+select count(*)
+    , coalesce((bulk.rows >= 0)::text, bulk.sqlstate) bulk_result
+    , coalesce((rowbyrow.rows >= 0)::text, rowbyrow.sqlstate) rowbyrow_result
+from :fn true) bulk join :fn false) rowbyrow using (path)
+group by 2, 3 order by 1 desc
+;
+
+\set algo afc
+\set type float8
 select count(*)
     , coalesce((bulk.rows >= 0)::text, bulk.sqlstate) bulk_result
     , coalesce((rowbyrow.rows >= 0)::text, rowbyrow.sqlstate) rowbyrow_result
