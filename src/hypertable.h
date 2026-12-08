@@ -117,6 +117,7 @@ extern int ts_hypertable_scan_with_memory_context(const char *schema, const char
 												  LOCKMODE lockmode, MemoryContext mctx);
 extern bool ts_hypertable_add_status(Hypertable *ht, int32 status);
 extern bool ts_hypertable_clear_status(Hypertable *ht, int32 status);
+extern void ts_hypertable_lock_catalog_row(int32 htid, LockTupleMode lockmode);
 extern int ts_hypertable_set_name(Hypertable *ht, const char *newname);
 extern int ts_hypertable_set_schema(Hypertable *ht, const char *newname);
 extern int ts_hypertable_set_num_dimensions(Hypertable *ht, int16 num_dimensions);
@@ -135,8 +136,6 @@ extern TSDLLEXPORT ObjectAddress ts_hypertable_create_trigger(const Hypertable *
 															  CreateTrigStmt *stmt,
 															  const char *query);
 extern TSDLLEXPORT void ts_hypertable_drop_trigger(Oid relid, const char *trigger_name);
-extern TSDLLEXPORT void ts_hypertable_drop(Hypertable *hypertable, DropBehavior behavior);
-
 extern int ts_hypertable_reset_associated_schema_name(const char *associated_schema);
 extern TSDLLEXPORT Oid ts_hypertable_id_to_relid(int32 hypertable_id, bool return_invalid);
 extern TSDLLEXPORT int32 ts_hypertable_relid_to_id(Oid relid);

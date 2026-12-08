@@ -1,0 +1,1 @@
+Fixes: #11278 Fix crash in gapfill locf and interpolate lookup expressions

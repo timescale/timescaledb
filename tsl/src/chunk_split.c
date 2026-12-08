@@ -34,6 +34,7 @@
 #include "ts_catalog/array_utils.h"
 #include "ts_catalog/catalog.h"
 #include "ts_catalog/compression_chunk_size.h"
+#include "utils.h"
 /*
  * The split_chunk() procedure currently only supports two-way split.
  */
@@ -50,7 +51,8 @@ typedef struct SplitContext SplitContext;
 typedef struct SplitPoint
 {
 	const Dimension *dim;
-	int64 point; /* Point at which we split */
+	AttrNumber attnum; /* Dimension column number in the chunk */
+	int64 point;	   /* Point at which we split */
 	/*
 	 * Function to route a tuple to a result relation during the split. The
 	 * function's implementation is different depending on whether compressed
@@ -247,6 +249,12 @@ static Datum
 slot_get_partition_value(TupleTableSlot *slot, AttrNumber attnum, const SplitPoint *sp)
 {
 	bool isnull = false;
+
+	ts_dimension_check_column_type(sp->dim,
+								   TupleDescAttr(slot->tts_tupleDescriptor,
+												 AttrNumberGetAttrOffset(attnum))
+									   ->atttypid);
+
 	Datum value = slot_getattr(slot, attnum, &isnull);
 
 	/*
@@ -280,7 +288,7 @@ static int
 route_tuple(TupleTableSlot *slot, const SplitPoint *sp)
 {
 	Oid dimtype = ts_dimension_get_partition_type(sp->dim);
-	Datum value = slot_get_partition_value(slot, sp->dim->column_attno, sp);
+	Datum value = slot_get_partition_value(slot, sp->attnum, sp);
 	int64 point = ts_time_value_to_internal(value, dimtype);
 
 	/*
@@ -362,6 +370,14 @@ route_next_compressed_tuple(TupleTableSlot *slot, SplitContext *scontext, int *r
 	CompressedSplitPoint *csp = (CompressedSplitPoint *) scontext->sp;
 
 	Assert(scontext->rws_index >= -1 && scontext->rws_index <= scontext->split_factor);
+
+	/* Skip partitions that received no rows from the split segment */
+	while (scontext->rws_index >= 0 && scontext->rws_index < scontext->split_factor &&
+		   scontext->rws[scontext->rws_index].compressor.rows_compressed_into_current_value == 0)
+	{
+		row_compressor_close(&scontext->rws[scontext->rws_index].compressor);
+		scontext->rws_index++;
+	}
 
 	if (scontext->rws_index == scontext->split_factor)
 	{
@@ -961,6 +977,8 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 
 	/* Chunk already locked, so use NoLock */
 	srcrel = table_open(relid, NoLock);
+	Oid owner = srcrel->rd_rel->relowner;
+	TSSecurityContext secctx;
 
 	Oid amoid = srcrel->rd_rel->relam;
 
@@ -1004,7 +1022,10 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 	 */
 	if (ts_chunk_is_compressed(chunk) && compressed_chunk_uses_missing_values(srcrel))
 	{
+		/* Run index expressions as the table owner */
+		ts_security_context_enter(owner, 0, &secctx);
 		rebuild_compressed_chunk(ts_chunk_get_by_relid(relid, true));
+		ts_security_context_exit(&secctx);
 		chunk = ts_chunk_get_by_relid(relid, true);
 	}
 
@@ -1027,6 +1048,20 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 
 	Oid splitdim_type = ts_dimension_get_partition_type(dim);
 	Oid splitcolumn_type = dim->fd.column_type;
+
+	/* Resolve the dimension column in the chunk, which can differ from the hypertable */
+	AttrNumber splitdim_attnum = get_attnum(relid, NameStr(splitdim_name));
+
+	if (splitdim_attnum == InvalidAttrNumber ||
+		get_atttype(relid, splitdim_attnum) != splitcolumn_type)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("column \"%s\" in chunk \"%s\" does not match the hypertable",
+						NameStr(splitdim_name),
+						get_rel_name(relid))));
+	}
+
 	Datum split_at_datum;
 	bool have_split_at = false;
 
@@ -1116,8 +1151,11 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 
 		if (NULL != dim->partitioning)
 		{
+			/* Run the partitioning function as the table owner */
+			ts_security_context_enter(owner, 0, &secctx);
 			dim_datum =
 				ts_partitioning_func_apply(dim->partitioning, C_COLLATION_OID, split_at_datum);
+			ts_security_context_exit(&secctx);
 		}
 		else
 		{
@@ -1192,9 +1230,13 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 
 	DEBUG_WAITPOINT("split_chunk_after_creating_new_chunk");
 
+	/* Look up the dimension again since creating the chunk can rebuild it */
+	const Dimension *splitdim = hyperspace_get_open_dimension(ht->space, 0);
+
 	SplitPoint sp = {
 		.point = split_at,
-		.dim = hyperspace_get_open_dimension(ht->space, 0),
+		.dim = splitdim,
+		.attnum = splitdim_attnum,
 		.route_next_tuple = route_next_non_compressed_tuple,
 	};
 
@@ -1209,6 +1251,9 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 	};
 	SplitRelationInfo csplit_relations[SPLIT_FACTOR] = {};
 	SplitRelationInfo *compressed_split_relations = NULL;
+
+	/* Run partitioning functions and index expressions as the table owner */
+	ts_security_context_enter(owner, 0, &secctx);
 
 	/* Split and rewrite the compressed relation first, if one exists. */
 	if (OidIsValid(new_compressed_relid))
@@ -1231,7 +1276,8 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 		CompressedSplitPoint csp = {
 			.base = {
 				.point = split_at,
-				.dim = hyperspace_get_open_dimension(ht->space, 0),
+				.dim = splitdim,
+				.attnum = splitdim_attnum,
 				.route_next_tuple = route_next_compressed_tuple,
 			},
 			.attnum_min = lower_attno,
@@ -1253,6 +1299,8 @@ chunk_split_chunk(PG_FUNCTION_ARGS)
 
 	/* Now split the non-compressed relation */
 	split_relation(srcrel, &sp, SPLIT_FACTOR, split_relations);
+
+	ts_security_context_exit(&secctx);
 
 	ts_cache_release(&hcache);
 

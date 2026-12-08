@@ -1,0 +1,1 @@
+Fixes: #11275 Fix use after free in ConstraintAwareAppend

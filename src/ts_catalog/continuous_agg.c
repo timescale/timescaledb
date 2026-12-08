@@ -14,6 +14,7 @@
 #include <access/htup_details.h>
 #include <catalog/dependency.h>
 #include <catalog/namespace.h>
+#include <catalog/pg_class.h>
 #include <catalog/pg_rewrite.h>
 #include <catalog/pg_trigger.h>
 #include <commands/trigger.h>
@@ -221,12 +222,6 @@ hypertable_invalidation_log_delete(int32 raw_hypertable_id)
 		TupleInfo *ti = ts_scan_iterator_tuple_info(&iterator);
 		ts_catalog_delete_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti));
 	}
-}
-
-void
-ts_get_invalidation_replication_slot_name(char *slotname, Size szslot)
-{
-	snprintf(slotname, szslot, "ts_%u_cagg", MyDatabaseId);
 }
 
 static void
@@ -696,6 +691,14 @@ ts_cagg_get_bucket_function_info(Oid view_oid)
 		FuncInfo *finfo = ts_func_cache_get_bucketing_func(fe->funcid);
 		if (finfo != NULL && finfo->allowed_in_cagg_definition)
 		{
+			/* Evaluate the bucket arguments as the view owner */
+			HeapTuple reltup = SearchSysCache1(RELOID, ObjectIdGetDatum(view_oid));
+			Ensure(HeapTupleIsValid(reltup), "cache lookup failed for relation %u", view_oid);
+			Oid owner = ((Form_pg_class) GETSTRUCT(reltup))->relowner;
+			ReleaseSysCache(reltup);
+
+			TSSecurityContext secctx;
+			ts_security_context_enter(owner, 0, &secctx);
 			ts_cagg_process_timebucket_parameters(fe,
 												  bf,
 												  false,
@@ -703,6 +706,7 @@ ts_cagg_get_bucket_function_info(Oid view_oid)
 												  InvalidAttrNumber,
 												  NULL,
 												  false);
+			ts_security_context_exit(&secctx);
 			break;
 		}
 	}
@@ -923,6 +927,7 @@ ts_continuous_agg_set_schema_change_timestamp(int32 mat_hypertable_id, int64 thr
 			ts_catalog_update_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti), new_tuple);
 			heap_freetuple(new_tuple);
 		}
+		break;
 	}
 	ts_scan_iterator_close(&iterator);
 }
@@ -1012,6 +1017,12 @@ ts_continuous_agg_find_by_view_name(const char *schema, const char *name,
 
 	ca = palloc0(sizeof(ContinuousAgg));
 	continuous_agg_init(ca, &fd);
+
+	/* A relation that took over the user view name is not the continuous aggregate. */
+	if (OidIsValid(ca->relid) && get_rel_relkind(ca->relid) != RELKIND_VIEW)
+	{
+		return NULL;
+	}
 
 	return ca;
 }
@@ -1866,20 +1877,37 @@ ts_cagg_permissions_check(Oid cagg_oid, Oid userid)
 	return ownerid;
 }
 
+/*
+ * Open a continuous aggregate view by its catalog name and check that it is a view.
+ */
+Relation
+ts_continuous_agg_open_view(const char *schema, const char *name, LOCKMODE lockmode)
+{
+	Oid relid = ts_get_relation_relid(schema, name, false);
+	Relation rel = relation_open(relid, lockmode);
+
+	if (rel->rd_rel->relkind != RELKIND_VIEW || rel->rd_rules == NULL ||
+		rel->rd_rules->numLocks != 1 || rel->rd_rules->rules[0]->event != CMD_SELECT)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+				 errmsg("relation \"%s.%s\" is not a continuous aggregate view", schema, name)));
+	}
+
+	return rel;
+}
+
 Query *
 ts_continuous_agg_get_query(ContinuousAgg *cagg)
 {
-	Oid cagg_view_oid;
 	Relation cagg_view_rel;
 	RuleLock *cagg_view_rules;
 	RewriteRule *rule;
 	Query *cagg_view_query;
 
-	cagg_view_oid = ts_get_relation_relid(NameStr(cagg->data.partial_view_schema),
-										  NameStr(cagg->data.partial_view_name),
-										  false);
-
-	cagg_view_rel = table_open(cagg_view_oid, AccessShareLock);
+	cagg_view_rel = ts_continuous_agg_open_view(NameStr(cagg->data.partial_view_schema),
+												NameStr(cagg->data.partial_view_name),
+												AccessShareLock);
 	cagg_view_rules = cagg_view_rel->rd_rules;
 	Assert(cagg_view_rules && cagg_view_rules->numLocks == 1);
 
@@ -1890,7 +1918,7 @@ ts_continuous_agg_get_query(ContinuousAgg *cagg)
 	}
 
 	cagg_view_query = (Query *) copyObject(linitial(rule->actions));
-	table_close(cagg_view_rel, NoLock);
+	relation_close(cagg_view_rel, NoLock);
 
 	return cagg_view_query;
 }
@@ -1898,16 +1926,14 @@ ts_continuous_agg_get_query(ContinuousAgg *cagg)
 Query *
 ts_continuous_agg_get_finalized_query(ContinuousAgg *cagg)
 {
-	Oid cagg_view_oid;
 	Relation cagg_view_rel;
 	RuleLock *cagg_view_rules;
 	RewriteRule *rule;
 	Query *cagg_view_query;
 
-	cagg_view_oid = ts_get_relation_relid(NameStr(cagg->data.user_view_schema),
-										  NameStr(cagg->data.user_view_name),
-										  false);
-	cagg_view_rel = table_open(cagg_view_oid, AccessShareLock);
+	cagg_view_rel = ts_continuous_agg_open_view(NameStr(cagg->data.user_view_schema),
+												NameStr(cagg->data.user_view_name),
+												AccessShareLock);
 	cagg_view_rules = cagg_view_rel->rd_rules;
 	Assert(cagg_view_rules && cagg_view_rules->numLocks == 1);
 
@@ -1918,7 +1944,7 @@ ts_continuous_agg_get_finalized_query(ContinuousAgg *cagg)
 	}
 
 	cagg_view_query = (Query *) copyObject(linitial(rule->actions));
-	table_close(cagg_view_rel, NoLock);
+	relation_close(cagg_view_rel, NoLock);
 
 	return cagg_view_query;
 }

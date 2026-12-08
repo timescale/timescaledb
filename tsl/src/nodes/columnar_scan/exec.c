@@ -16,6 +16,7 @@
 #include <parser/parsetree.h>
 #include <rewrite/rewriteManip.h>
 #include <tcop/tcopprot.h>
+#include <utils/builtins.h>
 #include <utils/datum.h>
 #include <utils/memutils.h>
 #include <utils/typcache.h>
@@ -23,6 +24,7 @@
 #include "compat/compat.h"
 #include "compression/arrow_c_data_interface.h"
 #include "compression/compression.h"
+#include "custom_type_cache.h"
 #include "guc.h"
 #include "import/commands/explain.h"
 #include "nodes/columnar_scan/batch_array.h"
@@ -303,6 +305,8 @@ columnar_scan_begin(CustomScanState *node, EState *estate, int eflags)
 	dcontext->ps = &node->ss.ps;
 
 	TupleDesc desc = dcontext->custom_scan_slot->tts_tupleDescriptor;
+	TupleDesc compressed_desc = ExecGetResultType(linitial(node->custom_ps));
+	Oid compressed_data_type_oid = ts_custom_type_cache_get(CUSTOM_TYPE_COMPRESSED_DATA)->type_oid;
 
 	/*
 	 * Compressed columns go in front, and the rest go to the back, so we have
@@ -376,6 +380,33 @@ columnar_scan_begin(CustomScanState *node, EState *estate, int eflags)
 					elog(ERROR, "Invalid column attno \"%d\"", column.custom_scan_attno);
 					break;
 			}
+		}
+
+		/* Check the type of the compressed column before reading any data from it. */
+		Oid expected_typid = InvalidOid;
+		switch (column.type)
+		{
+			case SEGMENTBY_COLUMN:
+				expected_typid = column.typid;
+				break;
+			case COMPRESSED_COLUMN:
+				expected_typid = compressed_data_type_oid;
+				break;
+			case COUNT_COLUMN:
+				expected_typid = INT4OID;
+				break;
+			case SEQUENCE_NUM_COLUMN:
+				break;
+		}
+		Oid compressed_typid = TupleDescAttr(compressed_desc, compressed_index)->atttypid;
+		if (OidIsValid(expected_typid) && compressed_typid != expected_typid)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("compressed data of chunk \"%s\" has a column of type %s instead of %s",
+							RelationGetRelationName(node->ss.ss_currentRelation),
+							format_type_be(compressed_typid),
+							format_type_be(expected_typid))));
 		}
 
 		if (column.custom_scan_attno > 0)

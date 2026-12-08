@@ -23,6 +23,7 @@
 #include <access/xlogutils.h>
 #include <catalog/index.h>
 #include <catalog/indexing.h>
+#include <catalog/namespace.h>
 #include <catalog/pg_namespace.h>
 #include <catalog/pg_type.h>
 #include <catalog/toasting.h>
@@ -81,6 +82,7 @@
 #include "ts_catalog/catalog.h"
 #include "ts_catalog/continuous_agg.h"
 #include "ts_catalog/continuous_aggs_watermark.h"
+#include "utils.h"
 #include "with_clause/create_materialized_view_with_clause.h"
 
 static void create_cagg_catalog_entry(int32 matht_id, int32 rawht_id, const char *user_schema,
@@ -677,6 +679,14 @@ tsl_process_continuous_agg_viewstmt(Node *node, const char *query_string, void *
 	 * internal schema, which would otherwise bypass this check.
 	 */
 	nspid = RangeVarGetAndCheckCreationNamespace(stmt->into->rel, NoLock, NULL);
+
+	if (isAnyTempNamespace(nspid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("cannot create continuous aggregate in temporary schema")));
+	}
+
 	relid = get_relname_relid(stmt->into->rel->relname, nspid);
 
 	if (OidIsValid(relid))
@@ -720,6 +730,10 @@ tsl_process_continuous_agg_viewstmt(Node *node, const char *query_string, void *
 											  schema_name,
 											  stmt->into->rel->relname,
 											  true);
+
+	/* Dropping the CAgg later locks the source hypertable, so require the privileges for it */
+	ts_check_lock_privilege(timebucket_exprinfo.htoid, AccessExclusiveLock);
+
 	cagg_create(stmt, &viewstmt, (Query *) stmt->query, &timebucket_exprinfo, with_clause_options);
 
 	/* Insert the MIN of the time dimension type for the new watermark */
@@ -777,7 +791,10 @@ tsl_process_continuous_agg_viewstmt(Node *node, const char *query_string, void *
 		refresh_window.start = cagg_get_time_min(cagg);
 		refresh_window.end = ts_time_get_noend_or_max(refresh_window.type);
 
-		ContinuousAggRefreshContext context = { .options = { .callctx = CAGG_REFRESH_CREATION } };
+		ContinuousAggRefreshContext context = {
+			.options = { .callctx = CAGG_REFRESH_CREATION },
+			.execution = { .refresh_window_start = refresh_window.start },
+		};
 		refreshed = continuous_agg_refresh_internal(cagg,
 													&refresh_window,
 													&context,
@@ -802,30 +819,34 @@ cagg_flip_realtime_view_definition(ContinuousAgg *agg, Hypertable *mat_ht)
 	Query *result_view_query;
 
 	/* User view query of the user defined CAGG. */
-	Oid user_view_oid = ts_get_relation_relid(NameStr(agg->data.user_view_schema),
-											  NameStr(agg->data.user_view_name),
-											  false);
-	Relation user_view_rel = relation_open(user_view_oid, AccessShareLock);
+	Relation user_view_rel = ts_continuous_agg_open_view(NameStr(agg->data.user_view_schema),
+														 NameStr(agg->data.user_view_name),
+														 AccessShareLock);
+	Oid user_view_oid = RelationGetRelid(user_view_rel);
 	Query *user_query = copyObject(get_view_query(user_view_rel));
 	/* Keep lock until end of transaction. */
 	relation_close(user_view_rel, NoLock);
 	RemoveRangeTableEntries(user_query);
 
 	/* Direct view query of the original user view definition at CAGG creation. */
-	Oid direct_view_oid = ts_get_relation_relid(NameStr(agg->data.direct_view_schema),
-												NameStr(agg->data.direct_view_name),
-												false);
-	Relation direct_view_rel = relation_open(direct_view_oid, AccessShareLock);
+	Relation direct_view_rel = ts_continuous_agg_open_view(NameStr(agg->data.direct_view_schema),
+														   NameStr(agg->data.direct_view_name),
+														   AccessShareLock);
 	Query *direct_query = copyObject(get_view_query(direct_view_rel));
+	Oid direct_view_owner = direct_view_rel->rd_rel->relowner;
 	/* Keep lock until end of transaction. */
 	relation_close(direct_view_rel, NoLock);
 	RemoveRangeTableEntries(direct_query);
 
+	/* Evaluate the stored view expressions as the view owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(direct_view_owner, 0, &secctx);
 	ContinuousAggTimeBucketInfo timebucket_exprinfo =
 		cagg_validate_query(direct_query,
 							NameStr(agg->data.user_view_schema),
 							NameStr(agg->data.user_view_name),
 							false);
+	ts_security_context_exit(&secctx);
 
 	/* Flip */
 	agg->data.materialized_only = !agg->data.materialized_only;
@@ -885,10 +906,10 @@ cagg_rename_view_columns(ContinuousAgg *agg)
 	 */
 
 	/* --- Update direct view's stored query --- */
-	Oid direct_view_oid = ts_get_relation_relid(NameStr(agg->data.direct_view_schema),
-												NameStr(agg->data.direct_view_name),
-												false);
-	Relation direct_view_rel = relation_open(direct_view_oid, AccessShareLock);
+	Relation direct_view_rel = ts_continuous_agg_open_view(NameStr(agg->data.direct_view_schema),
+														   NameStr(agg->data.direct_view_name),
+														   AccessShareLock);
+	Oid direct_view_oid = RelationGetRelid(direct_view_rel);
 	Query *direct_query = copyObject(get_view_query(direct_view_rel));
 	RemoveRangeTableEntries(direct_query);
 
@@ -904,10 +925,10 @@ cagg_rename_view_columns(ContinuousAgg *agg)
 	relation_close(direct_view_rel, NoLock);
 
 	/* --- Update user view's stored query --- */
-	Oid user_view_oid = ts_get_relation_relid(NameStr(agg->data.user_view_schema),
-											  NameStr(agg->data.user_view_name),
-											  false);
-	Relation user_view_rel = relation_open(user_view_oid, AccessShareLock);
+	Relation user_view_rel = ts_continuous_agg_open_view(NameStr(agg->data.user_view_schema),
+														 NameStr(agg->data.user_view_name),
+														 AccessShareLock);
+	Oid user_view_oid = RelationGetRelid(user_view_rel);
 	Query *user_query = copyObject(get_view_query(user_view_rel));
 	RemoveRangeTableEntries(user_query);
 

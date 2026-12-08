@@ -181,6 +181,8 @@ extern TSDLLEXPORT int64 ts_cagg_variable_next_bucket_start(int64 timeval,
 extern TSDLLEXPORT int64
 ts_cagg_variable_current_bucket_start(int64 timeval, const ContinuousAggBucketFunction *bf);
 
+extern TSDLLEXPORT Relation ts_continuous_agg_open_view(const char *schema, const char *name,
+														LOCKMODE lockmode);
 extern TSDLLEXPORT Query *ts_continuous_agg_get_query(ContinuousAgg *cagg);
 
 extern TSDLLEXPORT Query *ts_continuous_agg_get_finalized_query(ContinuousAgg *cagg);
@@ -189,4 +191,3 @@ extern TSDLLEXPORT int64
 ts_continuous_agg_fixed_bucket_width(const ContinuousAggBucketFunction *bucket_function);
 extern TSDLLEXPORT int64
 ts_continuous_agg_bucket_width(const ContinuousAggBucketFunction *bucket_function);
-extern TSDLLEXPORT void ts_get_invalidation_replication_slot_name(char *slotname, Size szslot);

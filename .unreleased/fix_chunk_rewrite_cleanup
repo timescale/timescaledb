@@ -1,0 +1,1 @@
+Fixes: #11275 Fix crash in chunk_rewrite_cleanup for dropped relations

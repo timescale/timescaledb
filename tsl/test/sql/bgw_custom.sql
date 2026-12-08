@@ -463,7 +463,7 @@ initial_start => :'time_zero'::timestamptz) as job_id_int \gset
 -- rename the check function and then call alter_job to register the new name
 ALTER FUNCTION test_config_check_func RENAME TO renamed_func;
 select job_id, schedule_interval, config, check_config from alter_job(:job_id, check_config => 'renamed_func'::regproc, schedule_interval => '1 hour');
--- run alter again, should get a config check
+-- run alter again with the same config, no config check
 select job_id, schedule_interval, config, check_config from alter_job(:job_id, config => '{}');
 
 -- drop the registered check function, verify that alter_job will work and print a warning that
@@ -859,7 +859,7 @@ END
 $$;
 SELECT add_job('custom_func', '1h', config => '{}', check_config => 'check_caller') AS job_check_caller \gset
 \c :TEST_DBNAME :ROLE_SUPERUSER
-SELECT scheduled FROM alter_job(:job_check_caller, scheduled => false);
+SELECT config FROM alter_job(:job_check_caller, config => '{"a":1}', scheduled => false);
 SELECT caller FROM check_caller_log;
 SELECT delete_job(:job_check_caller);
 DROP TABLE check_caller_log;
@@ -886,3 +886,28 @@ SELECT extra FROM custom_log ORDER BY extra;
 SELECT delete_job(:job_commit);
 DROP FUNCTION run_job_func;
 DROP TABLE custom_log;
+
+-- Alter jobs named like the refresh policy that have no config
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE PROCEDURE policy_refresh_continuous_aggregate(job_id int, config jsonb) LANGUAGE plpgsql AS $$ BEGIN END $$;
+SELECT add_job('public.policy_refresh_continuous_aggregate', '1h') AS job_cagg_name \gset
+SELECT scheduled FROM alter_job(:job_cagg_name, scheduled => false);
+SELECT delete_job(:job_cagg_name);
+DROP PROCEDURE policy_refresh_continuous_aggregate;
+SELECT add_job('_timescaledb_functions.policy_refresh_continuous_aggregate', '1h') AS job_cagg_name \gset
+\set ON_ERROR_STOP 0
+SELECT scheduled FROM alter_job(:job_cagg_name, scheduled => false);
+\set ON_ERROR_STOP 1
+SELECT delete_job(:job_cagg_name);
+
+-- alter_job_set_hypertable_id allows only one job per hypertable for single-job policies
+CREATE TABLE single_policy_ht(time timestamptz NOT NULL, value int) WITH (tsdb.hypertable);
+SELECT add_retention_policy('single_policy_ht', INTERVAL '1 month') AS single_policy_job \gset
+SELECT add_job('_timescaledb_functions.policy_retention', '1h') AS single_policy_extra \gset
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:single_policy_extra, 'single_policy_ht');
+\set ON_ERROR_STOP 1
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:single_policy_job, 'single_policy_ht') = :single_policy_job;
+SELECT delete_job(:single_policy_extra);
+SELECT remove_retention_policy('single_policy_ht');
+DROP TABLE single_policy_ht;

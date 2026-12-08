@@ -1,0 +1,1 @@
+Fixes: #11224 Fix crash in GRANT and REVOKE with unqualified chunk names

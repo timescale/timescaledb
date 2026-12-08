@@ -1,0 +1,61 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_lock_chunk s2_drop_chunk s1_commit s1_show_chunks
+step s1_begin: BEGIN;
+step s1_lock_chunk: LOCK TABLE _timescaledb_internal.drop_perm_chunk IN ACCESS SHARE MODE;
+step s2_drop_chunk: DROP TABLE _timescaledb_internal.drop_perm_chunk;
+ERROR:  must be owner of table drop_perm_chunk
+step s1_commit: COMMIT;
+step s1_show_chunks: SELECT count(*) FROM show_chunks('drop_perm_ht');
+count
+-----
+    1
+
+
+starting permutation: s1_begin s1_lock_chunk s2_drop_chunk_cascade s1_commit s1_show_chunks
+step s1_begin: BEGIN;
+step s1_lock_chunk: LOCK TABLE _timescaledb_internal.drop_perm_chunk IN ACCESS SHARE MODE;
+step s2_drop_chunk_cascade: DROP TABLE IF EXISTS _timescaledb_internal.drop_perm_chunk CASCADE;
+ERROR:  must be owner of table drop_perm_chunk
+step s1_commit: COMMIT;
+step s1_show_chunks: SELECT count(*) FROM show_chunks('drop_perm_ht');
+count
+-----
+    1
+
+
+starting permutation: s1_begin s1_lock_chunk s2_drop_hypertable s1_commit s1_show_chunks
+step s1_begin: BEGIN;
+step s1_lock_chunk: LOCK TABLE _timescaledb_internal.drop_perm_chunk IN ACCESS SHARE MODE;
+step s2_drop_hypertable: DROP TABLE drop_perm_ht;
+ERROR:  must be owner of table drop_perm_ht
+step s1_commit: COMMIT;
+step s1_show_chunks: SELECT count(*) FROM show_chunks('drop_perm_ht');
+count
+-----
+    1
+
+
+starting permutation: s1_begin s1_lock_chunk s2_drop_hypertable_cascade s1_commit s1_show_chunks
+step s1_begin: BEGIN;
+step s1_lock_chunk: LOCK TABLE _timescaledb_internal.drop_perm_chunk IN ACCESS SHARE MODE;
+step s2_drop_hypertable_cascade: DROP TABLE IF EXISTS drop_perm_ht CASCADE;
+ERROR:  must be owner of table drop_perm_ht
+step s1_commit: COMMIT;
+step s1_show_chunks: SELECT count(*) FROM show_chunks('drop_perm_ht');
+count
+-----
+    1
+
+
+starting permutation: s1_begin s1_lock_hypertable s2_drop_hypertable s1_commit s1_show_chunks
+step s1_begin: BEGIN;
+step s1_lock_hypertable: LOCK TABLE drop_perm_ht IN ACCESS SHARE MODE;
+step s2_drop_hypertable: DROP TABLE drop_perm_ht;
+ERROR:  must be owner of table drop_perm_ht
+step s1_commit: COMMIT;
+step s1_show_chunks: SELECT count(*) FROM show_chunks('drop_perm_ht');
+count
+-----
+    1
+

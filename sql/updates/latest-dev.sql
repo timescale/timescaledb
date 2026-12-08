@@ -35,38 +35,6 @@ BEGIN
 END
 $$;
 
--- Add the missing NOT NULL constraint, which also propagates it to the chunks.
-DO $$
-DECLARE
-  mat_ht regclass;
-  colname name;
-BEGIN
-  FOR mat_ht, colname IN
-    SELECT a.attrelid::regclass, a.attname
-    FROM _timescaledb_catalog.continuous_agg ca
-    JOIN _timescaledb_catalog.hypertable h ON h.id = ca.mat_hypertable_id
-    JOIN pg_catalog.pg_attribute a
-      ON a.attrelid = pg_catalog.format('%I.%I', h.schema_name, h.table_name)::regclass
-    WHERE pg_catalog.current_setting('server_version_num')::int >= 180000
-      AND a.attnum > 0
-      AND a.attnotnull
-      AND NOT EXISTS (
-        SELECT FROM pg_catalog.pg_constraint c
-        WHERE c.conrelid = a.attrelid AND c.contype = 'n' AND c.conkey = ARRAY[a.attnum])
-  LOOP
-    -- The column cannot contain NULLs, so add the constraint as NOT VALID
-    -- to avoid scanning the chunks and mark it as valid in the catalog.
-    EXECUTE pg_catalog.format('ALTER TABLE %s ADD NOT NULL %I NOT VALID', mat_ht, colname);
-
-    UPDATE pg_catalog.pg_constraint SET convalidated = true
-    WHERE contype = 'n'
-      AND NOT convalidated
-      AND (conrelid = mat_ht OR conrelid IN (
-        SELECT inhrelid FROM pg_catalog.pg_inherits WHERE inhparent = mat_ht));
-  END LOOP;
-END
-$$;
-
 DROP FUNCTION IF EXISTS _timescaledb_functions.get_segmentby_defaults(regclass);
 DROP FUNCTION IF EXISTS _timescaledb_functions.get_orderby_defaults(regclass, text[]);
 
@@ -81,9 +49,10 @@ CREATE OR REPLACE FUNCTION _timescaledb_functions.relation_validate(_relid oid, 
 RETURNS oid LANGUAGE plpgsql AS $$
 DECLARE
   _relkind "char";
+  _relpersistence "char";
   _owner oid;
 BEGIN
-  SELECT c.relkind, c.relowner INTO _relkind, _owner FROM pg_catalog.pg_class c WHERE c.oid = _relid;
+  SELECT c.relkind, c.relpersistence, c.relowner INTO _relkind, _relpersistence, _owner FROM pg_catalog.pg_class c WHERE c.oid = _relid;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION '% with OID % does not exist', _label, _relid USING ERRCODE = 'TS601';
@@ -95,6 +64,10 @@ BEGIN
 
   IF _relkind <> ALL(_relkinds) THEN
     RAISE EXCEPTION '% "%" is not a %', _label, _relid::regclass, CASE WHEN 'v' = ANY(_relkinds) THEN 'view' ELSE 'table' END USING ERRCODE = 'TS601';
+  END IF;
+
+  IF _relpersistence = 't' THEN
+    RAISE EXCEPTION '% "%" is a temporary relation', _label, _relid::regclass USING ERRCODE = 'TS601';
   END IF;
 
   RETURN _owner;
@@ -401,7 +374,7 @@ BEGIN
       FROM pg_catalog.pg_proc p
       JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = _partitioning_func_schema AND p.proname = _partitioning_func
-        AND p.pronargs = 1 AND p.provolatile = 'i' AND p.prokind = 'f'
+        AND p.pronargs = 1 AND p.provolatile = 'i' AND p.prokind = 'f' AND NOT p.proretset
         AND (p.proargtypes[0] = _coltype OR p.proargtypes[0] = 'anyelement'::regtype)
         AND CASE WHEN _num_slices IS NOT NULL THEN
             p.prorettype = 'int4'::regtype
@@ -427,6 +400,10 @@ BEGIN
     FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = _integer_now_func_schema AND p.proname = _integer_now_func AND p.pronargs = 0;
+
+    IF FOUND AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc p WHERE p.oid = _funcid AND p.prokind = 'f' AND NOT p.proretset) THEN
+      RAISE EXCEPTION 'integer now function "%.%" must be a plain function that does not return a set', _integer_now_func_schema, _integer_now_func USING ERRCODE = 'TS601';
+    END IF;
 
     IF FOUND AND NOT pg_catalog.has_function_privilege(_owner, _funcid, 'EXECUTE') THEN
       RAISE EXCEPTION 'table owner "%" cannot execute integer now function "%.%"', _owner::regrole, _integer_now_func_schema, _integer_now_func USING ERRCODE = 'TS601';

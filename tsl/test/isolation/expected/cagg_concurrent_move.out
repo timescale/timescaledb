@@ -1,6 +1,6 @@
 Parsed test spec with 3 sessions
 
-starting permutation: s3_show_thresholds s3_before s1_refresh s2_refresh s3_release s3_after
+starting permutation: s3_show_thresholds s3_before s1_refresh s2_refresh s3_release s2_noop s3_after
 step s3_show_thresholds: 
     SELECT format('%I.%I', ht.schema_name, ht.table_name)::regclass AS hypertable,
            _timescaledb_functions.to_timestamp(watermark) AS watermark
@@ -38,6 +38,7 @@ step s3_release:
 
 step s1_refresh: <... completed>
 step s2_refresh: <... completed>
+step s2_noop: 
 step s3_after: 
     SELECT format('%I.%I', ht.schema_name, ht.table_name)::regclass AS hypertable,
 	   _timescaledb_functions.to_timestamp(lowest_modified_value) AS lowest_modified_value,

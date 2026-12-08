@@ -1794,3 +1794,177 @@ select count(*), min(v), max(v), count(v) from merge_add_col4;
    288 |   7 |   7 |   288
 
 drop table merge_add_col4;
+-- Merging chunks whose slices cover different dimensions fails
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE TABLE merge_diff_dims(time timestamptz NOT NULL, device int, val int);
+SELECT create_hypertable('merge_diff_dims', 'time', chunk_time_interval => interval '1 day');
+       create_hypertable       
+-------------------------------
+ (20,public,merge_diff_dims,t)
+
+SELECT add_dimension('merge_diff_dims', 'device', 2);
+            add_dimension             
+--------------------------------------
+ (25,public,merge_diff_dims,device,t)
+
+INSERT INTO merge_diff_dims VALUES ('2024-01-01 00:00+00', 1, 1), ('2024-01-02 00:00+00', 1, 1);
+SELECT chunk_schema || '.' || chunk_name AS "DD_C1"
+FROM timescaledb_information.chunks WHERE hypertable_name = 'merge_diff_dims' ORDER BY range_start LIMIT 1 \gset
+SELECT chunk_schema || '.' || chunk_name AS "DD_C2"
+FROM timescaledb_information.chunks WHERE hypertable_name = 'merge_diff_dims' ORDER BY range_start DESC LIMIT 1 \gset
+DELETE FROM _timescaledb_catalog.dimension_slice ds
+USING _timescaledb_catalog.chunk c, _timescaledb_catalog.dimension d
+WHERE ds.chunk_id = c.id AND ds.dimension_id = d.id
+  AND c.relid = :'DD_C2'::regclass AND d.column_name = 'device';
+SET timescaledb.enable_merge_multidim_chunks = true;
+\set ON_ERROR_STOP 0
+CALL merge_chunks(:'DD_C1', :'DD_C2');
+ERROR:  cannot merge chunks with different dimensions
+CALL merge_chunks(:'DD_C2', :'DD_C1');
+ERROR:  cannot merge chunks with different dimensions
+\set ON_ERROR_STOP 1
+RESET timescaledb.enable_merge_multidim_chunks;
+DROP TABLE merge_diff_dims;
+-- Concurrent merge cannot run from a function
+CREATE TABLE merge_func(time timestamptz NOT NULL, val int);
+SELECT table_name FROM create_hypertable('merge_func', 'time', chunk_time_interval => interval '1 day');
+ table_name 
+------------
+ merge_func
+
+INSERT INTO merge_func VALUES ('2024-01-01 00:00+00', 1), ('2024-01-02 00:00+00', 2);
+CREATE FUNCTION merge_func_concurrently() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  chunks regclass[] := (SELECT array_agg(c) FROM show_chunks('merge_func') c);
+BEGIN
+  CALL merge_chunks_concurrently(chunks);
+END
+$$;
+CREATE FUNCTION merge_func_two_chunks() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  chunks regclass[] := (SELECT array_agg(c ORDER BY c) FROM show_chunks('merge_func') c);
+BEGIN
+  CALL merge_chunks(chunks[1], chunks[2], concurrently => true);
+END
+$$;
+CREATE PROCEDURE merge_proc_concurrently() LANGUAGE plpgsql AS $$
+DECLARE
+  chunks regclass[] := (SELECT array_agg(c) FROM show_chunks('merge_func') c);
+BEGIN
+  CALL merge_chunks_concurrently(chunks);
+END
+$$;
+\set ON_ERROR_STOP 0
+SELECT merge_func_concurrently();
+ERROR:  merge_chunks cannot be executed from a function
+SELECT merge_func_two_chunks();
+ERROR:  merge_chunks cannot be executed from a function
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM show_chunks('merge_func');
+ count 
+-------
+     2
+
+CALL merge_proc_concurrently();
+SELECT count(*) FROM show_chunks('merge_func');
+ count 
+-------
+     1
+
+DROP FUNCTION merge_func_concurrently();
+DROP FUNCTION merge_func_two_chunks();
+DROP PROCEDURE merge_proc_concurrently();
+DROP TABLE merge_func;
+-- Rebuilding compressed data for merge_chunks runs index expressions as the
+-- table owner
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE FUNCTION merge_owner_check(t timestamptz) RETURNS timestamptz
+LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF current_user <> 'default_perm_user' THEN
+    RAISE EXCEPTION 'index expression run as %', current_user;
+  END IF;
+  RETURN t;
+END $$;
+CREATE TABLE merge_owner(time timestamptz NOT NULL, device int);
+SELECT table_name FROM create_hypertable('merge_owner', 'time', chunk_time_interval => interval '1 day');
+ table_name  
+-------------
+ merge_owner
+
+CREATE INDEX merge_owner_expr ON merge_owner(merge_owner_check(time));
+INSERT INTO merge_owner
+SELECT '2024-01-01 00:00+00'::timestamptz + i * interval '1 hour', i % 3 FROM generate_series(0, 47) i;
+ALTER TABLE merge_owner SET (timescaledb.compress, timescaledb.compress_segmentby = 'device', timescaledb.compress_orderby = 'time');
+SELECT count(compress_chunk(c)) FROM show_chunks('merge_owner') c;
+ count 
+-------
+     2
+
+ALTER TABLE merge_owner ADD COLUMN v int DEFAULT 7;
+SELECT min(c) AS merge_owner_c1, max(c) AS merge_owner_c2 FROM show_chunks('merge_owner') c \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+SET timescaledb.enable_in_memory_recompression TO off;
+CALL merge_chunks(:'merge_owner_c1', :'merge_owner_c2');
+RESET timescaledb.enable_in_memory_recompression;
+SELECT current_user;
+ current_user 
+--------------
+ super_user
+
+SELECT count(*), min(v), max(v) FROM merge_owner;
+ count | min | max 
+-------+-----+-----
+    48 |   7 |   7
+
+SELECT count(*) FROM show_chunks('merge_owner');
+ count 
+-------
+     1
+
+DROP TABLE merge_owner;
+DROP FUNCTION merge_owner_check(timestamptz);
+-- Concurrent merge_chunks loads chunk index expressions as the table owner
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE SCHEMA merge_owner_chunks AUTHORIZATION :ROLE_DEFAULT_PERM_USER;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE FUNCTION merge_owner_pred() RETURNS bool
+LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF current_user <> 'default_perm_user' THEN
+    RAISE EXCEPTION 'index expression run as %', current_user;
+  END IF;
+  RETURN true;
+END $$;
+CREATE TABLE merge_owner(time timestamptz NOT NULL, device int);
+SELECT table_name FROM create_hypertable('merge_owner', 'time', chunk_time_interval => interval '1 day', associated_schema_name => 'merge_owner_chunks');
+ table_name  
+-------------
+ merge_owner
+
+INSERT INTO merge_owner
+SELECT '2024-01-01 00:00+00'::timestamptz + i * interval '1 hour', i % 3 FROM generate_series(0, 47) i;
+SELECT min(c)::regclass AS merge_owner_c1, max(c)::regclass AS merge_owner_c2 FROM show_chunks('merge_owner') c \gset
+CREATE INDEX merge_owner_pred_idx1 ON :merge_owner_c1(device) WHERE merge_owner_pred();
+CREATE INDEX merge_owner_pred_idx2 ON :merge_owner_c2(device) WHERE merge_owner_pred();
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CALL merge_chunks(:'merge_owner_c1', :'merge_owner_c2', concurrently => true);
+SELECT current_user;
+ current_user 
+--------------
+ super_user
+
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+SELECT count(*) FROM merge_owner;
+ count 
+-------
+    48
+
+SELECT count(*) FROM show_chunks('merge_owner');
+ count 
+-------
+     1
+
+DROP TABLE merge_owner;
+DROP FUNCTION merge_owner_pred();
+DROP SCHEMA merge_owner_chunks;

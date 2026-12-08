@@ -8,7 +8,6 @@ set(TEST_FILES_SHARED
     constraint_aware_append.sql
     decompress_join.sql
     decompress_placeholdervar.sql
-    gapfill_bug.sql
     generated_columns.sql
     lateral_subquery.sql
     osm_api.sql

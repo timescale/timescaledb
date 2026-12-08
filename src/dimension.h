@@ -175,9 +175,11 @@ extern TSDLLEXPORT const Dimension *
 ts_hyperspace_get_dimension_by_attno(const Hyperspace *hs, DimensionType type, AttrNumber attno);
 extern TSDLLEXPORT Dimension *
 ts_hyperspace_get_mutable_dimension_by_name(Hyperspace *hs, DimensionType type, const char *name);
+extern int ts_dimension_count_by_hypertable_id(int32 hypertable_id);
 extern DimensionVec *ts_dimension_get_slices(const Dimension *dim);
 extern int ts_dimension_set_type(Dimension *dim, Oid newtype);
 extern TSDLLEXPORT Oid ts_dimension_get_partition_type(const Dimension *dim);
+extern TSDLLEXPORT void ts_dimension_check_column_type(const Dimension *dim, Oid atttypid);
 extern int ts_dimension_set_name(Dimension *dim, const char *newname);
 extern TSDLLEXPORT int ts_dimension_set_chunk_interval(Dimension *dim, int64 chunk_interval);
 extern int ts_dimension_set_compress_interval(Dimension *dim, int64 compress_interval);
@@ -193,6 +195,7 @@ extern TSDLLEXPORT DimensionInfo *ts_dimension_info_create_closed(Oid table_reli
 																  int32 num_slices,
 																  regproc partitioning_func);
 
+extern DimensionInfo *ts_dimension_info_from_arg(const DimensionInfo *arg);
 extern void ts_dimension_info_validate(DimensionInfo *info);
 extern int32 ts_dimension_add_from_info(DimensionInfo *info);
 extern void ts_dimensions_rename_schema_name(const char *old_name, const char *new_name);

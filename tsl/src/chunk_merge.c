@@ -50,6 +50,7 @@
 #include "ts_catalog/chunk_rewrite.h"
 #include "ts_catalog/compression_chunk_size.h"
 #include "ts_catalog/compression_settings.h"
+#include "utils.h"
 
 typedef struct RelationMergeInfo
 {
@@ -1037,7 +1038,10 @@ chunk_merge_chunks(PG_FUNCTION_ARGS)
 
 	if (concurrently)
 	{
-		PreventInTransactionBlock(true, "merge_chunks");
+		bool nonatomic = fcinfo->context && IsA(fcinfo->context, CallContext) &&
+						 !castNode(CallContext, fcinfo->context)->atomic;
+
+		PreventInTransactionBlock(nonatomic, "merge_chunks");
 	}
 
 	if (chunks_array == NULL)
@@ -1122,6 +1126,7 @@ chunk_merge_chunks(PG_FUNCTION_ARGS)
 		 * pg_depends and concurrent operations will probably fail anyway if
 		 * we remove the objects. We might as well fail with a deadlock.
 		 */
+		ts_check_relation_owner(relid, false);
 		chunk = ts_chunk_get_by_relid_locked(relid, lockmode, &slice_lock, false);
 
 		if (chunk == NULL)
@@ -1301,6 +1306,30 @@ chunk_merge_chunks(PG_FUNCTION_ARGS)
 							   get_rel_name(relinfos[i - 1].chunk->hypertable_relid))));
 		}
 
+		/* All chunks must have slices for the same dimensions */
+		if (i > 0)
+		{
+			const Hypercube *first_cube = relinfos[0].chunk->cube;
+			bool same_dimensions = chunk->cube->num_slices == first_cube->num_slices;
+
+			for (int s = 0; same_dimensions && s < first_cube->num_slices; s++)
+			{
+				same_dimensions = chunk->cube->slices[s]->fd.dimension_id ==
+								  first_cube->slices[s]->fd.dimension_id;
+			}
+
+			if (!same_dimensions)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("cannot merge chunks with different dimensions"),
+						 errdetail("Chunk \"%s\" and chunk \"%s\" have slices in different "
+								   "dimensions.",
+								   get_rel_name(chunk->fd.relid),
+								   get_rel_name(relinfos[0].chunk->fd.relid))));
+			}
+		}
+
 		/*
 		 * It might not be possible to merge two chunks with different
 		 * storage, so better safe than sorry for now.
@@ -1392,7 +1421,11 @@ chunk_merge_chunks(PG_FUNCTION_ARGS)
 			continue;
 		}
 
+		/* Run index expressions as the table owner */
+		TSSecurityContext secctx;
+		ts_security_context_enter(relinfo->rel->rd_rel->relowner, 0, &secctx);
 		rebuild_compressed_chunk(relinfo->chunk);
+		ts_security_context_exit(&secctx);
 
 		MemoryContext old_mcxt = MemoryContextSwitchTo(merge_cxt);
 		relinfo->chunk = ts_chunk_get_by_relid(relinfo->relid, true);

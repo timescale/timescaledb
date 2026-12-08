@@ -285,3 +285,19 @@ ROLLBACK;
 \set ON_ERROR_STOP 0
 UPDATE _timescaledb_catalog.dimension SET column_type = 'uuid' WHERE hypertable_id = :dim_ht AND column_name = 'time';
 \set ON_ERROR_STOP 1
+
+-- integer now functions must be plain functions that do not return a set
+CREATE FUNCTION check_now_srf() RETURNS SETOF bigint LANGUAGE sql STABLE AS 'SELECT 1::bigint';
+\set ON_ERROR_STOP 0
+UPDATE _timescaledb_catalog.dimension SET integer_now_func_schema = 'pg_catalog', integer_now_func = 'row_number' WHERE hypertable_id = :dim_ht AND column_name = 'time';
+UPDATE _timescaledb_catalog.dimension SET integer_now_func_schema = 'pg_catalog', integer_now_func = 'count' WHERE hypertable_id = :dim_ht AND column_name = 'time';
+UPDATE _timescaledb_catalog.dimension SET integer_now_func_schema = 'public', integer_now_func = 'check_now_srf' WHERE hypertable_id = :dim_ht AND column_name = 'time';
+\set ON_ERROR_STOP 1
+-- an invalid integer now function in the catalog is not called
+BEGIN;
+ALTER TABLE _timescaledb_catalog.dimension DROP CONSTRAINT dimension_validate_check;
+UPDATE _timescaledb_catalog.dimension SET integer_now_func_schema = 'pg_catalog', integer_now_func = 'row_number' WHERE hypertable_id = :dim_ht AND column_name = 'time';
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.subtract_integer_from_now('check_dim', 1);
+\set ON_ERROR_STOP 1
+ROLLBACK;

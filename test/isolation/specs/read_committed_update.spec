@@ -34,6 +34,7 @@ step "s1_update"	{ UPDATE hyper SET val = val + 1 WHERE id = 'a' AND ts = '2026-
 step "s1_update_pk"	{ UPDATE hyper_pk SET val = val + 1 WHERE id = 'a' AND ts = '2026-10-27 08:53:48' RETURNING *; }
 step "s1_update_val"	{ UPDATE hyper SET val = 10 WHERE id = 'a' RETURNING *; }
 step "s1_delete"	{ DELETE FROM hyper WHERE id = 'a' RETURNING *; }
+step "s1_update_id"	{ UPDATE hyper SET id = 'z' WHERE id = 'a' RETURNING *; }
 step "s1_commit"	{ COMMIT; }
 
 session "s2"
@@ -43,10 +44,24 @@ step "s2_update_val1"	{ UPDATE hyper SET val = val + 1 WHERE id = 'a' AND val = 
 step "s2_delete"	{ DELETE FROM hyper WHERE id = 'a' AND ts = '2026-10-27 08:53:48' RETURNING *; }
 step "s2_delete_pk"	{ DELETE FROM hyper_pk WHERE id = 'a' AND ts = '2026-10-27 08:53:48' RETURNING *; }
 step "s2_update_from"	{ UPDATE hyper SET val = hyper.val + src.val FROM src WHERE hyper.id = src.id RETURNING hyper.*; }
+step "s2_merge"	{
+  MERGE INTO hyper h USING (VALUES ('a', '2026-10-29 10:00'::timestamp, 5)) s(id, ts, val) ON h.id = s.id
+  WHEN MATCHED THEN UPDATE SET val = s.val
+  WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.ts, s.val);
+}
+step "s2_merge_two"	{
+  MERGE INTO hyper h USING (VALUES ('b', '2026-10-28 10:00'::timestamp, 6), ('a', '2026-10-29 10:00'::timestamp, 5)) s(id, ts, val) ON h.id = s.id
+  WHEN MATCHED THEN UPDATE SET val = s.val
+  WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.ts, s.val);
+}
 
 session "s3"
 step "s3_select"	{ SELECT * FROM hyper ORDER BY id; }
 step "s3_select_pk"	{ SELECT * FROM hyper_pk ORDER BY id; }
+step "s3_select_days"	{
+  SELECT * FROM hyper WHERE ts >= '2026-10-28' AND ts < '2026-10-29';
+  SELECT * FROM hyper WHERE ts >= '2026-10-29' AND ts < '2026-10-30';
+}
 
 # Waiting UPDATE/DELETE must act on the updated row
 permutation "s1_begin" "s1_update" "s2_update" "s1_commit" "s3_select"
@@ -60,3 +75,10 @@ permutation "s1_begin" "s1_update_val" "s2_update_val1" "s1_commit" "s3_select"
 
 # Waiting UPDATE must skip a row deleted by the other session
 permutation "s1_begin" "s1_delete" "s2_update" "s1_commit" "s3_select"
+
+# Waiting MERGE must insert into the right chunk when the matched row is deleted
+permutation "s1_begin" "s1_delete" "s2_merge" "s1_commit" "s3_select" "s3_select_days"
+permutation "s1_begin" "s1_delete" "s2_merge_two" "s1_commit" "s3_select" "s3_select_days"
+
+# Waiting MERGE must run NOT MATCHED actions when the matched row no longer joins
+permutation "s1_begin" "s1_update_id" "s2_merge" "s1_commit" "s3_select" "s3_select_days"

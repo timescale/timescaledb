@@ -1,0 +1,1 @@
+Fixes: #11228 Fix crash in COPY when a chunk is closed while a row is being inserted

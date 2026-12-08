@@ -114,24 +114,6 @@ cache_invalidate_relcache_callback(Datum arg, Oid relid)
 	}
 }
 
-TS_FUNCTION_INFO_V1(ts_timescaledb_invalidate_cache);
-
-/*
- * Force a cache invalidation for a catalog table.
- *
- * This function is used for debugging purposes and triggers a cache
- * invalidation.
- *
- * The first argument should be the catalog table that has changed, warranting a
- * cache invalidation.
- */
-Datum
-ts_timescaledb_invalidate_cache(PG_FUNCTION_ARGS)
-{
-	ts_catalog_invalidate_cache(PG_GETARG_OID(0), CMD_UPDATE);
-	PG_RETURN_VOID();
-}
-
 static void
 cache_invalidate_xact_end(XactEvent event, void *arg)
 {

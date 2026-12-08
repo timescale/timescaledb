@@ -1,0 +1,1 @@
+Fixes: #11228 Fix crash with expression indexes on compressed chunks

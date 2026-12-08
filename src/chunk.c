@@ -614,7 +614,7 @@ set_attoptions(Relation ht_rel, Oid chunk_oid)
 
 	if (alter_cmds != NIL)
 	{
-		AlterTableInternal(chunk_oid, alter_cmds, false);
+		ts_alter_table_with_event_trigger(chunk_oid, NULL, alter_cmds, false);
 		list_free_deep(alter_cmds);
 	}
 }
@@ -640,6 +640,40 @@ static void
 copy_hypertable_acl_to_relid(const Hypertable *ht, const Oid owner_id, const Oid relid)
 {
 	ts_copy_relation_acl(ht->main_table_relid, relid, owner_id);
+}
+
+/* Define the chunk table, firing event triggers if enabled */
+static ObjectAddress
+chunk_define_table(CreateStmt *stmt, char relkind, Oid owner)
+{
+	ObjectAddress address;
+	bool pushed = ts_guc_enable_event_triggers && EventTriggerBeginCompleteQuery();
+
+	PG_TRY();
+	{
+		if (ts_guc_enable_event_triggers)
+		{
+			EventTriggerDDLCommandStart((Node *) stmt);
+		}
+
+		address = ts_relation_define(stmt, relkind, owner);
+
+		if (pushed)
+		{
+			EventTriggerCollectSimpleCommand(address, InvalidObjectAddress, (Node *) stmt);
+			EventTriggerDDLCommandEnd((Node *) stmt);
+		}
+	}
+	PG_FINALLY();
+	{
+		if (pushed)
+		{
+			EventTriggerEndCompleteQuery();
+		}
+	}
+	PG_END_TRY();
+
+	return address;
 }
 
 /*
@@ -716,22 +750,7 @@ ts_chunk_create_table(const Chunk *chunk, const Hypertable *ht, const char *sche
 	stmt.relation->relpersistence = rel->rd_rel->relpersistence;
 	owner = rel->rd_rel->relowner;
 
-	/* Prepare event trigger state and invoke ddl_command_start triggers */
-	if (ts_guc_enable_event_triggers)
-	{
-		EventTriggerBeginCompleteQuery();
-		EventTriggerDDLCommandStart((Node *) &stmt);
-	}
-
-	address = ts_relation_define(&stmt, chunk->relkind, owner);
-
-	/* Invoke ddl_command_end triggers and clean up the event trigger state */
-	if (ts_guc_enable_event_triggers)
-	{
-		EventTriggerCollectSimpleCommand(address, InvalidObjectAddress, (Node *) &stmt);
-		EventTriggerDDLCommandEnd((Node *) &stmt);
-		EventTriggerEndCompleteQuery();
-	}
+	address = chunk_define_table(&stmt, chunk->relkind, owner);
 
 	/* Make the newly defined relation visible so that we can update the
 	 * ACL. */
@@ -1391,14 +1410,9 @@ chunk_add_inheritance(Chunk *chunk, const Hypertable *ht)
 								 (char *) ts_chunk_get_table_name(chunk),
 								 0),
 	};
-	LOCKMODE lockmode = AlterTableGetLockLevel(alterstmt.cmds);
-	AlterTableUtilityContext atcontext = {
-		.relid = AlterTableLookupRelation(&alterstmt, lockmode),
-	};
+	Oid relid = ts_alter_table_stmt_with_event_trigger(&alterstmt);
 
-	AlterTable(&alterstmt, lockmode, &atcontext);
-
-	chunk_reset_inherited_flags(atcontext.relid);
+	chunk_reset_inherited_flags(relid);
 }
 
 static Chunk *
@@ -1610,6 +1624,19 @@ chunk_create_from_point_after_lock(const Hypertable *ht, const Point *p)
 	return chunk_create_from_hypercube_after_lock(ht, cube, NULL, NULL);
 }
 
+/* Error out if the hypertable dimensions changed since the hyperspace was read. */
+static void
+chunk_check_hyperspace_current(const Hypertable *ht)
+{
+	if (ts_dimension_count_by_hypertable_id(ht->fd.id) != ht->space->num_dimensions)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("dimensions of hypertable \"%s\" changed during the statement",
+						get_rel_name(ht->main_table_relid))));
+	}
+}
+
 Chunk *
 ts_chunk_find_or_create_without_cuts(const Hypertable *ht, Hypercube *hc, const char *schema_name,
 									 const char *table_name, Oid chunk_table_relid, bool *created)
@@ -1619,12 +1646,22 @@ ts_chunk_find_or_create_without_cuts(const Hypertable *ht, Hypercube *hc, const 
 
 	DEBUG_WAITPOINT("find_or_create_chunk_start");
 
+	/* The hypercube must have a slice for every dimension of the hypertable */
+	if (hc->num_slices != ht->space->num_dimensions)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("dimensions of hypertable \"%s\" changed during the statement",
+						get_rel_name(ht->main_table_relid))));
+	}
+
 	stub = chunk_collides(ht, hc);
 
 	if (NULL == stub)
 	{
 		/* Serialize chunk creation around the root hypertable */
 		LockRelationOid(ht->main_table_relid, ShareUpdateExclusiveLock);
+		chunk_check_hyperspace_current(ht);
 
 		/* Check again after lock */
 		stub = chunk_collides(ht, hc);
@@ -1732,6 +1769,8 @@ ts_chunk_create_for_point(const Hypertable *ht, const Point *p, LOCKMODE chunk_l
 	LockRelationOid(ht->main_table_relid, ShareUpdateExclusiveLock);
 
 	DEBUG_WAITPOINT("chunk_create_for_point");
+
+	chunk_check_hyperspace_current(ht);
 
 	/*
 	 * Recheck if someone else created the chunk before we got the table
@@ -2968,18 +3007,6 @@ chunk_simple_scan_by_relid(Oid relid, FormData_chunk *form, bool missing_ok)
 	return chunk_simple_scan(&iterator, form, missing_ok, displaykey);
 }
 
-static bool
-chunk_simple_scan_by_name(const char *schema, const char *table, FormData_chunk *form,
-						  bool missing_ok)
-{
-	if (schema == NULL || table == NULL)
-	{
-		return false;
-	}
-
-	return chunk_simple_scan_by_relid(ts_get_relation_relid(schema, table, true), form, missing_ok);
-}
-
 bool
 ts_chunk_simple_scan_by_reloid(Oid reloid, FormData_chunk *form, bool missing_ok)
 {
@@ -3033,14 +3060,6 @@ ts_chunk_id_from_relid(PG_FUNCTION_ARGS)
 	PG_RETURN_INT32(last_id);
 }
 
-bool
-ts_chunk_exists_relid(Oid relid)
-{
-	FormData_chunk form;
-
-	return ts_chunk_simple_scan_by_reloid(relid, &form, true);
-}
-
 /*
  * Returns 0 if there is no chunk with such reloid.
  */
@@ -3055,14 +3074,6 @@ ts_chunk_get_hypertable_id_by_reloid(Oid reloid)
 	}
 
 	return 0;
-}
-
-FormData_chunk
-ts_chunk_get_formdata(int32 chunk_id)
-{
-	FormData_chunk fd;
-	chunk_simple_scan_by_id(chunk_id, &fd, /* missing_ok = */ false);
-	return fd;
 }
 
 /*
@@ -3087,43 +3098,6 @@ ts_chunk_get_relid(int32 chunk_id, bool missing_ok)
 	}
 
 	return relid;
-}
-
-/*
- * Get the schema (namespace) of a chunk given its ID.
- *
- * This is a lightweight way to get the schema of a chunk without creating a
- * full Chunk object that joins in constraints, etc.
- */
-Oid
-ts_chunk_get_schema_id(int32 chunk_id, bool missing_ok)
-{
-	FormData_chunk form = { 0 };
-
-	if (!chunk_simple_scan_by_id(chunk_id, &form, missing_ok))
-	{
-		return InvalidOid;
-	}
-
-	return get_rel_namespace(form.relid);
-}
-
-bool
-ts_chunk_get_id(const char *schema, const char *table, int32 *chunk_id, bool missing_ok)
-{
-	FormData_chunk form = { 0 };
-
-	if (!chunk_simple_scan_by_name(schema, table, &form, missing_ok))
-	{
-		return false;
-	}
-
-	if (NULL != chunk_id)
-	{
-		*chunk_id = form.id;
-	}
-
-	return true;
 }
 
 /* Delete the chunk tuple.
@@ -3512,7 +3486,7 @@ chunk_update_catalog_tuple(ItemPointer tid, FormData_chunk *update)
  * from the catalog table is expected to first call this function. Refer to
  * chunk_update_catalog_tuple() for more details.
  */
-static bool
+static void
 lock_chunk_tuple(int32 chunk_id, ItemPointer tid, FormData_chunk *form)
 {
 	ScanTupLock scantuplock = {
@@ -3575,7 +3549,7 @@ lock_chunk_tuple(int32 chunk_id, ItemPointer tid, FormData_chunk *form)
 	}
 	ts_scan_iterator_close(&iterator);
 
-	return success;
+	Ensure(success, "chunk id %d not found", chunk_id);
 }
 
 /*
@@ -3697,10 +3671,8 @@ ts_chunk_clear_status(Chunk *chunk, int32 status)
 
 	FormData_chunk form;
 	ItemPointerData tid;
-	bool PG_USED_FOR_ASSERTS_ONLY found;
 
-	found = lock_chunk_tuple(chunk->fd.id, &tid, &form);
-	Assert(found);
+	lock_chunk_tuple(chunk->fd.id, &tid, &form);
 
 	/* applying the flags after locking the metadata tuple */
 	int32 old_status = form.status;
@@ -3733,10 +3705,8 @@ ts_chunk_add_status(Chunk *chunk, int32 status)
 	}
 	FormData_chunk form;
 	ItemPointerData tid;
-	bool PG_USED_FOR_ASSERTS_ONLY found;
 
-	found = lock_chunk_tuple(chunk->fd.id, &tid, &form);
-	Assert(found);
+	lock_chunk_tuple(chunk->fd.id, &tid, &form);
 
 	/* Somebody could update the status before we are able to lock it so check again */
 	if (ts_flags_are_set_32(form.status, CHUNK_STATUS_FROZEN))
@@ -3786,10 +3756,8 @@ ts_chunk_set_compressed(Chunk *chunk)
 
 	FormData_chunk form;
 	ItemPointerData tid;
-	bool PG_USED_FOR_ASSERTS_ONLY found;
 
-	found = lock_chunk_tuple(chunk->fd.id, &tid, &form);
-	Assert(found);
+	lock_chunk_tuple(chunk->fd.id, &tid, &form);
 
 	/* Somebody could update the status before we are able to lock it so check again */
 	if (ts_flags_are_set_32(form.status, CHUNK_STATUS_FROZEN))
@@ -3833,10 +3801,8 @@ ts_chunk_clear_compressed(Chunk *chunk)
 
 	FormData_chunk form;
 	ItemPointerData tid;
-	bool PG_USED_FOR_ASSERTS_ONLY found;
 
-	found = lock_chunk_tuple(chunk->fd.id, &tid, &form);
-	Assert(found);
+	lock_chunk_tuple(chunk->fd.id, &tid, &form);
 
 	/* Somebody could update the status before we are able to lock it so check again */
 	if (ts_flags_are_set_32(form.status, CHUNK_STATUS_FROZEN))
@@ -3966,6 +3932,9 @@ ts_chunk_drop_by_relid(Oid relid, DropBehavior behavior, int32 log_level)
 
 	/* Remove the chunk from the chunk table */
 	ts_chunk_delete_by_relid(relid, behavior);
+
+	/* Compressed relations have no chunk row, so clean up rewrite entries here */
+	ts_chunk_rewrite_delete(relid, false);
 
 	/* Drop the table */
 	performDeletion(&objaddr, behavior, 0);
@@ -5562,9 +5531,14 @@ ts_merge_two_chunks(PG_FUNCTION_ARGS)
 	bool concurrently = PG_ARGISNULL(2) ? false : PG_GETARG_BOOL(2);
 	ArrayType *chunk_array =
 		construct_array(chunks, 2, REGCLASSOID, sizeof(Oid), true, TYPALIGN_INT);
-	return DirectFunctionCall2(ts_cm_functions->merge_chunks,
-							   PointerGetDatum(chunk_array),
-							   BoolGetDatum(concurrently));
+	LOCAL_FCINFO(merge_fcinfo, 2);
+
+	/* Pass on the CALL context so merge can check for an atomic caller */
+	InitFunctionCallInfoData(*merge_fcinfo, NULL, 2, InvalidOid, fcinfo->context, NULL);
+	FC_SET_ARG(merge_fcinfo, 0, PointerGetDatum(chunk_array));
+	FC_SET_ARG(merge_fcinfo, 1, BoolGetDatum(concurrently));
+
+	return ts_cm_functions->merge_chunks(merge_fcinfo);
 }
 
 TS_FUNCTION_INFO_V1(ts_merge_chunks_concurrently);
@@ -5574,7 +5548,7 @@ ts_merge_chunks_concurrently(PG_FUNCTION_ARGS)
 {
 	LOCAL_FCINFO(merge_fcinfo, 2);
 
-	InitFunctionCallInfoData(*merge_fcinfo, NULL, 2, InvalidOid, NULL, NULL);
+	InitFunctionCallInfoData(*merge_fcinfo, NULL, 2, InvalidOid, fcinfo->context, NULL);
 
 	if (PG_ARGISNULL(0))
 	{

@@ -1,0 +1,1 @@
+Fixes: #11297 Fix crash when transaction_per_chunk CREATE INDEX, concurrent merge or the recompression policy runs from a function

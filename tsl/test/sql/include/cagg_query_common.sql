@@ -995,3 +995,17 @@ SELECT * FROM cagg_1_week_offset;
 SELECT time_bucket('1 week', time, origin=>'2000-01-02 01:00:00 PST'::timestamptz), max(value) FROM temperature GROUP BY 1 ORDER BY 1;
 
 DROP VIEW caggs_info;
+
+-- ORDER BY a whole-row reference to a grouped subquery over a cagg
+SET timescaledb.enable_cagg_reorder_groupby = true;
+SELECT q FROM (
+  SELECT m.location, m.timec, max(m.minl) AS a, max(m.sumt) AS b, max(m.sumh) AS c, count(*) AS d
+  FROM mat_m1 m JOIN conditions c ON c.location = m.location
+  GROUP BY m.location, m.timec
+) q ORDER BY q LIMIT 1;
+SELECT q FROM (
+  SELECT m.location, m.timec, max(m.minl) AS a, max(m.sumt) AS b, max(m.sumh) AS c, count(*) AS d
+  FROM mat_m1 m, conditions c WHERE c.location = m.location
+  GROUP BY m.location, m.timec
+) q ORDER BY q LIMIT 1;
+RESET timescaledb.enable_cagg_reorder_groupby;
