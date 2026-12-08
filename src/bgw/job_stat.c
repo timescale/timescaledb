@@ -6,6 +6,7 @@
 #include <postgres.h>
 
 #include <access/xact.h>
+#include <common/int.h>
 #include <math.h>
 #include <stdlib.h>
 #include <utils/builtins.h>
@@ -197,6 +198,14 @@ typedef struct
 	BgwJob *job;
 } JobResultCtx;
 
+/* Length of a day and time interval with days counted as 24 hours */
+static bool
+interval_period(const Interval *interval, int64 *period)
+{
+	return !pg_mul_s64_overflow(interval->day, USECS_PER_DAY, period) &&
+		   !pg_add_s64_overflow(*period, interval->time, period);
+}
+
 /*
  * logic is the following
  * Ideally we would return
@@ -293,9 +302,31 @@ ts_get_next_scheduled_execution_slot(BgwJob *job, TimestampTz finish_time)
 			result = timebucket_fini;
 		}
 	}
+	/* Step by a fixed length when day and time have opposite signs so DST cannot cancel the step */
+	Interval fixed_step = { 0 };
+	Interval *schedint = &job->fd.schedule_interval;
+	if (schedint->month == 0 &&
+		((schedint->day > 0 && schedint->time < 0) || (schedint->day < 0 && schedint->time > 0)) &&
+		interval_period(schedint, &fixed_step.time))
+	{
+		schedint_datum = IntervalPGetDatum(&fixed_step);
+	}
+
 	while (DatumGetTimestampTz(result) <= finish_time)
 	{
-		result = DirectFunctionCall2(timestamptz_pl_interval, result, schedint_datum);
+		Datum next = DirectFunctionCall2(timestamptz_pl_interval, result, schedint_datum);
+
+		CHECK_FOR_INTERRUPTS();
+
+		if (DatumGetTimestampTz(next) <= DatumGetTimestampTz(result))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("schedule interval of job %d does not advance the next start",
+							job->fd.id),
+					 errhint("Use alter_job to set a positive schedule interval.")));
+		}
+		result = next;
 	}
 	return DatumGetTimestampTz(result);
 }
@@ -413,6 +444,18 @@ calculate_next_start_on_failure(TimestampTz finish_time, int consecutive_failure
 
 		res = DatumGetTimestampTz(
 			DirectFunctionCall2(timestamptz_pl_interval, TimestampTzGetDatum(last_finish), ival));
+
+		/* for fixed_schedules, we make sure that if the calculated next_start time
+		 * surpasses the next scheduled slot, then next_start will be set to the value
+		 * of the next scheduled slot, so we don't get off track */
+		if (job->fd.fixed_schedule)
+		{
+			TimestampTz next_slot = ts_get_next_scheduled_execution_slot(job, finish_time);
+			if (res > next_slot)
+			{
+				res = next_slot;
+			}
+		}
 		res_set = true;
 		ReleaseCurrentSubTransaction();
 		MemoryContextSwitchTo(oldctx);
@@ -435,22 +478,17 @@ calculate_next_start_on_failure(TimestampTz finish_time, int consecutive_failure
 	Assert(CurrentMemoryContext == oldctx);
 	if (!res_set)
 	{
-		TimestampTz nowt;
-		/* job->fd_retry_period is a valid non-null value */
-		nowt = ts_timer_get_current_timestamp();
-		res = DatumGetTimestampTz(DirectFunctionCall2(timestamptz_pl_interval,
-													  TimestampTzGetDatum(nowt),
-													  IntervalPGetDatum(&job->fd.retry_period)));
-	}
-	/* for fixed_schedules, we make sure that if the calculated next_start time
-	 * surpasses the next scheduled slot, then next_start will be set to the value
-	 * of the next scheduled slot, so we don't get off track */
-	if (job->fd.fixed_schedule)
-	{
-		TimestampTz next_slot = ts_get_next_scheduled_execution_slot(job, finish_time);
-		if (res > next_slot)
+		TimestampTz nowt = ts_timer_get_current_timestamp();
+		TimestampTz retry_at;
+
+		/* Wait the minimum time when now plus retry_period is out of range */
+		if (ts_bgw_job_add_interval(nowt, &job->fd.retry_period, &retry_at))
 		{
-			res = next_slot;
+			res = retry_at;
+		}
+		else
+		{
+			res = TimestampTzPlusMilliseconds(nowt, MIN_WAIT_AFTER_CRASH_MS);
 		}
 	}
 	return res;
@@ -680,7 +718,8 @@ ts_bgw_job_stat_mark_start(BgwJob *job)
 	pgstat_report_activity(STATE_IDLE, NULL);
 }
 
-void
+/* Returns false if the job was deleted during execution */
+bool
 ts_bgw_job_stat_mark_end(BgwJob *job, JobResult result, Jsonb *edata)
 {
 	JobResultCtx res = {
@@ -699,7 +738,7 @@ ts_bgw_job_stat_mark_end(BgwJob *job, JobResult result, Jsonb *edata)
 			elog(WARNING,
 				 "skipping job statistics update for job %d, job was deleted during execution",
 				 job->fd.id);
-			return;
+			return false;
 		}
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
@@ -709,6 +748,8 @@ ts_bgw_job_stat_mark_end(BgwJob *job, JobResult result, Jsonb *edata)
 	ts_bgw_job_stat_history_update(JOB_STAT_HISTORY_UPDATE_END, job, result, edata);
 
 	pgstat_report_activity(STATE_IDLE, NULL);
+
+	return true;
 }
 
 void
@@ -807,16 +848,6 @@ ts_bgw_job_stat_upsert_next_start(int32 bgw_job_id, TimestampTz next_start)
 		bgw_job_stat_insert_relation(rel, bgw_job_id, false, next_start);
 	}
 	table_close(rel, NoLock);
-}
-
-bool
-ts_bgw_job_stat_should_execute(BgwJobStat *jobstat, BgwJob *job)
-{
-	/*
-	 * Stub to allow the system to disable jobs based on the number of crashes
-	 * or failures.
-	 */
-	return true;
 }
 
 TimestampTz

@@ -1,0 +1,1 @@
+Fixes: #11293 Fix crash when the continuous aggregate policy compresses chunks from PL/pgSQL code

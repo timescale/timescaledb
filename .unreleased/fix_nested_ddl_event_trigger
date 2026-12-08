@@ -1,0 +1,1 @@
+Fixes: #11326 Fix crash and stale dimension type when DDL on a hypertable runs inside another DDL statement

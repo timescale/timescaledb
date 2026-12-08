@@ -1,0 +1,1 @@
+Fixes: #11297 Fix crash when a CREATE TABLE runs another CREATE TABLE with timescaledb options

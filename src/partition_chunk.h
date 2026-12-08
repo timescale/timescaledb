@@ -22,7 +22,6 @@ typedef struct PartChunkCacheEntry
 	List *chunk_oids;
 } PartChunkCacheEntry;
 extern void ts_partition_cache_insert_chunk(const Hypertable *ht, Oid chunk_relid);
-extern PartChunkCacheEntry *ts_partition_cache_get_by_hypertable(Oid ht_relid);
 extern void ts_partition_cache_destroy(void);
 
 extern void ts_partition_chunk_prepare_attributes(Oid ht_relid, List **attlist, List **constraints);

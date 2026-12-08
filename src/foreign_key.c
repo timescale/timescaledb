@@ -842,7 +842,46 @@ ts_fk_referenced_check(PG_FUNCTION_ARGS)
 		elog(ERROR, "\"ts_fk_referenced_check\" was not called by trigger manager");
 	}
 
+	if (!TRIGGER_FIRED_AFTER(trigdata->tg_event) || !TRIGGER_FIRED_FOR_ROW(trigdata->tg_event))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED),
+				 errmsg("function \"%s\" must be fired AFTER ROW", "fk_referenced_check")));
+	}
+
+	if (!TRIGGER_FIRED_BY_INSERT(trigdata->tg_event) &&
+		!TRIGGER_FIRED_BY_UPDATE(trigdata->tg_event))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED),
+				 errmsg("function \"%s\" must be fired for INSERT or UPDATE",
+						"fk_referenced_check")));
+	}
+
 	Relation fk_rel = trigdata->tg_relation;
+	Oid conoid = trigdata->tg_trigger->tgconstraint;
+	HeapTuple contup = SearchSysCache1(CONSTROID, ObjectIdGetDatum(conoid));
+	if (!HeapTupleIsValid(contup))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_OBJECT_DEFINITION),
+				 errmsg("no pg_constraint entry for trigger \"%s\" on table \"%s\"",
+						trigdata->tg_trigger->tgname,
+						RelationGetRelationName(fk_rel))));
+	}
+
+	Form_pg_constraint con = (Form_pg_constraint) GETSTRUCT(contup);
+
+	/* Only a foreign key on the trigger's own table has a usable row slot. */
+	if (con->contype != CONSTRAINT_FOREIGN || con->conrelid != RelationGetRelid(fk_rel))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_OBJECT_DEFINITION),
+				 errmsg("trigger \"%s\" on table \"%s\" is not a foreign key check",
+						trigdata->tg_trigger->tgname,
+						RelationGetRelationName(fk_rel))));
+	}
+
 	TupleTableSlot *newslot;
 
 	if (TRIGGER_FIRED_BY_UPDATE(trigdata->tg_event))
@@ -857,17 +896,10 @@ ts_fk_referenced_check(PG_FUNCTION_ARGS)
 	/* Skip if the candidate row is no longer live. Mirrors RI_FKey_check. */
 	if (!table_tuple_satisfies_snapshot(fk_rel, newslot, SnapshotSelf))
 	{
+		ReleaseSysCache(contup);
 		return PointerGetDatum(NULL);
 	}
 
-	Oid conoid = trigdata->tg_trigger->tgconstraint;
-	HeapTuple contup = SearchSysCache1(CONSTROID, ObjectIdGetDatum(conoid));
-	if (!HeapTupleIsValid(contup))
-	{
-		elog(ERROR, "cache lookup failed for constraint %u", conoid);
-	}
-
-	Form_pg_constraint con = (Form_pg_constraint) GETSTRUCT(contup);
 	Oid pk_relid = con->confrelid;
 	char confmatchtype = con->confmatchtype;
 	NameData conname = con->conname;
@@ -951,22 +983,18 @@ ts_fk_referenced_check(PG_FUNCTION_ARGS)
 	for (int i = 0; i < numfks; i++)
 	{
 		char *pkattname = get_attname(pk_relid, confkey[i], false);
-		HeapTuple optup = SearchSysCache1(OPEROID, ObjectIdGetDatum(conpfeqop[i]));
-		if (!HeapTupleIsValid(optup))
-		{
-			elog(ERROR, "cache lookup failed for operator %u", conpfeqop[i]);
-		}
-		Form_pg_operator opform = (Form_pg_operator) GETSTRUCT(optup);
-		char *opnsp = get_namespace_name(opform->oprnamespace);
+		Oid pkatttype = get_atttype(pk_relid, confkey[i]);
+		char paramname[16];
 
-		appendStringInfo(&querybuf,
-						 " %s %s OPERATOR(%s.%s) $%d",
-						 querysep,
-						 quote_identifier(pkattname),
-						 quote_identifier(opnsp),
-						 NameStr(opform->oprname),
-						 i + 1);
-		ReleaseSysCache(optup);
+		snprintf(paramname, sizeof(paramname), "$%d", i + 1);
+		appendStringInfo(&querybuf, " %s ", querysep);
+		/* Casts operands to the operator's input types so the parser picks conpfeqop. */
+		generate_operator_clause(&querybuf,
+								 quote_identifier(pkattname),
+								 pkatttype,
+								 conpfeqop[i],
+								 paramname,
+								 argtypes[i]);
 		querysep = "AND";
 	}
 

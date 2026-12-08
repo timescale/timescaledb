@@ -1,0 +1,1 @@
+Fixes: #11235 Check columnstore column types before DML on compressed chunks

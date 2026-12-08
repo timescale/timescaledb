@@ -9,6 +9,7 @@
 #include <fmgr.h>
 #include <nodes/execnodes.h>
 #include <nodes/parsenodes.h>
+#include <utils/rel.h>
 #include <utils/relcache.h>
 
 #include "compat/compat.h"
@@ -52,19 +53,34 @@ extern TSDLLEXPORT List *ts_chunk_index_duplicate(Oid src_chunkrelid, Oid dest_c
 extern Oid ts_chunk_index_get_tablespace(int32 hypertable_id, Relation template_indexrel,
 										 Relation chunkrel);
 
-static inline bool
-chunk_index_columns_changed(int hypertable_natts, TupleDesc chunkdesc)
-{
-	/*
-	 * We should be able to safely assume that the only reason the number of
-	 * attributes differ is because we have removed columns in the base table,
-	 * leaving junk attributes that aren't inherited by the chunk.
-	 */
-	return hypertable_natts != chunkdesc->natts;
-}
-
+/*
+ * Check whether the chunk's column layout differs from the hypertable's, in
+ * which case index attribute numbers must be mapped by column name.
+ */
 static inline bool
 chunk_index_need_attnos_adjustment(TupleDesc htdesc, TupleDesc chunkdesc)
 {
-	return chunk_index_columns_changed(htdesc->natts, chunkdesc);
+	if (htdesc->natts != chunkdesc->natts)
+	{
+		return true;
+	}
+
+	for (int i = 0; i < htdesc->natts; i++)
+	{
+		Form_pg_attribute htatt = TupleDescAttr(htdesc, i);
+		Form_pg_attribute chunkatt = TupleDescAttr(chunkdesc, i);
+
+		if (htatt->attisdropped != chunkatt->attisdropped)
+		{
+			return true;
+		}
+
+		if (!htatt->attisdropped &&
+			strcmp(NameStr(htatt->attname), NameStr(chunkatt->attname)) != 0)
+		{
+			return true;
+		}
+	}
+
+	return false;
 }

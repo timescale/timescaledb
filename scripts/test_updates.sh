@@ -188,8 +188,9 @@ test_version_for() {
 
 # Every update test runs its own cluster, so they can run in parallel. Each
 # test gets a fixed port, since picking free ports while other tests start
-# their clusters can hand out the same port twice. The output of each test
-# goes to its own log file, which is only printed when the test fails.
+# their clusters can hand out the same port twice. The clusters only listen
+# on unix sockets, so the port just names the socket file. The output of each
+# test goes to its own log file, which is only printed when the test fails.
 UPDATE_TEST_JOBS=${UPDATE_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}
 UPDATE_TEST_BASE_PORT=${UPDATE_TEST_BASE_PORT:-55432}
 # A hanging test would otherwise stall the run without any output
