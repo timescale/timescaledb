@@ -213,6 +213,15 @@ FROM _timescaledb_catalog.continuous_agg ca
 INNER JOIN _timescaledb_catalog.hypertable h ON(h.id = ca.mat_hypertable_id)
 WHERE user_view_name = 'cagg1'
 \gset
+-- Cagg which groups on a column not in SELECT
+CREATE MATERIALIZED VIEW cagg_junktarget
+WITH (timescaledb.continuous, timescaledb.materialized_only = FALSE) AS
+SELECT city,
+   AVG(temperature) AS avg
+FROM conditions
+GROUP BY city, time_bucket(INTERVAL '1 day', day)
+ORDER BY city, avg;
+psql:include/cagg_rewrites_load.sql:196: NOTICE:  refreshing continuous aggregate "cagg_junktarget"
 SET timescaledb.cagg_rewrites_debug_info = 1;
 SET timescaledb.enable_cagg_rewrites = 1;
 -- Make sure Cagg was used in a plan for an eligible query
@@ -817,7 +826,7 @@ psql:include/cagg_rewrites_error.sql:154: INFO:  Query cannot be rewritten with 
 Caggs are not real-time: "public.cagg_view"
 Buckets do not match: "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3"
 Joins do not match: "public.cagg_join" "public.cagg_more_conds" "public.cagg_lateral"
-Grouping clauses do not match: "public.cagg1"
+Grouping clauses do not match: "public.cagg1" "public.cagg_junktarget"
 
             bucket            |         avg         
 ------------------------------+---------------------
@@ -826,13 +835,13 @@ Grouping clauses do not match: "public.cagg1"
 SELECT time_bucket(INTERVAL '1 day', day) AS bucket,
    AVG(temperature) AS avg
 FROM conditions
-GROUP BY bucket, city
+GROUP BY bucket, temperature
 ORDER BY 1 LIMIT 1;
 psql:include/cagg_rewrites_error.sql:160: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
 Caggs are not real-time: "public.cagg_view"
 Buckets do not match: "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3"
 Joins do not match: "public.cagg_join" "public.cagg_more_conds" "public.cagg_lateral"
-Grouping clauses do not match: "public.cagg1"
+Grouping clauses do not match: "public.cagg1" "public.cagg_junktarget"
 
             bucket            |         avg         
 ------------------------------+---------------------
@@ -848,6 +857,7 @@ psql:include/cagg_rewrites_error.sql:167: INFO:  Query cannot be rewritten with 
 Caggs are not real-time: "public.cagg_view"
 Buckets do not match: "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3"
 Joins do not match: "public.cagg_join" "public.cagg_more_conds" "public.cagg_lateral"
+Grouping clauses do not match: "public.cagg_junktarget"
 Query aggregates do not match: "public.cagg1"
 
             bucket            |         avg         |  city  | device_id 
@@ -863,7 +873,7 @@ GROUP BY bucket
 HAVING count(device_id) > 0
 ORDER BY 1 LIMIT 1;
 psql:include/cagg_rewrites_error.sql:176: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
-Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral"
+Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral" "public.cagg_junktarget"
 HAVING quals do not match: "public.cagg3"
 
             bucket            |         avg         | count 
@@ -885,7 +895,7 @@ ORDER BY 1 LIMIT 1;
 psql:include/cagg_rewrites_error.sql:189: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
 Caggs are not real-time: "public.cagg_view"
 Buckets do not match: "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3"
-Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral"
+Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral" "public.cagg_junktarget"
 Query targets cannot be derived from Cagg targets: "public.cagg_more_conds"
 
             bucket            |         avg         | count |   name   | device_id 
@@ -906,7 +916,7 @@ ORDER BY 1 LIMIT 1;
 psql:include/cagg_rewrites_error.sql:201: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
 Caggs are not real-time: "public.cagg_view"
 Buckets do not match: "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3"
-Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral"
+Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral" "public.cagg_junktarget"
 WHERE/JOIN quals do not match: "public.cagg_more_conds"
 
  bucket | avg | count | name 
@@ -927,7 +937,7 @@ LIMIT 2;
 psql:include/cagg_rewrites_error.sql:214: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
 Caggs are not real-time: "public.cagg_view"
 Buckets do not match: "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3"
-Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral"
+Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral" "public.cagg_junktarget"
 WHERE/JOIN quals do not match: "public.cagg_more_conds"
 
             bucket            |         avg         | count |   name   
@@ -951,7 +961,7 @@ LIMIT 2;
 psql:include/cagg_rewrites_error.sql:228: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
 Caggs are not real-time: "public.cagg_view"
 Buckets do not match: "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3"
-Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral"
+Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral" "public.cagg_junktarget"
 WHERE/JOIN quals do not match: "public.cagg_more_conds"
 
  bucket | avg | count | name 
@@ -965,7 +975,7 @@ FROM conditions
 GROUP BY device_id, bucket
 ORDER BY 1, 2, 3 LIMIT 3;
 psql:include/cagg_rewrites_error.sql:236: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
-Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral"
+Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral" "public.cagg_junktarget"
 
             bucket            |         avg         | device_id 
 ------------------------------+---------------------+-----------
@@ -981,7 +991,7 @@ FROM conditions
 GROUP BY device_id, bucket
 ORDER BY 1, 2, 3 LIMIT 3;
 psql:include/cagg_rewrites_error.sql:244: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
-Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral"
+Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral" "public.cagg_junktarget"
 
             bucket            |         avg         | device_id 
 ------------------------------+---------------------+-----------
@@ -997,7 +1007,7 @@ FROM conditions
 GROUP BY device_id, bucket
 ORDER BY 1, 2, 3 LIMIT 3;
 psql:include/cagg_rewrites_error.sql:252: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
-Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral"
+Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral" "public.cagg_junktarget"
 
             bucket            |         avg         | device_id 
 ------------------------------+---------------------+-----------
@@ -1013,7 +1023,7 @@ FROM conditions
 GROUP BY device_id, bucket
 ORDER BY 1, 2, 3 LIMIT 3;
 psql:include/cagg_rewrites_error.sql:260: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
-Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral"
+Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral" "public.cagg_junktarget"
 
             bucket            |         avg         | device_id 
 ------------------------------+---------------------+-----------
@@ -1028,7 +1038,7 @@ FROM conditions
 GROUP BY device_id, bucket
 ORDER BY 1, 2, 3 LIMIT 3;
 psql:include/cagg_rewrites_error.sql:267: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
-Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral"
+Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral" "public.cagg_junktarget"
 
             bucket            |         avg         | device_id 
 ------------------------------+---------------------+-----------
@@ -1100,7 +1110,7 @@ EXECUTE prep1(28);
 psql:include/cagg_rewrites_error.sql:303: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
 Caggs are not real-time: "public.cagg_view"
 Buckets do not match: "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3"
-Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral"
+Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral" "public.cagg_junktarget"
 WHERE/JOIN quals do not match: "public.cagg_more_conds"
 
             bucket            |         avg         | count |   name   
@@ -1148,7 +1158,7 @@ psql:include/cagg_rewrites_error.sql:335: INFO:  Subquery "a" cannot be rewritte
 psql:include/cagg_rewrites_error.sql:335: INFO:  Subquery "q" cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
 Caggs are not real-time: "public.cagg_view"
 Buckets do not match: "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3"
-Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral"
+Joins do not match: "public.cagg1" "public.cagg_join" "public.cagg_lateral" "public.cagg_junktarget"
 WHERE/JOIN quals do not match: "public.cagg_more_conds"
 
  v |            bucket            |         avg         | count |   name   
@@ -1173,6 +1183,37 @@ Schema has changed by ALTER ... ADD COLUMN: "public.cagg_added_col"
             bucket            |         avg         
 ------------------------------+---------------------
  Sun Jun 13 17:00:00 2021 PDT | 26.0000000000000000
+
+-- Cagg with a groupby column not in SELECT (cagg_junktarget) is ineligible to rewrite query selecting this column
+-- as cagg target list does not match query target list
+SELECT city, time_bucket(INTERVAL '1 day', day) AS bucket,
+   AVG(temperature) AS avg
+FROM conditions
+GROUP BY city, time_bucket(INTERVAL '1 day', day)
+ORDER BY bucket;
+psql:include/cagg_rewrites_error.sql:353: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
+Caggs are not real-time: "public.cagg_view"
+Buckets do not match: "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3"
+Joins do not match: "public.cagg_join" "public.cagg_more_conds" "public.cagg_lateral"
+Grouping clauses do not match: "public.cagg1"
+Query targets cannot be derived from Cagg targets: "public.cagg_junktarget"
+
+   city    |            bucket            |         avg         
+-----------+------------------------------+---------------------
+ Moscow    | Sun Jun 13 17:00:00 2021 PDT | 26.0000000000000000
+ Berlin    | Mon Jun 14 17:00:00 2021 PDT | 22.0000000000000000
+ Stockholm | Tue Jun 15 17:00:00 2021 PDT | 24.0000000000000000
+ London    | Wed Jun 16 17:00:00 2021 PDT | 24.0000000000000000
+ London    | Thu Jun 17 17:00:00 2021 PDT | 27.0000000000000000
+ Moscow    | Fri Jun 18 17:00:00 2021 PDT | 28.0000000000000000
+ Moscow    | Sat Jun 19 17:00:00 2021 PDT | 30.0000000000000000
+ Berlin    | Sun Jun 20 17:00:00 2021 PDT | 31.0000000000000000
+ Stockholm | Mon Jun 21 17:00:00 2021 PDT | 34.0000000000000000
+ Stockholm | Tue Jun 22 17:00:00 2021 PDT | 34.0000000000000000
+ Moscow    | Wed Jun 23 17:00:00 2021 PDT | 34.0000000000000000
+ London    | Thu Jun 24 17:00:00 2021 PDT | 32.0000000000000000
+ Moscow    | Fri Jun 25 17:00:00 2021 PDT | 32.0000000000000000
+ Moscow    | Sat Jun 26 17:00:00 2021 PDT | 31.0000000000000000
 
 -- Test queries needing live data in addition to Cagg-materialized data
 \ir :TEST_MAT_NAME
@@ -1242,7 +1283,7 @@ GROUP BY device_id, bucket
 ORDER BY 1, 2, 3;
 psql:include/cagg_rewrites_materialize.sql:41: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
 Caggs are not real-time: "public.cagg_view"
-Invalidated caggs: "public.cagg1" "public.cagg_join" "public.cagg_more_conds" "public.cagg_lateral"
+Invalidated caggs: "public.cagg1" "public.cagg_join" "public.cagg_more_conds" "public.cagg_lateral" "public.cagg_junktarget"
 Buckets do not match: "public.cagg1_tz" "public.cagg1_origin" "public.cagg2" "public.cagg3"
 
             bucket            |         avg         | device_id 
@@ -1297,7 +1338,7 @@ ORDER BY 1, 2
 LIMIT 3;
 psql:include/cagg_rewrites_materialize.sql:71: INFO:  Query cannot be rewritten with CAggs: none of continuous aggregates defined on "public.conditions" are matching the query:
 Invalidated caggs: "public.cagg2"
-Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral"
+Buckets do not match: "public.cagg1" "public.cagg1_tz" "public.cagg1_origin" "public.cagg3" "public.cagg_join" "public.cagg_more_conds" "public.cagg_view" "public.cagg_lateral" "public.cagg_junktarget"
 
             bucket            | count 
 ------------------------------+-------
@@ -1340,6 +1381,8 @@ NOTICE:  drop cascades to 2 other objects
 DROP MATERIALIZED VIEW cagg_lateral CASCADE;
 NOTICE:  drop cascades to 2 other objects
 DROP MATERIALIZED VIEW cagg_added_col CASCADE;
+NOTICE:  drop cascades to 2 other objects
+DROP MATERIALIZED VIEW cagg_junktarget CASCADE;
 NOTICE:  drop cascades to 2 other objects
 DROP TABLE conditions CASCADE;
 DROP TABLE conditions_dup CASCADE;

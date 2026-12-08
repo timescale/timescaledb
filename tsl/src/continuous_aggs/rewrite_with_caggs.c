@@ -283,6 +283,25 @@ add_optional_debug_info(ContinuousAgg *cagg, StringInfo *str, char *init_str)
 	}
 }
 
+static Query *
+extract_cagg_userview(Query *q)
+{
+	Assert(q->commandType == CMD_SELECT &&
+		   ((SetOperationStmt *) q->setOperations)->op == SETOP_UNION &&
+		   ((SetOperationStmt *) q->setOperations)->all == true);
+
+	/* Get RTE of the right-hand side of UNION ALL. */
+	RangeTblEntry *rte = lsecond(q->rtable);
+	Assert(rte->rtekind == RTE_SUBQUERY);
+
+	Query *query = copyObject(rte->subquery);
+
+	/* Delete the WHERE clause from the final view. */
+	query->jointree->quals = NULL;
+
+	return query;
+}
+
 /* Tries to match aggregation query over a hypertable to Caggs defined on this hypertable */
 static void
 match_query_to_cagg(CaggRewriteContext *cagg_rewrite_ctx, Query *query, bool do_rewrite)
@@ -559,10 +578,18 @@ match_query_to_cagg(CaggRewriteContext *cagg_rewrite_ctx, Query *query, bool do_
 			continue;
 		}
 
-		/* Have to derive query TLEs and query HAVING from view TLEs
-		 * i.e. (query.bucket + 1)*2 from (view.bucket + 1)
+		/* Have to derive query TLEs and query HAVING from cagg user view TLEs
+		 * i.e. (query.bucket + 1) * 2 from (user_view.bucket + 1)
 		 */
-		ts_indexed_tlist *itlist = ts_build_tlist_index(view_query->targetList);
+		Query *cagg_finalized_query = ts_continuous_agg_get_finalized_query(cagg);
+		Assert(cagg_finalized_query);
+		/* TEMP: only considering real-time Caggs */
+		Assert(!cagg->data.materialized_only);
+		/* Need to use cagg user view query from UNION ALL as the cagg will be expanded with user
+		 * view during query rewrite */
+		Query *userview_query = extract_cagg_userview(cagg_finalized_query);
+
+		ts_indexed_tlist *itlist = ts_build_tlist_index(userview_query->targetList);
 
 		List *new_tlist = NULL;
 		ListCell *lsrc;
@@ -609,9 +636,6 @@ match_query_to_cagg(CaggRewriteContext *cagg_rewrite_ctx, Query *query, bool do_
 		 * also need to drop quals, group exprs, joins,
 		 * keep order by and limit.
 		 */
-		Query *cagg_finalized_query = ts_continuous_agg_get_finalized_query(cagg);
-		Assert(cagg_finalized_query);
-
 		query->targetList = newquery->targetList;
 		query->groupClause = NULL;
 		query->hasAggs = false;
