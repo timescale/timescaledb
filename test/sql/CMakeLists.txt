@@ -4,6 +4,7 @@ set(TEST_FILES
     alter.sql
     alternate_users.sql
     baserel_cache.sql
+    catalog_check.sql
     chunk_publication.sql
     chunk_utils.sql
     chunks.sql
@@ -48,7 +49,6 @@ set(TEST_FILES
     pg_dump_unprivileged.sql
     pg_join.sql
     plain.sql
-    plan_hashagg.sql
     plan_hypertable_inline.sql
     plan_ordered_append.sql
     qual_filtering.sql

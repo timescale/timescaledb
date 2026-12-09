@@ -1,0 +1,1 @@
+Fixes: #11278 Fix gapfill lookups on columns that are not in the query output

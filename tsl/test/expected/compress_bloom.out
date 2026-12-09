@@ -2222,3 +2222,72 @@ explain (buffers off, costs off) select * from rename_bloom where a2 = 5 and b =
          Filter: _timescaledb_functions.bloom1_contains_any_hashes(regress-test-bloom_9309_a2_b, TEST-HASHES::bigint[])
 
 drop table rename_bloom;
+-- comparing a text column with a constant of another type
+CREATE TABLE text_crosstype(ts int NOT NULL, t text, v varchar, i int)
+WITH (tsdb.hypertable, tsdb.partition_column = 'ts',
+    tsdb.compress, tsdb.compress_orderby = 'ts', tsdb.compress_index = 'bloom(t), bloom(v), bloom(t, i)')
+;
+INSERT INTO text_crosstype SELECT i, CASE WHEN i % 5 = 0 THEN 'abc' ELSE 'v' || i END,
+    CASE WHEN i % 5 = 0 THEN 'abc' ELSE 'v' || i END, i % 3 FROM generate_series(1, 1000) i;
+SELECT count(compress_chunk(c)) FROM show_chunks('text_crosstype') c;
+ count 
+-------
+     1
+
+SELECT count(*) FROM text_crosstype WHERE t = 'abc';
+ count 
+-------
+   200
+
+SELECT count(*) FROM text_crosstype WHERE t = CAST('abc'::varchar AS name);
+ count 
+-------
+   200
+
+SELECT count(*) FROM text_crosstype WHERE v = CAST('abc'::varchar AS name);
+ count 
+-------
+   200
+
+SELECT count(*) FROM text_crosstype WHERE t = 'abc'::varchar;
+ count 
+-------
+   200
+
+SELECT count(*) FROM text_crosstype WHERE t = ANY(ARRAY[CAST('abc'::varchar AS name), 'x'::name]);
+ count 
+-------
+   200
+
+SELECT count(*) FROM text_crosstype WHERE t = CAST('abc'::varchar AS name) AND i = 0;
+ count 
+-------
+    66
+
+EXPLAIN (buffers off, costs off) SELECT * FROM text_crosstype WHERE t = CAST('abc'::varchar AS name);
+--- QUERY PLAN ---
+ Custom Scan (ColumnarScan) on _hyper_25_36_chunk
+   Filter: (t = 'abc'::name COLLATE "default")
+   ->  Seq Scan on _hyper_25_36_chunk_compressed
+
+EXPLAIN (buffers off, costs off) SELECT * FROM text_crosstype WHERE t = ANY(ARRAY[CAST('abc'::varchar AS name), 'x'::name]);
+--- QUERY PLAN ---
+ Custom Scan (ColumnarScan) on _hyper_25_36_chunk
+   Filter: (t = ANY ('{abc,x}'::name[]))
+   ->  Seq Scan on _hyper_25_36_chunk_compressed
+
+EXPLAIN (buffers off, costs off) SELECT * FROM text_crosstype WHERE t = CAST('abc'::varchar AS name) AND i = 0;
+--- QUERY PLAN ---
+ Custom Scan (ColumnarScan) on _hyper_25_36_chunk
+   Filter: (t = 'abc'::name COLLATE "default")
+   Vectorized Filter: (i = 0)
+   ->  Seq Scan on _hyper_25_36_chunk_compressed
+
+EXPLAIN (buffers off, costs off) SELECT * FROM text_crosstype WHERE t = 'abc'::varchar;
+--- QUERY PLAN ---
+ Custom Scan (ColumnarScan) on _hyper_25_36_chunk
+   Vectorized Filter: (t = 'abc'::text)
+   ->  Seq Scan on _hyper_25_36_chunk_compressed
+         Filter: _timescaledb_functions.bloom1_contains_any_hashes(regress-test-bloom_t, TEST-HASHES::bigint[])
+
+DROP TABLE text_crosstype;

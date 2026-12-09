@@ -1,0 +1,1 @@
+Fixes: #11292 Users should be able to query compression settings for columnstore objects from schemas they have USAGE on

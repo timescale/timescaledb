@@ -253,6 +253,12 @@ SELECT application_name FROM pg_stat_activity WHERE application_name LIKE 'User-
  application_name 
 ------------------
 
+-- wait for scheduler finish
+SELECT ts_bgw_db_scheduler_test_wait_for_scheduler_finish();
+ ts_bgw_db_scheduler_test_wait_for_scheduler_finish 
+----------------------------------------------------
+ 
+
 --
 -- Test running a normal job
 --
@@ -1751,4 +1757,43 @@ SELECT alter_job(:jobid_fixed_2, fixed_schedule => false);
                                                                 alter_job                                                                 
 ------------------------------------------------------------------------------------------------------------------------------------------
  (1035,"@ 30 secs","@ 0",-1,"@ 5 mins",t,,"Sat Jan 01 00:01:03 2000 PST",,f,"Sat Jan 01 00:00:23 2000 PST",,"User-Defined Action [1035]")
+
+-- scheduler keeps running for jobs whose intervals cannot be added to a timestamp
+\c :TEST_DBNAME :ROLE_SUPERUSER
+TRUNCATE bgw_log;
+TRUNCATE _timescaledb_internal.bgw_job_stat;
+SELECT ts_bgw_params_reset_time();
+ ts_bgw_params_reset_time 
+--------------------------
+ 
+
+DELETE FROM _timescaledb_catalog.bgw_job;
+ALTER SEQUENCE _timescaledb_catalog.bgw_job_id_seq RESTART;
+SELECT insert_job('zero_interval', 'bgw_test_job_1', INTERVAL '0', INTERVAL '100s', INTERVAL '1s') AS zero_job \gset
+SELECT insert_job('huge_runtime', 'bgw_test_job_1', INTERVAL '1s', INTERVAL '300000 years', INTERVAL '1s', fixed_schedule => false) AS huge_job \gset
+SELECT insert_job('cancelling_runtime', 'bgw_test_job_1', INTERVAL '1s', INTERVAL '3560000 months' + make_interval(secs => -9.2e12), INTERVAL '1s', fixed_schedule => false) AS cancelling_job \gset
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+SELECT ts_bgw_db_scheduler_test_run_and_wait_for_scheduler_finish(25);
+ ts_bgw_db_scheduler_test_run_and_wait_for_scheduler_finish 
+------------------------------------------------------------
+ 
+
+SELECT job_id, next_start, last_run_success, total_runs, total_successes, total_failures, total_crashes
+FROM _timescaledb_internal.bgw_job_stat ORDER BY job_id;
+ job_id |            next_start            | last_run_success | total_runs | total_successes | total_failures | total_crashes 
+--------+----------------------------------+------------------+------------+-----------------+----------------+---------------
+   1000 | Fri Dec 31 16:00:01.025 1999 PST | f                |          1 |               0 |              1 |             0
+   1001 | Fri Dec 31 16:00:01 1999 PST     | t                |          1 |               1 |              0 |             0
+   1002 | Fri Dec 31 16:00:01 1999 PST     | t                |          1 |               1 |              0 |             0
+
+SELECT application_name, msg FROM sorted_bgw_log WHERE msg NOT LIKE '[TESTING]%';
+  application_name  |                            msg                             
+--------------------+------------------------------------------------------------
+ DB Scheduler       | timeout for job 1001 is out of range: using no timeout
+ DB Scheduler       | timeout for job 1002 is out of range: using no timeout
+ cancelling_runtime | Execute job 1
+ huge_runtime       | Execute job 1
+ zero_interval      | Execute job 1
+ DB Scheduler       | job 1000 failed
+ DB Scheduler       | could not calculate next start on failure: resetting value
 

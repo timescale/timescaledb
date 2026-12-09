@@ -466,3 +466,48 @@ CALL attach_chunk('ht','chunk_t', '{"time":[2500,1500]}');
 
 drop table ht cascade;
 drop table chunk_t cascade;
+
+-- Attach a chunk table whose columns are in a different order than the hypertable
+CREATE TABLE ht_reorder(time timestamptz NOT NULL, device text NOT NULL, value bigint, UNIQUE (device, time));
+SELECT table_name FROM create_hypertable('ht_reorder', 'time');
+CREATE INDEX ht_reorder_expr_idx ON ht_reorder (lower(device)) WHERE value > 0;
+CREATE TABLE chunk_reorder(time timestamptz NOT NULL, value bigint, device text NOT NULL);
+INSERT INTO chunk_reorder VALUES ('2025-01-01 00:00+00', 1, 'a'), ('2025-01-01 00:01+00', 2, 'b');
+CALL attach_chunk('ht_reorder', 'chunk_reorder', '{"time": ["2025-01-01 00:00+00", "2025-01-02 00:00+00"]}');
+CREATE INDEX ht_reorder_value_idx ON ht_reorder (value);
+CREATE INDEX ht_reorder_device_idx ON ht_reorder (device) WITH (timescaledb.transaction_per_chunk);
+SELECT indexrelid::regclass, pg_get_indexdef(indexrelid) FROM pg_index WHERE indrelid = 'chunk_reorder'::regclass ORDER BY 1;
+\set ON_ERROR_STOP 0
+INSERT INTO ht_reorder VALUES ('2025-01-01 00:00+00', 'a', 3);
+\set ON_ERROR_STOP 1
+SET enable_seqscan TO off;
+SELECT device, value FROM ht_reorder WHERE device = 'b';
+SELECT device, value FROM ht_reorder WHERE lower(device) = 'a' AND value > 0;
+RESET enable_seqscan;
+DROP TABLE ht_reorder;
+
+-- "attach_chunk" must not accept an INVALID index as the chunk's copy of a hypertable index.
+CREATE TABLE inv_ht (ts timestamptz NOT NULL, a int NOT NULL, b int);
+SELECT table_name FROM create_hypertable('inv_ht', 'ts', chunk_time_interval => interval '1 day', create_default_indexes => false);
+CREATE UNIQUE INDEX inv_ht_uq ON inv_ht (ts, a);
+
+CREATE TABLE inv_stage (ts timestamptz NOT NULL, a int NOT NULL, b int);
+INSERT INTO inv_stage VALUES ('2026-01-02 00:00+00', 1, 1), ('2026-01-02 00:00+00', 1, 2);
+
+-- The CONCURRENTLY build fails on the duplicate rows and leaves an INVALID index
+\set ON_ERROR_STOP 0
+CREATE UNIQUE INDEX CONCURRENTLY inv_stage_uq ON inv_stage (ts, a);
+\set ON_ERROR_STOP 1
+
+-- the index exists but is not valid
+SELECT indexrelid::regclass AS index, indisvalid
+FROM pg_index WHERE indrelid = 'inv_stage'::regclass ORDER BY 1;
+
+-- Attaching must not silently adopt the INVALID index; it has to build a valid
+-- unique index, which fails because of the duplicate rows.
+\set ON_ERROR_STOP 0
+CALL attach_chunk('inv_ht', 'inv_stage', '{"ts": ["2026-01-02 00:00+00", "2026-01-03 00:00+00"]}');
+\set ON_ERROR_STOP 1
+
+drop table inv_ht cascade;
+drop table inv_stage cascade;

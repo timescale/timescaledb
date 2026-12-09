@@ -27,6 +27,8 @@ Indexes:
     "chunk_hypertable_id_idx" btree (hypertable_id)
     "chunk_osm_chunk_idx" btree (osm_chunk, hypertable_id)
     "chunk_relid_key" UNIQUE CONSTRAINT, btree (relid)
+Check constraints:
+    "chunk_check" CHECK (_timescaledb_functions.chunk_validate(relid, hypertable_id))
 Foreign-key constraints:
     "chunk_hypertable_id_fkey" FOREIGN KEY (hypertable_id) REFERENCES _timescaledb_catalog.hypertable(id)
 Referenced by:
@@ -1266,9 +1268,11 @@ DROP TABLE test_reset_timestamptz;
 -- Invalid interval should fail
 \set ON_ERROR_STOP 0
 SET timescaledb.default_chunk_time_interval = 'not_an_interval';
-ERROR:  invalid input syntax for type interval: "not_an_interval"
+ERROR:  invalid value for parameter "timescaledb.default_chunk_time_interval": "not_an_interval"
+DETAIL:  The default chunk interval must be a valid INTERVAL.
 SET timescaledb.default_chunk_time_interval = '123abc';
-ERROR:  invalid input syntax for type interval: "123abc"
+ERROR:  invalid value for parameter "timescaledb.default_chunk_time_interval": "123abc"
+DETAIL:  The default chunk interval must be a valid INTERVAL.
 \set ON_ERROR_STOP 1
 -- add_dimension does not use the GUC, keeps legacy behavior requiring explicit interval
 RESET timescaledb.default_chunk_time_interval;
@@ -1425,5 +1429,29 @@ DROP TABLE test_uuid_legacy;
 -- Cleanup
 RESET timescaledb.default_chunk_time_interval;
 -- Check that we produce the proper error code for nonexistent tables.
+\set ON_ERROR_STOP 0
 select create_hypertable(77777777, 'nonexistent');
 ERROR:  relation with oid 77777777 not found
+\set ON_ERROR_STOP 1
+-- integer now functions must be plain functions that do not return a set
+CREATE TABLE test_now_kind(time bigint NOT NULL, val int);
+SELECT FROM create_hypertable('test_now_kind', 'time', chunk_time_interval => 10);
+--
+
+CREATE FUNCTION now_kind_srf() RETURNS SETOF bigint LANGUAGE sql STABLE AS 'SELECT 1::bigint';
+\set ON_ERROR_STOP 0
+SELECT set_integer_now_func('test_now_kind', 'row_number');
+ERROR:  invalid custom time function
+HINT:  A custom time function must be a plain function that does not return a set.
+SELECT set_integer_now_func('test_now_kind', 'rank()'::regprocedure::oid::regproc);
+ERROR:  invalid custom time function
+HINT:  A custom time function must be a plain function that does not return a set.
+SELECT set_integer_now_func('test_now_kind', 'count()'::regprocedure::oid::regproc);
+ERROR:  invalid custom time function
+HINT:  A custom time function must be a plain function that does not return a set.
+SELECT set_integer_now_func('test_now_kind', 'now_kind_srf');
+ERROR:  invalid custom time function
+HINT:  A custom time function must be a plain function that does not return a set.
+\set ON_ERROR_STOP 1
+DROP TABLE test_now_kind;
+DROP FUNCTION now_kind_srf();

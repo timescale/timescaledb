@@ -137,6 +137,8 @@ static void create_segmentby_scankeys(CompressionSettings *settings, Relation in
 									  Relation compressed_chunk_rel, ScanKeyData *index_scankeys);
 static void create_orderby_scankeys(CompressionSettings *settings, Relation index_rel,
 									Relation compressed_chunk_rel, ScanKeyData *orderby_scankeys);
+static void recompress_chunk_segmentwise_rewrite(Chunk *uncompressed_chunk, bool fullrecompress);
+static bool recompress_chunk_in_memory_rewrite(Chunk *uncompressed_chunk, bool keep_settings);
 static void update_segmentby_scankeys(Datum *values, bool *isnulls, int num_segmentby,
 									  ScanKey index_scankeys, bool *key_byval, int16 *key_typlen);
 static void update_orderby_scankeys(Datum *values, bool *isnulls, int num_segmentby,
@@ -237,7 +239,10 @@ tsl_recompress_chunk_segmentwise(PG_FUNCTION_ARGS)
 				 ts_chunk_get_schema_name(chunk),
 				 ts_chunk_get_table_name(chunk));
 		}
+		TSSecurityContext secctx;
+		ts_security_context_enter(compression_get_chunk_owner(chunk), 0, &secctx);
 		recompress_chunk_segmentwise_impl(chunk, orderby_not_handling_nulls);
+		ts_security_context_exit(&secctx);
 	}
 
 	PG_RETURN_OID(uncompressed_relid);
@@ -294,7 +299,10 @@ tsl_compact_chunk(PG_FUNCTION_ARGS)
 				 errmsg("max_batches must be greater than or equal to 0")));
 	}
 
+	TSSecurityContext secctx;
+	ts_security_context_enter(compression_get_chunk_owner(chunk), 0, &secctx);
 	uncompressed_relid = compact_chunk_impl(chunk, max_batches);
+	ts_security_context_exit(&secctx);
 
 	PG_RETURN_OID(uncompressed_relid);
 }
@@ -331,6 +339,7 @@ compress_chunk_populate_recompress_ctx(CompressionSettings *settings,
 			position = n + 1;
 			attname = ts_array_get_element_text(settings->fd.segmentby, position);
 			col_attno = get_attnum(chunk_rel->rd_id, attname);
+			Ensure(col_attno != InvalidAttrNumber, "column \"%s\" not found", attname);
 			recompress_ctx->current_segment[n].chunk_offset = AttrNumberGetAttrOffset(col_attno);
 			recompress_ctx->current_segment[n].segment_info =
 				segment_info_new(TupleDescAttr(RelationGetDescr(chunk_rel),
@@ -341,6 +350,7 @@ compress_chunk_populate_recompress_ctx(CompressionSettings *settings,
 			position = n - recompress_ctx->num_segmentby + 1;
 			attname = ts_array_get_element_text(settings->fd.orderby, position);
 			col_attno = get_attnum(chunk_rel->rd_id, attname);
+			Ensure(col_attno != InvalidAttrNumber, "column \"%s\" not found", attname);
 			recompress_ctx->current_segment[n].chunk_offset = AttrNumberGetAttrOffset(col_attno);
 		}
 		attr = TupleDescAttr(RelationGetDescr(chunk_rel),
@@ -404,12 +414,14 @@ compress_chunk_populate_recompress_ctx(CompressionSettings *settings,
 										  position,
 										  &first_attno,
 										  &last_attno);
-		if (index_rel->rd_index->indkey.values[base] == first_attno)
+		AttrNumber key1 = index_rel->rd_index->indkey.values[base];
+		AttrNumber key2 = index_rel->rd_index->indkey.values[base + 1];
+		if (key1 == first_attno && key2 == last_attno)
 		{
 			recompress_ctx->orderby_first_index_attno[i] = AttrOffsetGetAttrNumber(base);
 			recompress_ctx->orderby_last_index_attno[i] = AttrOffsetGetAttrNumber(base) + 1;
 		}
-		else
+		else if (key1 == last_attno && key2 == first_attno)
 		{
 			recompress_ctx->orderby_last_index_attno[i] = AttrOffsetGetAttrNumber(base);
 			recompress_ctx->orderby_first_index_attno[i] = AttrOffsetGetAttrNumber(base) + 1;
@@ -457,9 +469,19 @@ void
 recompress_chunk_segmentwise_impl(Chunk *uncompressed_chunk,
 								  bool fullrecompress /* do full decompress/compress segmentwise */)
 {
-	Oid uncompressed_relid = uncompressed_chunk->fd.relid;
-
 	ts_hypertable_permissions_check(uncompressed_chunk->hypertable_relid, GetUserId());
+
+	/* Run index expressions as the table owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(ts_rel_get_owner(uncompressed_chunk->fd.relid), 0, &secctx);
+	recompress_chunk_segmentwise_rewrite(uncompressed_chunk, fullrecompress);
+	ts_security_context_exit(&secctx);
+}
+
+static void
+recompress_chunk_segmentwise_rewrite(Chunk *uncompressed_chunk, bool fullrecompress)
+{
+	Oid uncompressed_relid = uncompressed_chunk->fd.relid;
 
 	/*
 	 * only proceed if status in (3, 9, 11)
@@ -555,6 +577,14 @@ recompress_chunk_segmentwise_impl(Chunk *uncompressed_chunk,
 
 	BulkWriter writer = bulk_writer_build(compressed_chunk_rel, 0);
 	Oid index_oid = get_compressed_chunk_index(writer.indexstate, settings);
+	if (!OidIsValid(index_oid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("could not find index on compressed chunk \"%s.%s\" for recompression",
+						ts_chunk_get_schema_name(uncompressed_chunk),
+						ts_chunk_get_table_name(uncompressed_chunk))));
+	}
 
 	/* For chunks with no segmentby settings, we can still do segmentwise recompression
 	 * The entire chunk is treated as a single segment
@@ -1083,6 +1113,20 @@ batches_overlap_firstlast(RecompressContext *recompress_ctx, Datum *prev_last,
 	return false;
 }
 
+/* Fetch the batch that the index scan returned earlier at this TID. */
+static void
+fetch_batch_by_tid(Relation compressed_chunk_rel, ItemPointer tid, Snapshot snapshot,
+				   TupleTableSlot *slot)
+{
+	if (!table_tuple_fetch_row_version(compressed_chunk_rel, tid, snapshot, slot))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+				 errmsg("aborting compaction due to concurrent updates on "
+						"compressed data, retrying with next policy run")));
+	}
+}
+
 /*
  * Decompress a compressed batch into the tuplesort and delete the original.
  *
@@ -1216,17 +1260,10 @@ compact_chunk_recompress_overlapping_batches(
 	 */
 	if (ItemPointerIsValid(&state->first_overlap_tid))
 	{
-		bool found pg_attribute_unused();
-		bool call_again = false;
-		bool all_dead = false;
-
-		found = table_index_fetch_tuple(index_scan->xs_heapfetch,
-										&state->first_overlap_tid,
-										index_scan->xs_snapshot,
-										previous_compressed_slot,
-										&call_again,
-										&all_dead);
-		Assert(found);
+		fetch_batch_by_tid(compressed_chunk_rel,
+						   &state->first_overlap_tid,
+						   index_scan->xs_snapshot,
+						   previous_compressed_slot);
 		decompress_batch_to_tuplesort(previous_compressed_slot,
 									  decompressor,
 									  recompress_tuplesortstate,
@@ -1234,13 +1271,10 @@ compact_chunk_recompress_overlapping_batches(
 									  snapshot,
 									  &processed_batches);
 
-		found = table_index_fetch_tuple(index_scan->xs_heapfetch,
-										&state->previous_tid,
-										index_scan->xs_snapshot,
-										previous_compressed_slot,
-										&call_again,
-										&all_dead);
-		Assert(found);
+		fetch_batch_by_tid(compressed_chunk_rel,
+						   &state->previous_tid,
+						   index_scan->xs_snapshot,
+						   previous_compressed_slot);
 		decompress_batch_to_tuplesort(previous_compressed_slot,
 									  decompressor,
 									  recompress_tuplesortstate,
@@ -1313,14 +1347,10 @@ compact_chunk_recompress_overlapping_batches(
 		{
 			if (!overlapping)
 			{
-				bool found pg_attribute_unused() =
-					table_index_fetch_tuple(index_scan->xs_heapfetch,
-											&state->previous_tid,
-											index_scan->xs_snapshot,
-											previous_compressed_slot,
-											&index_scan->xs_heap_continue,
-											NULL);
-				Assert(found);
+				fetch_batch_by_tid(compressed_chunk_rel,
+								   &state->previous_tid,
+								   index_scan->xs_snapshot,
+								   previous_compressed_slot);
 
 				decompress_batch_to_tuplesort(previous_compressed_slot,
 											  decompressor,
@@ -1492,12 +1522,18 @@ compact_chunk_impl(Chunk *uncompressed_chunk, int max_batches)
 											   index_rel,
 											   true);
 
-	/* Every orderby column is firstlast here (checked above), so all first/last
-	 * metadata attnos must have been resolved from the index. */
+	/* The index must hold the first/last metadata of every orderby column. */
 	for (int i = 0; i < recompress_ctx->num_orderby; i++)
 	{
-		Assert(AttributeNumberIsValid(recompress_ctx->orderby_first_index_attno[i]));
-		Assert(AttributeNumberIsValid(recompress_ctx->orderby_last_index_attno[i]));
+		if (!AttributeNumberIsValid(recompress_ctx->orderby_first_index_attno[i]) ||
+			!AttributeNumberIsValid(recompress_ctx->orderby_last_index_attno[i]))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("could not find index on compressed chunk \"%s.%s\" for compaction",
+							ts_chunk_get_schema_name(uncompressed_chunk),
+							ts_chunk_get_table_name(uncompressed_chunk))));
+		}
 	}
 
 	Snapshot snapshot = RegisterSnapshot(GetTransactionSnapshot());
@@ -1786,6 +1822,17 @@ recompress_chunk_in_memory_impl(Chunk *uncompressed_chunk, bool keep_settings)
 
 	ts_hypertable_permissions_check(uncompressed_chunk->hypertable_relid, GetUserId());
 
+	/* Run index expressions as the table owner */
+	TSSecurityContext secctx;
+	ts_security_context_enter(ts_rel_get_owner(uncompressed_chunk->fd.relid), 0, &secctx);
+	bool recompressed = recompress_chunk_in_memory_rewrite(uncompressed_chunk, keep_settings);
+	ts_security_context_exit(&secctx);
+	return recompressed;
+}
+
+static bool
+recompress_chunk_in_memory_rewrite(Chunk *uncompressed_chunk, bool keep_settings)
+{
 	Ensure(ts_guc_enable_in_memory_recompression, "in-memory recompression functionality disabled");
 
 	if (!ts_chunk_is_compressed(uncompressed_chunk) || ts_chunk_is_frozen(uncompressed_chunk))
@@ -2121,9 +2168,10 @@ create_segmentby_scankeys(CompressionSettings *settings, Relation index_rel,
 		Assert(strcmp(NameStr(*attname),
 					  ts_array_get_element_text(settings->fd.segmentby, i + 1)) == 0);
 
+		/* The opclass input type, as the index may store another key type. */
 		init_scankey(&index_scankeys[i],
 					 idx_attnum,
-					 attnumTypeId(index_rel, idx_attnum),
+					 index_rel->rd_opcintype[i],
 					 attnumCollationId(index_rel, idx_attnum),
 					 BTEqualStrategyNumber);
 	}

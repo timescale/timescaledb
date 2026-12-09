@@ -929,4 +929,19 @@ DROP TABLE test_uuid_legacy;
 RESET timescaledb.default_chunk_time_interval;
 
 -- Check that we produce the proper error code for nonexistent tables.
+\set ON_ERROR_STOP 0
 select create_hypertable(77777777, 'nonexistent');
+\set ON_ERROR_STOP 1
+
+-- integer now functions must be plain functions that do not return a set
+CREATE TABLE test_now_kind(time bigint NOT NULL, val int);
+SELECT FROM create_hypertable('test_now_kind', 'time', chunk_time_interval => 10);
+CREATE FUNCTION now_kind_srf() RETURNS SETOF bigint LANGUAGE sql STABLE AS 'SELECT 1::bigint';
+\set ON_ERROR_STOP 0
+SELECT set_integer_now_func('test_now_kind', 'row_number');
+SELECT set_integer_now_func('test_now_kind', 'rank()'::regprocedure::oid::regproc);
+SELECT set_integer_now_func('test_now_kind', 'count()'::regprocedure::oid::regproc);
+SELECT set_integer_now_func('test_now_kind', 'now_kind_srf');
+\set ON_ERROR_STOP 1
+DROP TABLE test_now_kind;
+DROP FUNCTION now_kind_srf();

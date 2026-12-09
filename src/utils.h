@@ -59,15 +59,6 @@ interval_to_usec(const Interval *interval)
 
 #define TS_PREVENT_FUNC_IF_READ_ONLY() PreventCommandIfReadOnly(TS_FUNCNAME())
 
-#define TS_PREVENT_IN_TRANSACTION_BLOCK(CMD)                                                       \
-	do                                                                                             \
-	{                                                                                              \
-		bool _isTopLevel = ts_process_utility_is_top_level();                                      \
-		/* Reset context before calling PreventInTransactionBlock in case it aborts. */            \
-		ts_process_utility_context_reset();                                                        \
-		PreventInTransactionBlock(_isTopLevel, (CMD));                                             \
-	} while (0)
-
 #define MAX(x, y) ((x) > (y) ? x : y)
 #define MIN(x, y) ((x) < (y) ? x : y)
 
@@ -105,11 +96,6 @@ extern TSDLLEXPORT Datum ts_internal_to_interval_value(int64 value, Oid type);
 extern TSDLLEXPORT char *ts_datum_to_string(Datum value, Oid type);
 extern TSDLLEXPORT char *ts_internal_to_time_string(int64 value, Oid type);
 
-/*
- * Return the period in microseconds of the first argument to date_trunc.
- * This is approximate -- to be used for planning;
- */
-extern int64 ts_date_trunc_interval_period_approx(text *units);
 /*
  * Return the interval period in microseconds.
  * This is approximate -- to be used for planning;
@@ -246,6 +232,7 @@ extern TSDLLEXPORT const char *ts_get_node_name(Node *node);
 extern TSDLLEXPORT int ts_get_relnatts(Oid relid);
 extern TSDLLEXPORT void ts_alter_table_with_event_trigger(Oid relid, Node *cmd, List *cmds,
 														  bool recurse);
+extern TSDLLEXPORT Oid ts_alter_table_stmt_with_event_trigger(AlterTableStmt *stmt);
 extern TSDLLEXPORT void ts_copy_relation_acl(const Oid source_relid, const Oid target_relid,
 											 const Oid owner_id);
 
@@ -380,18 +367,14 @@ ts_datum_set_objectid(const AttrNumber attno, NullableDatum *datums, const Oid v
 	}
 }
 
-typedef void (*append_cell_func)(StringInfo, ListCell *);
-
-extern TSDLLEXPORT void ts_get_rel_info_by_name(const char *relnamespace, const char *relname,
-												Oid *relid, char *relkind);
 extern TSDLLEXPORT Oid ts_get_rel_am(Oid relid);
-extern TSDLLEXPORT void ts_relation_set_reloption(Relation rel, List *options, LOCKMODE lockmode);
+extern TSDLLEXPORT void ts_check_lock_privilege(Oid relid, LOCKMODE lockmode);
 extern TSDLLEXPORT Jsonb *ts_errdata_to_jsonb(ErrorData *edata, Name proc_schema, Name proc_name);
 extern TSDLLEXPORT char *ts_get_attr_expr(Relation rel, AttrNumber attno);
-extern TSDLLEXPORT char *ts_list_to_string(List *list, append_cell_func append);
 extern TSDLLEXPORT List *ts_find_aggrefs(Node *node);
 extern TSDLLEXPORT bool ts_is_time_bucket_function(Expr *node);
 extern TSDLLEXPORT bool ts_get_attnotnull(Oid relid, AttrNumber attno);
+extern TSDLLEXPORT void ts_check_relation_owner(Oid relid, bool allow_schema_owner);
 
 typedef struct TSSecurityContext
 {

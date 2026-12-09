@@ -5,14 +5,18 @@
  */
 
 #include <postgres.h>
+#include <access/genam.h>
 #include <access/htup_details.h>
+#include <access/table.h>
 #include <access/xact.h>
+#include <catalog/catalog.h>
 #include <catalog/heap.h>
 #include <catalog/index.h>
 #include <catalog/namespace.h>
 #include <catalog/objectaddress.h>
 #include <catalog/pg_am.h>
 #include <catalog/pg_authid.h>
+#include <catalog/pg_class.h>
 #include <catalog/pg_class_d.h>
 #include <catalog/pg_constraint.h>
 #include <catalog/pg_inherits.h>
@@ -48,6 +52,7 @@
 #include <utils/backend_progress.h>
 #include <utils/builtins.h>
 #include <utils/elog.h>
+#include <utils/fmgroids.h>
 #include <utils/guc.h>
 #include <utils/inval.h>
 #include <utils/lsyscache.h>
@@ -157,7 +162,8 @@ check_chunk_alter_table_operation_allowed(Oid relid, AlterTableStmt *stmt)
 
 	chunk = ts_chunk_get_by_relid(relid, false /* fail_if_not_found */);
 
-	if (chunk != NULL)
+	/* Columnstore relations are not chunks but need the same restrictions */
+	if (chunk != NULL || ts_relation_is_compressed_chunk_relation(relid))
 	{
 		bool all_allowed = true;
 		ListCell *lc;
@@ -191,7 +197,7 @@ check_chunk_alter_table_operation_allowed(Oid relid, AlterTableStmt *stmt)
 				case AT_AddConstraint:
 				{
 					/* if this is an OSM chunk, block the operation */
-					if (chunk->fd.osm_chunk)
+					if (chunk != NULL && chunk->fd.osm_chunk)
 					{
 						ereport(ERROR,
 								(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
@@ -202,7 +208,7 @@ check_chunk_alter_table_operation_allowed(Oid relid, AlterTableStmt *stmt)
 				case AT_DropConstraint:
 				{
 					/* if this is an OSM chunk, block the operation */
-					if (chunk->fd.osm_chunk)
+					if (chunk != NULL && chunk->fd.osm_chunk)
 					{
 						ereport(ERROR,
 								(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
@@ -211,7 +217,7 @@ check_chunk_alter_table_operation_allowed(Oid relid, AlterTableStmt *stmt)
 
 					Assert(cmd->name);
 
-					for (int i = 0; i < chunk->cube->num_slices; i++)
+					for (int i = 0; chunk != NULL && i < chunk->cube->num_slices; i++)
 					{
 						char dim_check_name[NAMEDATALEN];
 
@@ -495,7 +501,8 @@ check_table_in_rangevar_list(List *rvlist, Name schema_name, Name table_name)
 	{
 		RangeVar *rvar = lfirst_node(RangeVar, l);
 
-		if (strcmp(rvar->relname, NameStr(*table_name)) == 0 &&
+		/* Unqualified names never match; adding a duplicate entry is harmless */
+		if (rvar->schemaname != NULL && strcmp(rvar->relname, NameStr(*table_name)) == 0 &&
 			strcmp(rvar->schemaname, NameStr(*schema_name)) == 0)
 		{
 			return true;
@@ -517,6 +524,13 @@ add_chunk_oid(Hypertable *ht, Oid chunk_relid, void *vargs)
 
 	char *schema_name = get_namespace_name(get_rel_namespace(chunk_relid));
 	char *table_name = get_rel_name(chunk_relid);
+
+	/* Chunk was dropped concurrently */
+	if (schema_name == NULL || table_name == NULL)
+	{
+		MemoryContextSwitchTo(per_chunk_mcxt);
+		return;
+	}
 
 	namestrcpy(&schema, schema_name);
 	namestrcpy(&table, table_name);
@@ -882,6 +896,16 @@ process_altertableschema(ProcessUtilityArgs *args)
 			alterstmt->objectType = OBJECT_MATVIEW;
 			process_alterviewschema(args);
 		}
+		else if (get_rel_relkind(relid) == RELKIND_VIEW)
+		{
+			/* Track partial and direct views moved with ALTER TABLE */
+			char *name = get_rel_name(relid);
+			ts_continuous_agg_rename_view(get_namespace_name(get_rel_namespace(relid)),
+										  name,
+										  alterstmt->newschema,
+										  name,
+										  &alterstmt->objectType);
+		}
 	}
 
 	ts_cache_release(&hcache);
@@ -1061,6 +1085,12 @@ foreach_chunk(Hypertable *ht, process_chunk_t process_chunk, void *arg,
 	chunk_mcxt = AllocSetContextCreate(orig_mcxt, "foreach_chunk", ALLOCSET_DEFAULT_SIZES);
 	foreach (lc, chunks)
 	{
+		/* Skip chunks dropped concurrently since the children were listed */
+		if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(lfirst_oid(lc))))
+		{
+			continue;
+		}
+
 		MemoryContextSwitchTo(chunk_mcxt);
 		if (propagate_to_compressed)
 		{
@@ -1450,6 +1480,32 @@ handle_truncate_hypertable(ProcessUtilityArgs *args, TruncateStmt *stmt, Hyperta
 	foreach_chunk(ht, process_truncate_chunk, stmt, true);
 }
 
+/* Check the TRUNCATE privilege, PG checks the rest after taking the lock. */
+static void
+truncate_relation_rangevar_callback(const RangeVar *rv, Oid relid, Oid oldrelid, void *arg)
+{
+	bool is_missing = false;
+
+	if (!OidIsValid(relid))
+	{
+		return;
+	}
+
+	/* Like PG, reject system catalogs before locking them */
+	if (!allowSystemTableMods && !IsBinaryUpgrade && IsCatalogRelationOid(relid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+				 errmsg("permission denied: \"%s\" is a system catalog", rv->relname)));
+	}
+
+	AclResult aclresult = pg_class_aclcheck_ext(relid, GetUserId(), ACL_TRUNCATE, &is_missing);
+	if (aclresult != ACLCHECK_OK && !is_missing)
+	{
+		aclcheck_error(aclresult, get_relkind_objtype(get_rel_relkind(relid)), rv->relname);
+	}
+}
+
 /*
  * Truncate a hypertable.
  */
@@ -1478,9 +1534,13 @@ process_truncate(ProcessUtilityArgs *args)
 			continue;
 		}
 
-		/* Grab AccessExclusiveLock, same as regular TRUNCATE processing grabs
-		 * below. We just do it preemptively here. */
-		relid = RangeVarGetRelid(rv, AccessExclusiveLock, true);
+		/* Check privileges before taking the AccessExclusiveLock that regular
+		 * TRUNCATE processing grabs below. */
+		relid = RangeVarGetRelidExtended(rv,
+										 AccessExclusiveLock,
+										 RVR_MISSING_OK,
+										 truncate_relation_rangevar_callback,
+										 NULL);
 
 		if (!OidIsValid(relid))
 		{
@@ -1642,6 +1702,14 @@ process_truncate(ProcessUtilityArgs *args)
 								char *schema_name =
 									get_namespace_name(get_rel_namespace(compressed_relid));
 								char *table_name = get_rel_name(compressed_relid);
+								if (table_name == NULL)
+								{
+									ereport(ERROR,
+											(errcode(ERRCODE_UNDEFINED_TABLE),
+											 errmsg("columnstore relation of chunk \"%s\" does "
+													"not exist",
+													get_rel_name(chunk->fd.relid))));
+								}
 								relations =
 									lappend(relations, makeRangeVar(schema_name, table_name, -1));
 								MemoryContextSwitchTo(oldctx);
@@ -1761,6 +1829,14 @@ process_drop_chunk(ProcessUtilityArgs *args, DropStmt *stmt)
 							 "instead.")));
 		}
 
+		/* Chunks are tables or foreign tables, leave other relations to PG */
+		char relkind = get_rel_relkind(relid);
+		if (relkind != RELKIND_RELATION && relkind != RELKIND_FOREIGN_TABLE)
+		{
+			continue;
+		}
+
+		ts_check_relation_owner(relid, true);
 		chunk = ts_chunk_get_by_relid_locked(relid, AccessExclusiveLock, &slice_lock, false);
 
 		if (chunk)
@@ -1816,6 +1892,10 @@ process_drop_hypertable(ProcessUtilityArgs *args, DropStmt *stmt)
 
 			if (ht)
 			{
+				/* Check ownership and lock the hypertable before dropping chunks */
+				ts_check_relation_owner(relid, true);
+				LockRelationOid(relid, AccessExclusiveLock);
+
 				/*
 				 *  We need to drop hypertable chunks before the hypertable to avoid the need
 				 *  to CASCADE such drops;
@@ -2323,10 +2403,21 @@ reindex_chunk(Hypertable *ht, Oid chunk_relid, void *arg)
 	switch (stmt->kind)
 	{
 		case REINDEX_OBJECT_TABLE:
-			stmt->relation->relname = get_rel_name(chunk_relid);
-			stmt->relation->schemaname = get_namespace_name(get_rel_namespace(chunk_relid));
+		{
+			char *relname = get_rel_name(chunk_relid);
+			char *schemaname = get_namespace_name(get_rel_namespace(chunk_relid));
+
+			/* Chunk was dropped concurrently */
+			if (relname == NULL || schemaname == NULL)
+			{
+				break;
+			}
+
+			stmt->relation->relname = relname;
+			stmt->relation->schemaname = schemaname;
 			ExecReindex(NULL, stmt, false);
-			break;
+		}
+		break;
 		case REINDEX_OBJECT_INDEX:
 			/* Not supported, a.t.m. See note in process_reindex(). */
 			break;
@@ -2454,6 +2545,11 @@ process_rename_table(ProcessUtilityArgs *args, Cache *hcache, Oid relid, RenameS
 			stmt->renameType = OBJECT_MATVIEW;
 			process_rename_view(relid, stmt);
 		}
+		else if (get_rel_relkind(relid) == RELKIND_VIEW)
+		{
+			/* Track partial and direct views renamed with ALTER TABLE or ALTER INDEX */
+			process_rename_view(relid, stmt);
+		}
 	}
 }
 
@@ -2479,7 +2575,7 @@ process_rename_column(ProcessUtilityArgs *args, Cache *hcache, Oid relid, Rename
 	{
 		Chunk *chunk = ts_chunk_get_by_relid(relid, false);
 
-		if (chunk)
+		if (chunk || ts_relation_is_compressed_chunk_relation(relid))
 		{
 			ereport(ERROR,
 					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
@@ -2578,8 +2674,8 @@ process_rename_column(ProcessUtilityArgs *args, Cache *hcache, Oid relid, Rename
 	 * the dimension that we used as well as rebuilding the view. Otherwise,
 	 * we don't do anything.
 	 *
-	 * If it's not a dimension then we also need to check if column statistics
-	 * have been enabled on this column.
+	 * We also need to check if column statistics have been enabled on this
+	 * column.
 	 * */
 	if (ht)
 	{
@@ -2604,24 +2700,21 @@ process_rename_column(ProcessUtilityArgs *args, Cache *hcache, Oid relid, Rename
 		{
 			ts_dimension_set_name(dim, stmt->newname);
 		}
-		else
-		{
-			Form_chunk_column_stats form =
-				ts_chunk_column_stats_lookup(ht->fd.id, INVALID_CHUNK_ID, stmt->subname);
-			if (form != NULL)
-			{
-				ts_chunk_column_stats_set_name(form, stmt->newname);
 
-				/* refresh the ht entry to accommodate this rename */
-				if (ht->range_space)
-				{
-					pfree(ht->range_space);
-				}
-				ht->range_space =
-					ts_chunk_column_stats_range_space_scan(ht->fd.id,
-														   ht->main_table_relid,
-														   ts_cache_memory_ctx(hcache));
+		Form_chunk_column_stats form =
+			ts_chunk_column_stats_lookup(ht->fd.id, INVALID_CHUNK_ID, stmt->subname);
+		if (form != NULL)
+		{
+			ts_chunk_column_stats_set_name(form, stmt->newname);
+
+			/* refresh the ht entry to accommodate this rename */
+			if (ht->range_space)
+			{
+				pfree(ht->range_space);
 			}
+			ht->range_space = ts_chunk_column_stats_range_space_scan(ht->fd.id,
+																	 ht->main_table_relid,
+																	 ts_cache_memory_ctx(hcache));
 		}
 	}
 
@@ -2782,7 +2875,7 @@ alter_hypertable_constraint(Hypertable *ht, Oid chunk_relid, void *arg)
 
 	if (cmd_constraint->conname != NULL)
 	{
-		AlterTableInternal(chunk_relid, list_make1(cmd), false);
+		ts_alter_table_with_event_trigger(chunk_relid, NULL, list_make1(cmd), false);
 	}
 	else
 	{
@@ -2812,7 +2905,7 @@ validate_hypertable_constraint(Hypertable *ht, Oid chunk_relid, void *arg)
 
 	/* do not pass down the VALIDATE RECURSE subtype */
 	chunk_cmd->subtype = AT_ValidateConstraint;
-	AlterTableInternal(chunk_relid, list_make1(chunk_cmd), false);
+	ts_alter_table_with_event_trigger(chunk_relid, NULL, list_make1(chunk_cmd), false);
 }
 
 static void
@@ -2862,6 +2955,67 @@ process_rename_constraint_or_trigger(ProcessUtilityArgs *args, Cache *hcache, Oi
 	}
 }
 
+/*
+ * Block ALTER TYPE attribute changes that would reach a hypertable, chunk or
+ * columnstore relation through a typed table of the composite type.
+ */
+static void
+check_alter_composite_type_allowed(Oid type_relid)
+{
+	/* PostgreSQL reports a missing type or a non-owner itself */
+	if (!OidIsValid(type_relid) || get_rel_relkind(type_relid) != RELKIND_COMPOSITE_TYPE ||
+		!object_ownercheck(RelationRelationId, type_relid, GetUserId()))
+	{
+		return;
+	}
+
+	/* Take the locks PostgreSQL takes so concurrent changes are visible */
+	LockRelationOid(type_relid, AccessExclusiveLock);
+
+	Oid typid = get_rel_type_id(type_relid);
+	ScanKeyData key;
+	List *typed_relids = NIL;
+	ListCell *lc;
+
+	Relation classrel = table_open(RelationRelationId, AccessShareLock);
+	ScanKeyInit(&key,
+				Anum_pg_class_reloftype,
+				BTEqualStrategyNumber,
+				F_OIDEQ,
+				ObjectIdGetDatum(typid));
+	SysScanDesc scan = systable_beginscan(classrel, InvalidOid, false, NULL, 1, &key);
+	HeapTuple tuple;
+	while (HeapTupleIsValid(tuple = systable_getnext(scan)))
+	{
+		typed_relids = lappend_oid(typed_relids, ((Form_pg_class) GETSTRUCT(tuple))->oid);
+	}
+	systable_endscan(scan);
+	table_close(classrel, AccessShareLock);
+
+	foreach (lc, typed_relids)
+	{
+		LockRelationOid(lfirst_oid(lc), AccessExclusiveLock);
+		List *relids = find_all_inheritors(lfirst_oid(lc), AccessExclusiveLock, NULL);
+		ListCell *lc2;
+
+		foreach (lc2, relids)
+		{
+			Oid relid = lfirst_oid(lc2);
+
+			if (ts_is_hypertable(relid) || ts_chunk_get_hypertable_id_by_reloid(relid) != 0 ||
+				ts_relation_is_compressed_chunk_relation(relid))
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("cannot alter type \"%s\" because it is the type of a "
+								"hypertable relation",
+								format_type_be(typid)),
+						 errdetail("Relation \"%s\" depends on the type.", get_rel_name(relid))));
+			}
+		}
+	}
+}
+
 static DDLResult
 process_rename(ProcessUtilityArgs *args)
 {
@@ -2873,6 +3027,19 @@ process_rename(ProcessUtilityArgs *args)
 	if (NULL != stmt->relation)
 	{
 		relid = RangeVarGetRelid(stmt->relation, NoLock, true);
+
+		/* Lock before checking so the checks see the committed catalog state */
+		if (OidIsValid(relid) &&
+			(stmt->renameType == OBJECT_COLUMN || stmt->renameType == OBJECT_ATTRIBUTE) &&
+			object_ownercheck(RelationRelationId, relid, GetUserId()))
+		{
+			relid = RangeVarGetRelidExtended(stmt->relation,
+											 AccessExclusiveLock,
+											 RVR_MISSING_OK,
+											 RangeVarCallbackOwnsRelation,
+											 NULL);
+		}
+
 		if (!OidIsValid(relid))
 		{
 			return DDL_CONTINUE;
@@ -2888,11 +3055,26 @@ process_rename(ProcessUtilityArgs *args)
 		case OBJECT_TABLE:
 			process_rename_table(args, hcache, relid, stmt);
 			break;
+		case OBJECT_ATTRIBUTE:
+			if (stmt->behavior == DROP_CASCADE)
+			{
+				check_alter_composite_type_allowed(relid);
+			}
+			TS_FALLTHROUGH;
 		case OBJECT_COLUMN:
 			result = process_rename_column(args, hcache, relid, stmt);
 			break;
 		case OBJECT_INDEX:
-			process_rename_index(args, hcache, relid, stmt);
+			/* ALTER INDEX ... RENAME also accepts tables and views */
+			if (get_rel_relkind(relid) != RELKIND_INDEX &&
+				get_rel_relkind(relid) != RELKIND_PARTITIONED_INDEX)
+			{
+				process_rename_table(args, hcache, relid, stmt);
+			}
+			else
+			{
+				process_rename_index(args, hcache, relid, stmt);
+			}
 			break;
 		case OBJECT_TABCONSTRAINT:
 		case OBJECT_TRIGGER:
@@ -3058,7 +3240,7 @@ validate_index_constraints(Chunk *chunk, const IndexStmt *stmt)
 
 		/* Run index constraint validation as chunk owner in security-restricted context */
 		TSSecurityContext sctx;
-		ts_security_context_enter(ts_rel_get_owner(chunk->fd.relid), 0, &sctx);
+		ts_security_context_enter(ts_rel_get_owner(chunk->fd.relid), SECURITY_NOFORCE_RLS, &sctx);
 
 		int res = SPI_execute(command.data, true /* read_only */, 0 /*count*/);
 
@@ -3114,7 +3296,7 @@ validate_check_constraint(Chunk *chunk, const char *conname, const char *deparse
 		}
 
 		TSSecurityContext sctx;
-		ts_security_context_enter(ts_rel_get_owner(chunk->fd.relid), 0, &sctx);
+		ts_security_context_enter(ts_rel_get_owner(chunk->fd.relid), SECURITY_NOFORCE_RLS, &sctx);
 
 		int res = SPI_execute(command.data, true /* read_only */, 0 /*count*/);
 
@@ -3317,13 +3499,12 @@ validate_set_not_null(Hypertable *ht, Oid chunk_relid, void *arg)
 		}
 		else
 		{
-			/* For other columns we need to check whether we have a DEFAULT in which
-			 * case NULL as column value would be fine.
-			 * */
-			HeapTuple atttuple = SearchSysCacheAttName(ht->main_table_relid, cmd->name);
+			/* A NULL column value is fine when decompression fills in the
+			 * missing value of the chunk column. */
+			HeapTuple atttuple = SearchSysCacheAttName(chunk_relid, cmd->name);
 			Form_pg_attribute attform = ((Form_pg_attribute) GETSTRUCT(atttuple));
 
-			if (attform->atthasdef)
+			if (attform->atthasmissing)
 			{
 				appendStringInfo(&command,
 								 "%s IS NOT NULL AND "
@@ -3348,6 +3529,12 @@ validate_set_not_null(Hypertable *ht, Oid chunk_relid, void *arg)
 			elog(ERROR, "could not connect to SPI");
 		}
 
+		/* Run NULL validation as compressed relation owner in security-restricted context */
+		TSSecurityContext sctx;
+		ts_security_context_enter(ts_rel_get_owner(settings->fd.compress_relid),
+								  SECURITY_NOFORCE_RLS,
+								  &sctx);
+
 		int res = SPI_execute(command.data, true /* read_only */, 0 /*count*/);
 
 		if (res < 0)
@@ -3370,6 +3557,8 @@ validate_set_not_null(Hypertable *ht, Oid chunk_relid, void *arg)
 							 get_rel_name(chunk_relid)))));
 		}
 
+		ts_security_context_exit(&sctx);
+
 		res = SPI_finish();
 		if (res != SPI_OK_FINISH)
 		{
@@ -3387,6 +3576,14 @@ process_altertable_alter_not_null(Hypertable *ht, AlterTableCmd *cmd)
 {
 	if (cmd->subtype == AT_SetNotNull)
 	{
+		/* Only the table owner may run the validation */
+		if (!object_ownercheck(RelationRelationId, ht->main_table_relid, GetUserId()))
+		{
+			aclcheck_error(ACLCHECK_NOT_OWNER,
+						   get_relkind_objtype(get_rel_relkind(ht->main_table_relid)),
+						   get_rel_name(ht->main_table_relid));
+		}
+
 		foreach_chunk(ht, validate_set_not_null, cmd, false);
 	}
 
@@ -3417,7 +3614,7 @@ is_granular_refresh_tracking_column(Hypertable *ht, const char *colname)
 }
 
 static void
-process_altertable_drop_column(Hypertable *ht, AlterTableCmd *cmd)
+process_altertable_drop_column(Hypertable *ht, const char *colname)
 {
 	int i;
 	bool dropped;
@@ -3426,7 +3623,7 @@ process_altertable_drop_column(Hypertable *ht, AlterTableCmd *cmd)
 	{
 		Dimension *dim = &ht->space->dimensions[i];
 
-		if (namestrcmp(&dim->fd.column_name, cmd->name) == 0)
+		if (namestrcmp(&dim->fd.column_name, colname) == 0)
 		{
 			ereport(ERROR,
 					(errcode(ERRCODE_INVALID_TABLE_DEFINITION),
@@ -3436,18 +3633,18 @@ process_altertable_drop_column(Hypertable *ht, AlterTableCmd *cmd)
 		}
 	}
 
-	if (is_granular_refresh_tracking_column(ht, cmd->name))
+	if (is_granular_refresh_tracking_column(ht, colname))
 	{
 		ereport(ERROR,
 				(errcode(ERRCODE_TS_OPERATION_NOT_SUPPORTED),
-				 errmsg("cannot drop column \"%s\" used to set up granular refresh", cmd->name),
+				 errmsg("cannot drop column \"%s\" used to set up granular refresh", colname),
 				 errdetail("Granular refresh on hypertable \"%s\" tracks changes using this "
 						   "column.",
 						   get_rel_name(ht->main_table_relid))));
 	}
 
 	/* Delete dimension range entries on this column, if any.  */
-	ts_chunk_column_stats_drop(ht, cmd->name, &dropped);
+	ts_chunk_column_stats_drop(ht, colname, &dropped);
 }
 
 /*
@@ -3563,7 +3760,7 @@ typedef struct HypertableIndexOptions
 	 * transaction for all the chunks
 	 */
 	bool multitransaction;
-	int n_ht_atts;
+	TupleDesc ht_desc;
 
 	/* Concurrency testing options. */
 #ifdef DEBUG
@@ -3616,9 +3813,10 @@ process_index_chunk(Hypertable *ht, Oid chunk_relid, void *arg)
 
 	chunk_rel = table_open(chunk_relid, ShareLock);
 	hypertable_index_rel = index_open(info->obj.objectId, AccessShareLock);
-	indexinfo = BuildIndexInfo(hypertable_index_rel);
+	indexinfo = ts_indexing_build_index_info_as_owner(hypertable_index_rel);
 
-	if (chunk_index_columns_changed(info->extended_options.n_ht_atts, RelationGetDescr(chunk_rel)))
+	if (chunk_index_need_attnos_adjustment(info->extended_options.ht_desc,
+										   RelationGetDescr(chunk_rel)))
 	{
 		ts_adjust_indexinfo_attnos(indexinfo, info->main_table_relid, chunk_rel);
 	}
@@ -3633,6 +3831,44 @@ process_index_chunk(Hypertable *ht, Oid chunk_relid, void *arg)
 
 	pgstat_progress_incr_param(PROGRESS_CREATEIDX_PARTITIONS_DONE, 1);
 	DEBUG_WAITPOINT("process_index_chunk_done");
+}
+
+/*
+ * Compare the chunk's column layout with the hypertable's current catalog
+ * entries. Uses the syscache so no lock on the hypertable is needed.
+ */
+static bool
+chunk_layout_matches_hypertable(Oid ht_relid, TupleDesc chunkdesc)
+{
+	for (int i = 0; i < chunkdesc->natts; i++)
+	{
+		Form_pg_attribute chunkatt = TupleDescAttr(chunkdesc, i);
+		HeapTuple tuple = SearchSysCache2(ATTNUM,
+										  ObjectIdGetDatum(ht_relid),
+										  Int16GetDatum(AttrOffsetGetAttrNumber(i)));
+		Form_pg_attribute htatt;
+		bool match;
+
+		if (!HeapTupleIsValid(tuple))
+		{
+			return false;
+		}
+
+		htatt = (Form_pg_attribute) GETSTRUCT(tuple);
+		match = htatt->attisdropped == chunkatt->attisdropped &&
+				(htatt->attisdropped ||
+				 strcmp(NameStr(htatt->attname), NameStr(chunkatt->attname)) == 0);
+		ReleaseSysCache(tuple);
+
+		if (!match)
+		{
+			return false;
+		}
+	}
+
+	return !SearchSysCacheExists2(ATTNUM,
+								  ObjectIdGetDatum(ht_relid),
+								  Int16GetDatum(chunkdesc->natts + 1));
 }
 
 static void
@@ -3696,6 +3932,15 @@ process_index_chunk_multitransaction(int32 hypertable_id, Oid chunk_relid, void 
 	chunk_rel = table_open(chunk_relid, ShareLock);
 	chunk = ts_chunk_get_by_relid(chunk_relid, true);
 
+	if (chunk->hypertable_relid != info->main_table_relid)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("relation \"%s\" is no longer a chunk of hypertable \"%s\"",
+						get_rel_name(chunk_relid),
+						get_rel_name(info->main_table_relid))));
+	}
+
 	/*
 	 * Validation happens when creating the hypertable's index, which goes
 	 * through the usual DefineIndex mechanism.
@@ -3703,9 +3948,8 @@ process_index_chunk_multitransaction(int32 hypertable_id, Oid chunk_relid, void 
 	if (!IS_OSM_CHUNK(chunk)) /*cannot create index on foreign OSM chunk */
 	{
 		hypertable_index_rel = index_open(info->obj.objectId, AccessShareLock);
-		indexinfo = BuildIndexInfo(hypertable_index_rel);
-		if (chunk_index_columns_changed(info->extended_options.n_ht_atts,
-										RelationGetDescr(chunk_rel)))
+		indexinfo = ts_indexing_build_index_info_as_owner(hypertable_index_rel);
+		if (!chunk_layout_matches_hypertable(info->main_table_relid, RelationGetDescr(chunk_rel)))
 		{
 			ts_adjust_indexinfo_attnos(indexinfo, info->main_table_relid, chunk_rel);
 		}
@@ -3784,7 +4028,6 @@ process_index_start(ProcessUtilityArgs *args)
 	};
 	ObjectAddress root_table_index;
 	Relation main_table_relation;
-	TupleDesc main_table_desc;
 	Relation main_table_index_relation;
 	LockRelId main_table_index_lock_relid;
 	ContinuousAgg *cagg = NULL;
@@ -3926,7 +4169,7 @@ process_index_start(ProcessUtilityArgs *args)
 
 	if (info.extended_options.multitransaction)
 	{
-		PreventInTransactionBlock(true,
+		PreventInTransactionBlock(args->context == PROCESS_UTILITY_TOPLEVEL,
 								  "CREATE INDEX ... WITH (timescaledb.transaction_per_chunk)");
 	}
 
@@ -3960,12 +4203,11 @@ process_index_start(ProcessUtilityArgs *args)
 	info.obj.objectId = root_table_index.objectId;
 	/* collect information required for per chunk index creation */
 	main_table_relation = table_open(ht->main_table_relid, AccessShareLock);
-	main_table_desc = RelationGetDescr(main_table_relation);
+	info.extended_options.ht_desc = CreateTupleDescCopy(RelationGetDescr(main_table_relation));
 
 	main_table_index_relation = index_open(info.obj.objectId, AccessShareLock);
 	main_table_index_lock_relid = main_table_index_relation->rd_lockInfo.lockRelId;
 
-	info.extended_options.n_ht_atts = main_table_desc->natts;
 	info.main_table_relid = ht->main_table_relid;
 
 	index_close(main_table_index_relation, NoLock);
@@ -4428,6 +4670,13 @@ process_create_table_end(Node *parsetree)
 		if (stmt->partspec != NULL)
 		{
 			time_column = ((PartitionElem *) linitial(stmt->partspec->partParams))->name;
+			if (time_column == NULL)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("cannot use an expression as partitioning column for hypertables"),
+						 errhint("Use a plain column in PARTITION BY.")));
+			}
 		}
 		else if (create_table_info.with_clauses[CreateTableFlagTimeColumn].is_default)
 		{
@@ -4555,12 +4804,6 @@ process_create_table_end(Node *parsetree)
 	}
 }
 
-static inline const char *
-typename_get_unqual_name(TypeName *tn)
-{
-	return strVal(llast(tn->names));
-}
-
 static void
 process_alter_column_type_start(ParseState *pstate, Hypertable *ht, AlterTableCmd *cmd)
 {
@@ -4645,8 +4888,6 @@ process_alter_column_type_start(ParseState *pstate, Hypertable *ht, AlterTableCm
 static void
 process_alter_column_type_end(Hypertable *ht, AlterTableCmd *cmd)
 {
-	ColumnDef *coldef = (ColumnDef *) cmd->def;
-	Oid new_type = TypenameGetTypid(typename_get_unqual_name(coldef->typeName));
 	Dimension *dim =
 		ts_hyperspace_get_mutable_dimension_by_name(ht->space, DIMENSION_TYPE_ANY, cmd->name);
 
@@ -4654,6 +4895,11 @@ process_alter_column_type_end(Hypertable *ht, AlterTableCmd *cmd)
 	{
 		return;
 	}
+
+	/* Use the column's actual type, not a lookup of the unqualified type name */
+	AttrNumber attnum = get_attnum(ht->main_table_relid, cmd->name);
+	Ensure(attnum != InvalidAttrNumber, "column \"%s\" not found", cmd->name);
+	Oid new_type = get_atttype(ht->main_table_relid, attnum);
 
 	ts_dimension_set_type(dim, new_type);
 	ts_process_utility_set_expect_chunk_modification(true);
@@ -4704,7 +4950,7 @@ process_altertable_chunk(Hypertable *ht, Oid chunk_relid, void *arg)
 		return;
 	}
 
-	AlterTableInternal(chunk_relid, list_make1(cmd), false);
+	ts_alter_table_with_event_trigger(chunk_relid, NULL, list_make1(cmd), false);
 }
 
 /*
@@ -4725,7 +4971,7 @@ process_altertable_chunk_trigger(Hypertable *ht, Oid chunk_relid, void *arg)
 		return;
 	}
 
-	AlterTableInternal(chunk_relid, list_make1(cmd), false);
+	ts_alter_table_with_event_trigger(chunk_relid, NULL, list_make1(cmd), false);
 }
 
 static void
@@ -4766,7 +5012,7 @@ process_altertable_chunk_replica_identity(Hypertable *ht, Oid chunk_relid, void 
 		stmt->name = get_rel_name(chunk_index_relid);
 	}
 
-	AlterTableInternal(chunk_relid, list_make1(cmd), false);
+	ts_alter_table_with_event_trigger(chunk_relid, NULL, list_make1(cmd), false);
 }
 
 static void
@@ -4829,10 +5075,19 @@ static void
 process_altertable_end_index(Node *parsetree, CollectedCommand *cmd)
 {
 	AlterTableStmt *stmt = (AlterTableStmt *) parsetree;
-	Oid indexrelid = AlterTableLookupRelation(stmt, NoLock);
-	Oid tablerelid = IndexGetRelation(indexrelid, false);
+	Oid indexrelid;
+	Oid tablerelid;
 	Cache *hcache;
 	Hypertable *ht;
+
+	/* Use the index PostgreSQL altered, the name may resolve differently now */
+	if (cmd->type != SCT_AlterTable || !OidIsValid(cmd->d.alterTable.objectId))
+	{
+		return;
+	}
+
+	indexrelid = cmd->d.alterTable.objectId;
+	tablerelid = IndexGetRelation(indexrelid, true);
 
 	if (!OidIsValid(tablerelid))
 	{
@@ -4880,7 +5135,7 @@ process_altertable_chunk_propagate_to_compressed(AlterTableCmd *cmd, Oid relid)
 	/* set tablespace for compressed chunk */
 	if (OidIsValid(compressed_relid))
 	{
-		AlterTableInternal(compressed_relid, list_make1(cmd), false);
+		ts_alter_table_with_event_trigger(compressed_relid, NULL, list_make1(cmd), false);
 	}
 }
 
@@ -4888,7 +5143,14 @@ static DDLResult
 process_altertable_start_table(ProcessUtilityArgs *args)
 {
 	AlterTableStmt *stmt = (AlterTableStmt *) args->parsetree;
-	Oid reloid = AlterTableLookupRelation(stmt, NoLock);
+	/*
+	 * Lock before checking so the checks see the committed catalog state.
+	 * Weaker locks are skipped since later code could need to upgrade them.
+	 */
+	LOCKMODE lockmode = AlterTableGetLockLevel(stmt->cmds);
+	Oid reloid =
+		AlterTableLookupRelation(stmt,
+								 lockmode == AccessExclusiveLock ? AccessExclusiveLock : NoLock);
 	Cache *hcache;
 	Hypertable *ht;
 	ListCell *lc;
@@ -4977,7 +5239,7 @@ process_altertable_start_table(ProcessUtilityArgs *args)
 			case AT_DropColumn:
 				if (ht)
 				{
-					process_altertable_drop_column(ht, cmd);
+					process_altertable_drop_column(ht, cmd->name);
 				}
 				break;
 			case AT_AddConstraint:
@@ -5036,7 +5298,6 @@ process_altertable_start_table(ProcessUtilityArgs *args)
 			{
 				if (ht != NULL)
 				{
-					EventTriggerAlterTableStart(args->parsetree);
 					/* If we dealt with the option, we remove it from the
 					 * list. We do not set the result variable since there
 					 * could be other options that are not dealt with. */
@@ -5118,7 +5379,7 @@ static void
 alter_table_by_relation(RangeVar *relation, AlterTableCmd *cmd)
 {
 	const Oid relid = RangeVarGetRelid(relation, NoLock, true);
-	AlterTableInternal(relid, list_make1(cmd), false);
+	ts_alter_table_with_event_trigger(relid, NULL, list_make1(cmd), false);
 }
 
 /* Run an alter table command on a relation given by name */
@@ -5139,7 +5400,7 @@ alter_hypertable_by_id(int32 hypertable_id, AlterTableStmt *stmt, AlterTableCmd 
 	ts_hypertable_permissions_check_by_id(ht->fd.id);
 	check_alter_table_allowed_on_ht_with_compression(ht, stmt);
 	relation_not_only(stmt->relation);
-	AlterTableInternal(ht->main_table_relid, list_make1(cmd), false);
+	ts_alter_table_with_event_trigger(ht->main_table_relid, NULL, list_make1(cmd), false);
 	(*extra)(ht, cmd);
 	ts_cache_release(&hcache);
 }
@@ -5313,6 +5574,20 @@ process_altertable_start(ProcessUtilityArgs *args)
 			return process_altertable_start_matview(args);
 		case OBJECT_VIEW:
 			return process_altertable_start_view(args);
+		case OBJECT_TYPE:
+		{
+			/* Without CASCADE PostgreSQL rejects changes to types of typed tables */
+			ListCell *lc;
+			foreach (lc, stmt->cmds)
+			{
+				if (lfirst_node(AlterTableCmd, lc)->behavior == DROP_CASCADE)
+				{
+					check_alter_composite_type_allowed(AlterTableLookupRelation(stmt, NoLock));
+					break;
+				}
+			}
+			return DDL_CONTINUE;
+		}
 		default:
 			return DDL_CONTINUE;
 	}
@@ -5497,7 +5772,8 @@ process_altertable_end_subcmd(Hypertable *ht, Node *parsetree, ObjectAddress *ob
 		default:
 			break;
 	}
-	if (ts_cm_functions->process_altertable_cmd)
+	/* column drops reach the columnstore code from the sql_drop event */
+	if (ts_cm_functions->process_altertable_cmd && cmd->subtype != AT_DropColumn)
 	{
 		ts_cm_functions->process_altertable_cmd(ht, cmd);
 	}
@@ -5526,7 +5802,13 @@ process_altertable_end_table(Node *parsetree, CollectedCommand *cmd)
 
 	Assert(IsA(stmt, AlterTableStmt));
 
-	relid = RangeVarGetRelid(stmt->relation, NoLock, true);
+	/* Use the relation PostgreSQL altered, the name may resolve differently now */
+	if (cmd->type != SCT_AlterTable)
+	{
+		return;
+	}
+
+	relid = cmd->d.alterTable.objectId;
 
 	if (!OidIsValid(relid))
 	{
@@ -5558,21 +5840,30 @@ process_altertable_end_table(Node *parsetree, CollectedCommand *cmd)
 	 */
 	if (cmd->type == SCT_AlterTable)
 	{
-		AlterTableStmt *stmt = castNode(AlterTableStmt, parsetree);
 		ListCell *lc;
 
-		foreach (lc, stmt->cmds)
+		foreach (lc, cmd->d.alterTable.subcmds)
 		{
-			AlterTableCmd *subcmd = (AlterTableCmd *) lfirst(lc);
+			CollectedATSubcmd *collected = lfirst(lc);
+			AlterTableCmd *subcmd = castNode(AlterTableCmd, collected->parsetree);
 
-			if (subcmd->subtype != AT_AddConstraint ||
-				castNode(Constraint, subcmd->def)->contype != CONSTR_FOREIGN)
+			if (subcmd->subtype != AT_AddConstraint || !IsA(subcmd->def, Constraint) ||
+				castNode(Constraint, subcmd->def)->contype != CONSTR_FOREIGN ||
+				collected->address.classId != ConstraintRelationId)
 			{
 				continue;
 			}
 
-			Constraint *c = castNode(Constraint, subcmd->def);
-			Oid confrelid = RangeVarGetRelid(c->pktable, AccessShareLock, true);
+			/* Take the referenced table from the created constraint, not by name */
+			HeapTuple contup =
+				SearchSysCache1(CONSTROID, ObjectIdGetDatum(collected->address.objectId));
+			if (!HeapTupleIsValid(contup))
+			{
+				continue;
+			}
+			Oid confrelid = ((Form_pg_constraint) GETSTRUCT(contup))->confrelid;
+			ReleaseSysCache(contup);
+
 			Hypertable *pk =
 				ts_hypertable_cache_get_entry(hcache, confrelid, CACHE_FLAG_MISSING_OK);
 			if (pk)
@@ -6037,8 +6328,7 @@ process_create_stmt(ProcessUtilityArgs *args)
 	ts_with_clause_filter(stmt->options, &hypertable_options, NULL, &pg_options);
 	stmt->options = pg_options;
 
-	create_table_info.hypertable = false;
-	create_table_info.with_clauses = NULL;
+	memset(&create_table_info, 0, sizeof(create_table_info));
 	/*
 	 * We can only convert the table into a hypertable after postgres has created
 	 * the initial table so we store the information passed in the WITH clause
@@ -6524,6 +6814,20 @@ process_drop_table(EventTriggerDropObject *obj, DropBehavior behavior)
 	EventTriggerDropRelation *table = (EventTriggerDropRelation *) obj;
 
 	Assert(obj->type == EVENT_TRIGGER_DROP_TABLE || obj->type == EVENT_TRIGGER_DROP_FOREIGN_TABLE);
+
+	/* Block indirect drops of a columnstore relation whose chunk still exists */
+	Oid chunk_relid = ts_relation_get_uncompressed_relid(table->relid);
+	if (OidIsValid(chunk_relid) && SearchSysCacheExists1(RELOID, ObjectIdGetDatum(chunk_relid)))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DEPENDENT_OBJECTS_STILL_EXIST),
+				 errmsg("cannot drop columnstore relation \"%s.%s\" of chunk \"%s\"",
+						table->schema,
+						table->name,
+						get_rel_name(chunk_relid)),
+				 errhint("Convert the chunk to rowstore or drop the chunk instead.")));
+	}
+
 	ts_chunk_delete_by_relid(table->relid, behavior);
 	ts_hypertable_delete_by_name(table->schema, table->name, table->relid);
 	/*
@@ -6597,6 +6901,38 @@ process_drop_view(EventTriggerDropView *dropped_view)
 	ts_continuous_agg_drop(dropped_view->schema, dropped_view->view_name);
 }
 
+/* Catch column drops cascaded from other objects, e.g. DROP TYPE ... CASCADE */
+static void
+process_drop_table_column(EventTriggerDropTableColumn *obj)
+{
+	Cache *hcache;
+	Hypertable *ht =
+		ts_hypertable_cache_get_cache_and_entry(obj->relid, CACHE_FLAG_MISSING_OK, &hcache);
+
+	if (ht)
+	{
+		process_altertable_drop_column(ht, obj->column);
+
+		/* skip when the whole table is dropped too */
+		if (ts_cm_functions->process_altertable_cmd &&
+			SearchSysCacheExists1(RELOID, ObjectIdGetDatum(obj->relid)))
+		{
+			AlterTableCmd cmd = {
+				.type = T_AlterTableCmd,
+				.subtype = AT_DropColumn,
+				.name = pstrdup(obj->column),
+			};
+
+			/* keep the compressed chunk changes out of the collected commands */
+			EventTriggerInhibitCommandCollection();
+			ts_cm_functions->process_altertable_cmd(ht, &cmd);
+			EventTriggerUndoInhibitCommandCollection();
+		}
+	}
+
+	ts_cache_release(&hcache);
+}
+
 static void
 process_ddl_sql_drop(EventTriggerDropObject *obj, DropBehavior behavior)
 {
@@ -6616,6 +6952,9 @@ process_ddl_sql_drop(EventTriggerDropObject *obj, DropBehavior behavior)
 			break;
 		case EVENT_TRIGGER_DROP_VIEW:
 			process_drop_view((EventTriggerDropView *) obj);
+			break;
+		case EVENT_TRIGGER_DROP_TABLE_COLUMN:
+			process_drop_table_column((EventTriggerDropTableColumn *) obj);
 			break;
 		case EVENT_TRIGGER_DROP_FOREIGN_TABLE:
 		case EVENT_TRIGGER_DROP_FOREIGN_SERVER:
@@ -6677,12 +7016,23 @@ timescaledb_ddl_command_start(PlannedStmt *pstmt, const char *query_string, bool
 	args.pstmt = copyObject(pstmt);
 	args.parsetree = args.pstmt->utilityStmt;
 
-	result = process_ddl_command_start(&args);
+	/* Keep CREATE TABLE options scoped to this statement, also for nested statements */
+	CreateTableInfo saved_create_table_info = create_table_info;
 
-	if (result == DDL_CONTINUE)
+	PG_TRY();
 	{
-		prev_ProcessUtility(&args);
+		result = process_ddl_command_start(&args);
+
+		if (result == DDL_CONTINUE)
+		{
+			prev_ProcessUtility(&args);
+		}
 	}
+	PG_FINALLY();
+	{
+		create_table_info = saved_create_table_info;
+	}
+	PG_END_TRY();
 }
 
 static void
@@ -6782,12 +7132,6 @@ extern void
 ts_process_utility_set_expect_chunk_modification(bool expect)
 {
 	expect_chunk_modification = expect;
-}
-
-bool
-ts_process_utility_is_top_level(void)
-{
-	return last_process_utility_context == PROCESS_UTILITY_TOPLEVEL;
 }
 
 bool

@@ -55,3 +55,15 @@ select distinct dev from sk order by dev;
 reset timescaledb.debug_skip_scan_info;
 reset enable_seqscan;
 drop table sk;
+
+-- Decompression must keep NULLs allowed by a NOT VALID NOT NULL constraint
+-- and must accept NOT NULL virtual generated columns.
+create table dnv(ts timestamptz not null, v int, g int generated always as (1) virtual not null);
+select create_hypertable('dnv', by_range('ts'));
+alter table dnv set (timescaledb.compress);
+insert into dnv(ts, v) values ('2024-01-01 00:00+00', 1), ('2024-01-01 00:01+00', null);
+select count(compress_chunk(ch)) from show_chunks('dnv') ch;
+alter table dnv add constraint dnv_v_nn not null v not valid;
+select count(decompress_chunk(ch)) from show_chunks('dnv') ch;
+select * from dnv order by ts;
+drop table dnv;

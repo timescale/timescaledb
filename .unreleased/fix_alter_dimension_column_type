@@ -1,0 +1,1 @@
+Fixes: #11241 Use the real column type when changing the type of a dimension column

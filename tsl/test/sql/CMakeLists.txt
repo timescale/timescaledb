@@ -8,6 +8,7 @@ set(TEST_FILES
     bgw_policy.sql
     bgw_security.sql
     cagg_add_column.sql
+    cagg_catalog_check.sql
     cagg_ddl.sql
     cagg_direct_compress.sql
     cagg_errors.sql
@@ -23,6 +24,7 @@ set(TEST_FILES
     cagg_utils.sql
     chunk_permissions.sql
     chunk_publication_compression.sql
+    collation_icu_bugs.sql
     columnstore_aliases.sql
     compact_chunk.sql
     compaction_policy.sql

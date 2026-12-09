@@ -1,0 +1,1 @@
+Fixes: #11272 Fix crash and wrong results when a Result or Agg node reads SkipScan output

@@ -1072,7 +1072,8 @@ SELECT seq_num, nentries, status FROM _timescaledb_functions.hypertable_get_tena
 -- generation is drained (nentries back to 0).
 CALL refresh_continuous_aggregate('m_gran', NULL, '2019-05-01 00:00+00');
 SELECT seq_num, nentries, status FROM _timescaledb_functions.hypertable_get_tenant_tracking_info('metrics'::regclass);
-SELECT * FROM continuous_aggs_tenant_tracking_view;
+SELECT * FROM continuous_aggs_tenant_tracking_view
+ORDER BY hypertable_id, tenant_id, seqnum;
 
 
 -- Reset to a clean slate (drain every cagg's mat log and the tracker).
