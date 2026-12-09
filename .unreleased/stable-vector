@@ -1,0 +1,1 @@
+Fixes: #10944 Error "failed to evaluate runtime constant in vectorized filter" on some queries using the columnar query execution pipeline
