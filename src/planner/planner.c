@@ -646,28 +646,16 @@ timescaledb_planner(Query *parse, const char *query_string, int cursor_opts,
 	}
 
 	planner_hcache_push();
-	if (ts_baserel_info == NULL)
-	{
-		/*
-		 * The calls to timescaledb_planner can be recursive (e.g. when
-		 * evaluating an immutable SQL function at planning time). We want to
-		 * create and destroy the per-query baserel info table only at the
-		 * top-level call, hence this flag.
-		 */
-		reset_baserel_info = true;
 
-		/*
-		 * This is a per-query cache, so we create it in the current memory
-		 * context for the top-level call of this function, which hopefully
-		 * should exist for the duration of the query. Message or portal
-		 * memory contexts could also be suitable, but they don't exist for
-		 * SPI calls.
-		 */
-		ts_baserel_info = BaserelInfo_create(CurrentMemoryContext,
-											 /* nelements = */ 1,
-											 /* private_data = */ NULL);
-	}
+	/*
+	 * The calls to timescaledb_planner can be recursive (e.g. when
+	 * evaluating an immutable SQL function at planning time). We want to
+	 * create and destroy the per-query baserel info table only at the
+	 * top-level call, hence this flag.
+	 */
+	reset_baserel_info = (ts_baserel_info == NULL);
 
+	/* Everything after the push must be inside PG_TRY so errors pop it */
 	PG_TRY();
 	{
 		PreprocessQueryContext context = { 0 };
@@ -677,6 +665,20 @@ timescaledb_planner(Query *parse, const char *query_string, int cursor_opts,
 		PlannerInfo root = {
 			.glob = &glob,
 		};
+
+		if (reset_baserel_info)
+		{
+			/*
+			 * This is a per-query cache, so we create it in the current memory
+			 * context for the top-level call of this function, which hopefully
+			 * should exist for the duration of the query. Message or portal
+			 * memory contexts could also be suitable, but they don't exist for
+			 * SPI calls.
+			 */
+			ts_baserel_info = BaserelInfo_create(CurrentMemoryContext,
+												 /* nelements = */ 1,
+												 /* private_data = */ NULL);
+		}
 
 		context.root = &root;
 		context.rootquery = parse;
@@ -766,8 +768,11 @@ timescaledb_planner(Query *parse, const char *query_string, int cursor_opts,
 	{
 		if (reset_baserel_info)
 		{
-			Assert(ts_baserel_info != NULL);
-			BaserelInfo_destroy(ts_baserel_info);
+			/* NULL if creating it failed */
+			if (ts_baserel_info != NULL)
+			{
+				BaserelInfo_destroy(ts_baserel_info);
+			}
 			ts_baserel_info = NULL;
 		}
 		else
