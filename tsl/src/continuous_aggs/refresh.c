@@ -96,10 +96,11 @@ static void continuous_agg_refresh_with_window(const ContinuousAgg *cagg,
 											   const ContinuousAggRefreshContext *context,
 											   bool bucketing_refresh_window,
 											   MaterializationStats *mat_stats);
+static void flush_tenant_tracking_txn2a(const ContinuousAgg *cagg,
+										ContinuousAggRefreshExecutionState *execution);
 static ContinuousAgg *
-process_cagg_invalidations_and_refresh_txn2(int mat_hypertable_id,
-											const InternalTimeRange *refresh_window,
-											ContinuousAggRefreshExecutionState *execution);
+process_cagg_invalidations_and_refresh_txn2b(int mat_hypertable_id,
+											 const InternalTimeRange *refresh_window);
 
 static bool process_cagg_invalidations_and_refresh_txn3(const ContinuousAgg *cagg,
 														const InternalTimeRange *refresh_window,
@@ -1209,8 +1210,8 @@ continuous_agg_refresh(PG_FUNCTION_ARGS)
 	PG_RETURN_VOID();
 }
 
-/* Decide under the cagg tuple lock, using the whole invocation's window.
- * An INVALID active generation always flushes. */
+/* Decide using the whole invocation's window. An INVALID active generation
+ * always flushes. */
 static bool
 refresh_window_needs_tenant_flush(const ContinuousAgg *cagg,
 								  const ContinuousAggRefreshExecutionState *execution)
@@ -1243,7 +1244,7 @@ refresh_window_needs_tenant_flush(const ContinuousAgg *cagg,
 }
 
 /*
- * Transaction 2, Step 1: drain the in-memory per-tenant invalidation tracker
+ * Transaction 2a: drain the in-memory per-tenant invalidation tracker
  * and persist it into _timescaledb_catalog.continuous_aggs_tenant_tracking,
  * stamped with the drained generation's seqnum. Returns true if a generation
  * was rotated, even when no tracking rows were persisted.
@@ -1308,10 +1309,63 @@ flush_tenant_tracking(const ContinuousAgg *cagg)
 	return true;
 }
 
+/*
+ * Transaction 2a: flush the tenant tracker, at most once per refresh call.
+ *
+ * Only a cagg that has opted into granular refresh flushes the shared
+ * per-hypertable tracker. The flush takes a lock on the hypertable's cagg
+ * settings row, so refreshes of sibling caggs flush one at a time. The cagg
+ * tuple lock is not taken here.
+ *
+ * The granular flag is read from the caller's copy of the cagg, which can be
+ * stale if the flag was altered after the refresh started. Both outcomes are
+ * safe: a flush that was not needed only rotates the generation, and a
+ * missed flush leaves the seqnum without tracking rows, so the refresh falls
+ * back to the full invalidation log.
+ *
+ * For cagg enable->disable->enable path, we don't clean up entries in
+ * shared mem on cagg granular refresh disable.
+ * Not flushing leaves the collected tenants in shared memory. The tracker is
+ * per hypertable, so whichever cagg enables granular refresh next flushes
+ * them under a single seqnum spanning the whole disabled window: this is safe
+ * as we can only over-refresh tenants, never under-refresh
+ *
+ * The flush commits on its own, so the tracking rows survive a failure in
+ * transaction 2b and the settings row lock is not held while the cagg
+ * invalidation log is processed.
+ */
+static void
+flush_tenant_tracking_txn2a(const ContinuousAgg *cagg,
+							ContinuousAggRefreshExecutionState *execution)
+{
+	if (!cagg->data.granular_refresh_enabled || execution->tenant_flush_decided)
+	{
+		return;
+	}
+
+	execution->tenant_flush_decided = true;
+
+	if (!refresh_window_needs_tenant_flush(cagg, execution))
+	{
+		return;
+	}
+
+	execution->tenant_tracking_flushed = flush_tenant_tracking(cagg);
+
+	DEBUG_ERROR_INJECTION("cagg_refresh_fail_in_txn2a");
+
+	/* Releases the settings row lock. */
+	SPI_commit_and_chain();
+
+	DEBUG_WAITPOINT("cagg_refresh_after_tenant_flush_commit");
+}
+
+/*
+ * Transaction 2b: process the cagg invalidation log for the refresh window.
+ */
 static ContinuousAgg *
-process_cagg_invalidations_and_refresh_txn2(int mat_hypertable_id,
-											const InternalTimeRange *refresh_window,
-											ContinuousAggRefreshExecutionState *execution)
+process_cagg_invalidations_and_refresh_txn2b(int mat_hypertable_id,
+											 const InternalTimeRange *refresh_window)
 {
 	/* Lock the continuous aggregate's catalog table entry to protect against concurrent refreshes
 	 * on the same cagg processing the cagg invalidation logs for that CAgg.
@@ -1319,36 +1373,9 @@ process_cagg_invalidations_and_refresh_txn2(int mat_hypertable_id,
 	bool found = ts_lock_continuous_agg_tuple(mat_hypertable_id);
 	Ensure(found, "continuous aggregate with mat_hypertable_id %d not found", mat_hypertable_id);
 
-	/* fetch cagg information again. settings could have changed .e.g. granular refresh */
+	/* fetch cagg information again. settings could have changed .e.g. granular refresh.
+	 * A cagg without granular refresh takes the seqnum-agnostic path. */
 	ContinuousAgg *cagg = ts_continuous_agg_find_by_mat_hypertable_id(mat_hypertable_id, false);
-
-	/* Transaction 2, Step 1: decide whether to drain the tenant tracker once. The
-	 * per-cagg lock taken just above serializes refreshes of this cagg; the flush
-	 * itself takes a lock on the hypertable's cagg settings row, so refreshes of
-	 * different caggs on the same hypertable flush one at a time.
-	 */
-	/*
-	 * Only a cagg that has opted into granular refresh drains/flushes the shared
-	 * per-hypertable tracker and takes the seqnum-aware invalidation path. For
-	 * every other cagg the whole refresh runs the plain (full) path: no flush,
-	 * seqnum-agnostic invalidation processing, and no tenant-tracking cleanup
-	 * below.
-	 *
-	 * For cagg enable->disable->enable path, we don't clean up entries in
-	 * shared mem on cagg granular refresh disable.
-	 * Not flushing leaves the collected tenants in shared memory. The tracker is
-	 * per hypertable, so whichever cagg enables granular refresh next flushes
-	 * them under a single seqnum spanning the whole disabled window: this is safe
-	 * as we can only over-refresh tenants, never under-refresh
-	 */
-	if (cagg->data.granular_refresh_enabled && !execution->tenant_flush_decided)
-	{
-		execution->tenant_flush_decided = true;
-		if (refresh_window_needs_tenant_flush(cagg, execution))
-		{
-			execution->tenant_tracking_flushed = flush_tenant_tracking(cagg);
-		}
-	}
 
 	invalidation_process_cagg_log(cagg, refresh_window);
 
@@ -1356,9 +1383,9 @@ process_cagg_invalidations_and_refresh_txn2(int mat_hypertable_id,
 	DEBUG_WAITPOINT("before_process_cagg_invalidations_for_refresh_lock");
 
 	/*
-	 * The per-cagg tuple lock and the settings row lock are released here. DDL
-	 * that enables/disables granular refresh for a cagg waits on the cagg lock,
-	 * so a concurrent refresh and cagg-granular-refresh-DDL coordinate on it.
+	 * The per-cagg tuple lock is released here. DDL that enables/disables
+	 * granular refresh for a cagg waits on the cagg lock, so a concurrent
+	 * refresh and cagg-granular-refresh-DDL coordinate on it.
 	 */
 	SPI_commit_and_chain();
 
@@ -1706,9 +1733,8 @@ continuous_agg_refresh_internal(const ContinuousAgg *cagg_arg,
 			DEBUG_WAITPOINT(psprintf("cagg_policy_batch_%d_after_txn_1_wait",
 									 context->execution.processing_batch));
 
-			cagg = process_cagg_invalidations_and_refresh_txn2(mat_id,
-															   &refresh_window,
-															   &context->execution);
+			flush_tenant_tracking_txn2a(cagg, &context->execution);
+			cagg = process_cagg_invalidations_and_refresh_txn2b(mat_id, &refresh_window);
 			refreshed = process_cagg_invalidations_and_refresh_txn3(cagg,
 																	&refresh_window,
 																	context,
