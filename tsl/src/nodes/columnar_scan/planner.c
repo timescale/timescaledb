@@ -491,7 +491,6 @@ build_decompression_map(DecompressionMapContext *context, List *compressed_outpu
 	 * needed. Check that we have all metadata columns required for this in the
 	 * compressed scan targetlist.
 	 */
-	fprintf(stderr, "ebd %d mo %d\n", path->enable_bulk_decompression, path->metadata_only);
 	bool have_columns_filled_from_metadata = false;
 	context->first_row_from_metadata = !path->enable_bulk_decompression && !path->metadata_only;
 	if (context->first_row_from_metadata)
@@ -504,9 +503,6 @@ build_decompression_map(DecompressionMapContext *context, List *compressed_outpu
 				&context->compressed_attno_info[compressed_chunk_attno];
 			if (compressed_info->uncompressed_chunk_attno <= 0 || compressed_info->is_segmentby)
 			{
-				fprintf(stderr,
-						"accepting special compressed chunk attno %d\n",
-						compressed_chunk_attno);
 				continue;
 			}
 
@@ -530,22 +526,9 @@ build_decompression_map(DecompressionMapContext *context, List *compressed_outpu
 					}
 				}
 			}
-			else
-			{
-				fprintf(stderr,
-						"no metadata for column %s\n",
-						get_attname(info->chunk_rte->relid,
-									compressed_info->uncompressed_chunk_attno,
-									true));
-			}
 
 			if (compressed_info->boundary_metadata_attno == InvalidAttrNumber)
 			{
-				fprintf(stderr,
-						"no targetlist entry for column %s\n",
-						get_attname(info->chunk_rte->relid,
-									compressed_info->uncompressed_chunk_attno,
-									true));
 				context->first_row_from_metadata = false;
 				break;
 			}
