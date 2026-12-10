@@ -1,5 +1,6 @@
-# Validates that the release CHANGELOG pull request is correct and keeps the
-# pull request body synchronized with the release section in CHANGELOG.md.
+# Validates that the release CHANGELOG pull request is correct.
+# It also keeps the pull request body synchronized with the release section in
+# CHANGELOG.md.
 name: Release changelog
 "on":
   pull_request_target:
@@ -11,13 +12,17 @@ name: Release changelog
 
 permissions:
   contents: read
+  issues: read
+  # It needs write to update the PR description with the changelog content.
   pull-requests: write
 
 jobs:
-  update_pr_description:
-    name: Update release changelog PR
+  validate_changelog_pr:
+    name: Validate changelog PR
     if: startsWith(github.event.pull_request.head.ref, 'release/') && endsWith(github.event.pull_request.head.ref, '-changelog') && startsWith(github.event.pull_request.title, 'Release ')
     runs-on: runs-on/fleet=linux-2cpu/env=ue1
+    outputs:
+      version: ${{ steps.release.outputs.version }}
     steps:
       - name: Validate release changelog PR shape
         id: release
@@ -57,7 +62,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-
       - name: PR must modify CHANGELOG.md
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -113,3 +117,75 @@ jobs:
           gh pr edit "$PR_NUMBER" \
             --repo "$REPOSITORY" \
             --body-file next_pr_body.md
+
+  validate_milestone_items:
+    needs: validate_changelog_pr
+    runs-on: runs-on/fleet=linux-2cpu/env=ue1
+    steps:
+      - name: Checkout release branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Every merged PR in the release milestone must be in the release branch,
+      # either directly or as a backport (cherry-pick, backport PR or same
+      # commit title).
+      # Ivan:
+      # We also have this check in release_sanity.yml, duplicity is intended.
+      - name: Release milestone PRs are in the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate_changelog_pr.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          milestone_title="v${VERSION}"
+
+          milestone_number="$(
+            gh api "repos/timescale/timescaledb/milestones?state=all&per_page=100" \
+              --paginate \
+              --jq ".[] | select(.title == \"$milestone_title\") | .number" \
+              | head -n 1
+          )"
+
+          if [ -z "$milestone_number" ]; then
+            echo "::error::Release milestone '$milestone_title' does not exist"
+            exit 1
+          fi
+
+          prs="$(
+            gh api "repos/timescale/timescaledb/issues?milestone=${milestone_number}&state=closed&per_page=100" \
+              --paginate \
+              --jq '.[] | select(.pull_request.merged_at != null) | .number'
+          )"
+
+          branch_titles="$(git log --format=%s HEAD)"
+          missing=0
+
+          for pr in $prs; do
+            sha="$(gh api "repos/timescale/timescaledb/pulls/${pr}" --jq '.merge_commit_sha')"
+
+            if git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+              continue
+            fi
+
+            if [ -n "$(git log --format=%H -F --grep="cherry picked from commit $sha" HEAD)" ]; then
+              continue
+            fi
+
+            if grep -qE "^Backport to [^ ]+: #$pr: " <<< "$branch_titles"; then
+              continue
+            fi
+
+            title="$(gh api "repos/timescale/timescaledb/commits/${sha}" --jq '.commit.message | split("\n")[0]')"
+            if grep -qxF -- "$title" <<< "$branch_titles"; then
+              continue
+            fi
+
+            echo "::error::PR #$pr '$title' ($sha) is in milestone '$milestone_title' but not in the release branch"
+            missing=1
+          done
+
+          exit $missing
