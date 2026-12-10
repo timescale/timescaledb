@@ -2,6 +2,36 @@
 
 **Please note: When updating your database, you should connect using `psql` with the `-X` flag to prevent any `.psqlrc` commands from accidentally triggering the load of a previous TimescaleDB version.**
 
+## 2.32.3 (2026-12-10)
+
+This release contains performance improvements and bug fixes since the 2.32.2 release. We recommend that you upgrade at the next available opportunity.
+
+**Highlighted features in TimescaleDB v2.32.3**
+* 
+
+**Backward-Incompatible Changes**
+
+**Features**
+
+**Bugfixes**
+* [#10909](https://github.com/timescale/timescaledb/pull/10909) ERROR: extParam set of initplan is empty" for nested uncorrelated subqueries over a hypertable.
+* [#10944](https://github.com/timescale/timescaledb/pull/10944) Error "failed to evaluate runtime constant in vectorized filter" on some queries using the columnar query execution pipeline
+* [#11222](https://github.com/timescale/timescaledb/pull/11222) Check ownership before locking and dropping chunks in DROP TABLE
+* [#11222](https://github.com/timescale/timescaledb/pull/11222) Check ownership before locking relations in attach_chunk, detach_chunk and merge_chunks
+* [#11222](https://github.com/timescale/timescaledb/pull/11222) Check privileges before locking tables in TRUNCATE
+* [#11222](https://github.com/timescale/timescaledb/pull/11222) Check privileges on the source hypertable before locking it in continuous aggregate DDL
+* [#11225](https://github.com/timescale/timescaledb/pull/11225) Do not close an unrelated file descriptor when a telemetry connection fails
+* [#11225](https://github.com/timescale/timescaledb/pull/11225) Keep the function telemetry table within its reserved shared memory
+* [#11261](https://github.com/timescale/timescaledb/pull/11261) Duplicate rows from time_bucket_gapfill with a nondeterministic collation on a GROUP BY column
+* [#11283](https://github.com/timescale/timescaledb/pull/11283) Fix wrong table name in the permission error from cagg_validate_query
+* [#11292](https://github.com/timescale/timescaledb/pull/11292) Users should be able to query compression settings for columnstore objects from schemas they have USAGE on
+
+**New Settings**
+
+**GUCs**
+
+**Thanks**
+
 ## 2.32.2 (2026-12-01)
 
 This release contains performance improvements and bug fixes since the 2.32.1 release. We recommend that you upgrade at the next available opportunity.
