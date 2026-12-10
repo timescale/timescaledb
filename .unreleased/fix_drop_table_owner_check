@@ -1,1 +1,0 @@
-Fixes: #11222 Check ownership before locking and dropping chunks in DROP TABLE
