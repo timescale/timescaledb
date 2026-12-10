@@ -429,6 +429,39 @@ CREATE TABLE base_texts AS SELECT row_number() OVER() as rn, NULLIF(NULLIF(NULLI
 \ir include/compression_test.sql
 DROP TABLE base_texts;
 
+-- Values that are equal under the type's = operator but not identical must keep
+-- separate dictionary entries, otherwise they all decompress to the first one
+-- seen (#10709). Compare the text output, = cannot tell these values apart.
+CREATE TABLE base_intervals AS SELECT row_number() OVER (ORDER BY j, i) AS rn, item::interval AS item FROM
+    unnest(ARRAY['30 days', '1 mon', '24:00:00', '1 day', '-1 mons 30 days', '0']) WITH ORDINALITY AS v(item, i),
+    generate_series(1, 100) j;
+WITH dict AS (
+    SELECT _timescaledb_internal.compress_dictionary(item ORDER BY rn) AS c FROM base_intervals
+), decompressed AS (
+    SELECT row_number() OVER () AS rn, item
+    FROM (SELECT _timescaledb_internal.decompress_forward(c, NULL::interval) AS item FROM dict) d
+)
+SELECT (SELECT (_timescaledb_functions.compressed_data_info(c)).algorithm FROM dict),
+    b.item::text AS inserted, d.item::text AS decompressed, count(*)
+FROM base_intervals b JOIN decompressed d USING (rn)
+GROUP BY 2, 3 ORDER BY min(rn);
+DROP TABLE base_intervals;
+
+CREATE TABLE base_jsonb AS SELECT row_number() OVER (ORDER BY j, i) AS rn, item::jsonb AS item FROM
+    unnest(ARRAY['{"a": 1.0}', '{"a": 1.00}', '{"a": 1}']) WITH ORDINALITY AS v(item, i),
+    generate_series(1, 100) j;
+WITH dict AS (
+    SELECT _timescaledb_internal.compress_dictionary(item ORDER BY rn) AS c FROM base_jsonb
+), decompressed AS (
+    SELECT row_number() OVER () AS rn, item
+    FROM (SELECT _timescaledb_internal.decompress_forward(c, NULL::jsonb) AS item FROM dict) d
+)
+SELECT (SELECT (_timescaledb_functions.compressed_data_info(c)).algorithm FROM dict),
+    b.item::text AS inserted, d.item::text AS decompressed, count(*)
+FROM base_jsonb b JOIN decompressed d USING (rn)
+GROUP BY 2, 3 ORDER BY min(rn);
+DROP TABLE base_jsonb;
+
 -----------------------
 -- Array Compression --
 -----------------------
