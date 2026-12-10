@@ -6,6 +6,7 @@
 #pragma once
 
 #include <postgres.h>
+#include <utils/array.h>
 #include <utils/relcache.h>
 
 #include "export.h"
@@ -48,12 +49,13 @@ extern TSDLLEXPORT void ts_cagg_tenant_tracking_insert_end(CaggTenantTrackingIns
 extern TSDLLEXPORT void ts_cagg_tenant_tracking_delete_by_hypertable_id(int32 hypertable_id);
 
 /*
- * Whether at least one tenant-tracking row exists for the given hypertable and
- * seqnum. A seqnum with no row (e.g invalid generation or no tracking entries
- * for that generation) returns false, so the refresh falls back to a full
- * refresh.
+ * The tenants tracked for the given hypertable and seqnum whose tracked range
+ * overlaps [start, end), as a text[] (empty if none overlaps). Returns NULL if
+ * the seqnum has no tracking rows at all (e.g. invalid generation), so the
+ * refresh falls back to a full refresh.
  */
-extern TSDLLEXPORT bool ts_cagg_tenant_tracking_exists(int32 hypertable_id, int32 seqnum);
+extern TSDLLEXPORT ArrayType *
+ts_cagg_tenant_tracking_get_tenant_list(int32 hypertable_id, int32 seqnum, int64 start, int64 end);
 
 /*
  * Highest seqnum among a hypertable's tenant-tracking rows, or 0 if it has none.
