@@ -401,31 +401,6 @@ SELECT time_bucket('1 day', time), COUNT(time)
   FROM measurements
 GROUP BY 1 WITH NO DATA;
 
--- First test that add_job checks the config. It is currently possible
--- to add non-custom jobs using the add_job function so we need to
--- test that the function actually checks the config parameters. These
--- should all generate errors, for different reasons...
-\set ON_ERROR_STOP 0
--- ... this one because it is missing a field.
-SELECT add_job(
-       '_timescaledb_functions.policy_refresh_continuous_aggregate'::regproc,
-       '1 hour'::interval,
-       check_config => '_timescaledb_functions.policy_refresh_continuous_aggregate_check'::regproc,
-       config => '{"end_offset": null, "start_offset": null}');
--- ... this one because it has a bad value for start_offset
-SELECT add_job(
-       '_timescaledb_functions.policy_refresh_continuous_aggregate'::regproc,
-       '1 hour'::interval,
-       check_config => '_timescaledb_functions.policy_refresh_continuous_aggregate_check'::regproc,
-       config => '{"end_offset": null, "start_offset": "1 fortnight", "mat_hypertable_id": 11}');
--- ... this one because it has a bad value for end_offset
-SELECT add_job(
-       '_timescaledb_functions.policy_refresh_continuous_aggregate'::regproc,
-       '1 hour'::interval,
-       check_config => '_timescaledb_functions.policy_refresh_continuous_aggregate_check'::regproc,
-       config => '{"end_offset": "chicken", "start_offset": null, "mat_hypertable_id": 11}');
-\set ON_ERROR_STOP 1
-
 SELECT add_continuous_aggregate_policy('measurements_summary', NULL, NULL, '1 h'::interval) AS job_id
 \gset
 

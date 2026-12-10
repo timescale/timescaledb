@@ -38,18 +38,9 @@
 #define DEFAULT_RETRY_PERIOD                                                                       \
 	DatumGetIntervalP(DirectFunctionCall3(interval_in, CStringGetDatum("5 min"), InvalidOid, -1))
 
-Datum
-policy_compaction_check(PG_FUNCTION_ARGS)
+void
+policy_compaction_validate_config(Jsonb *config)
 {
-	TS_PREVENT_FUNC_IF_READ_ONLY();
-
-	if (PG_ARGISNULL(0))
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED), errmsg("config must not be NULL")));
-	}
-
-	Jsonb *config = PG_GETARG_JSONB_P(0);
 	int32 htid = policy_config_get_hypertable_id(config);
 	Hypertable *ht = ts_hypertable_get_by_id(htid);
 
@@ -95,8 +86,6 @@ policy_compaction_check(PG_FUNCTION_ARGS)
 					 errmsg("%s must not be negative", POL_COMPACTION_CONF_KEY_INACTIVE_FOR)));
 		}
 	}
-
-	PG_RETURN_VOID();
 }
 
 Datum
@@ -105,7 +94,7 @@ policy_compaction_add_internal(Oid ht_oid, bool if_not_exists, Interval *user_sc
 							   int32 max_chunks, int32 max_batches, Interval *inactive_for)
 {
 	NameData application_name;
-	NameData proc_name, proc_schema, check_name, check_schema, owner;
+	NameData proc_name, proc_schema, owner;
 	int32 job_id;
 	Interval schedule_interval = DEFAULT_SCHEDULE_INTERVAL;
 	Cache *hcache;
@@ -195,8 +184,6 @@ policy_compaction_add_internal(Oid ht_oid, bool if_not_exists, Interval *user_sc
 	namestrcpy(&application_name, "Compaction Policy");
 	namestrcpy(&proc_name, POLICY_COMPACTION_PROC_NAME);
 	namestrcpy(&proc_schema, FUNCTIONS_SCHEMA_NAME);
-	namestrcpy(&check_name, POLICY_COMPACTION_CHECK_NAME);
-	namestrcpy(&check_schema, FUNCTIONS_SCHEMA_NAME);
 	namestrcpy(&owner, GetUserNameFromId(owner_id, false));
 
 	JsonbInState parse_state = { 0 };
@@ -226,8 +213,6 @@ policy_compaction_add_internal(Oid ht_oid, bool if_not_exists, Interval *user_sc
 										DEFAULT_RETRY_PERIOD,
 										&proc_schema,
 										&proc_name,
-										&check_schema,
-										&check_name,
 										owner_id,
 										true,
 										fixed_schedule,

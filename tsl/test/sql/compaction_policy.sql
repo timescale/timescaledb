@@ -30,15 +30,6 @@ SELECT add_compaction_policy('metrics', max_chunks => -1);
 \set ON_ERROR_STOP 1
 DROP TABLE plain;
 
--- The config check rejects bad configuration.
-\set ON_ERROR_STOP 0
-SELECT _timescaledb_functions.policy_compaction_check('{"max_chunks": 1}');
-SELECT _timescaledb_functions.policy_compaction_check('{"hypertable_id": 1, "max_chunks": -1}');
-SELECT _timescaledb_functions.policy_compaction_check('{"hypertable_id": 1, "max_batches": -1}');
-SELECT _timescaledb_functions.policy_compaction_check('{"hypertable_id": 1, "inactive_for": "-1 hour"}');
-SELECT _timescaledb_functions.policy_compaction_check('{"hypertable_id": 1, "inactive_for": "not an interval"}');
-\set ON_ERROR_STOP 1
-
 -- Add the policy and inspect the resulting job. Default schedule is 5 minutes.
 SELECT add_compaction_policy('metrics') AS job_id \gset
 SELECT application_name, schedule_interval, proc_schema, proc_name, config
@@ -243,3 +234,15 @@ SELECT remove_compaction_policy('m2', if_exists => true);
 DROP TABLE m2;
 
 DROP FUNCTION unordered_count(regclass);
+
+-- alter_job rejects bad configuration
+CREATE TABLE m3 (time TIMESTAMPTZ NOT NULL, value float) WITH (tsdb.hypertable, tsdb.orderby='time');
+SELECT add_compaction_policy('m3') AS job_id \gset
+\set ON_ERROR_STOP 0
+SELECT alter_job(:job_id, config => '{"max_chunks": 1}');
+SELECT alter_job(:job_id, config_merge => '{"max_chunks": -1}');
+SELECT alter_job(:job_id, config_merge => '{"max_batches": -1}');
+SELECT alter_job(:job_id, config_merge => '{"inactive_for": "-1 hour"}');
+SELECT alter_job(:job_id, config_merge => '{"inactive_for": "not an interval"}');
+\set ON_ERROR_STOP 1
+DROP TABLE m3;

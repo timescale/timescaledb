@@ -24,6 +24,7 @@
 #include "bgw/timer.h"
 #include "bgw_policy/job.h"
 #include "bgw_policy/job_api.h"
+#include "bgw_policy/policies_v2.h"
 #include "bgw_policy/policy_config.h"
 #include "bgw_policy/reorder_api.h"
 #include "guc.h"
@@ -48,9 +49,6 @@
 	DatumGetIntervalP(DirectFunctionCall3(interval_in, CStringGetDatum("5 min"), InvalidOid, -1))
 
 #define CONFIG_KEY_INDEX_NAME "index_name"
-
-#define POLICY_REORDER_PROC_NAME "policy_reorder"
-#define POLICY_REORDER_CHECK_NAME "policy_reorder_check"
 
 char *
 policy_reorder_get_index_name(const Jsonb *config)
@@ -100,22 +98,6 @@ check_valid_index(Hypertable *ht, Name index_name)
 }
 
 Datum
-policy_reorder_check(PG_FUNCTION_ARGS)
-{
-	TS_PREVENT_FUNC_IF_READ_ONLY();
-
-	if (PG_ARGISNULL(0))
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED), errmsg("config must not be NULL")));
-	}
-
-	policy_reorder_read_and_validate_config(PG_GETARG_JSONB_P(0), NULL);
-
-	PG_RETURN_VOID();
-}
-
-Datum
 policy_reorder_proc(PG_FUNCTION_ARGS)
 {
 	if (PG_NARGS() != 2 || PG_ARGISNULL(0) || PG_ARGISNULL(1))
@@ -141,7 +123,7 @@ policy_reorder_add(PG_FUNCTION_ARGS)
 	}
 
 	NameData application_name;
-	NameData proc_name, proc_schema, check_name, check_schema, owner;
+	NameData proc_name, proc_schema, owner;
 	int32 job_id;
 	const Dimension *dim;
 	Interval schedule_interval = DEFAULT_SCHEDULE_INTERVAL;
@@ -249,8 +231,6 @@ policy_reorder_add(PG_FUNCTION_ARGS)
 	namestrcpy(&application_name, "Reorder Policy");
 	namestrcpy(&proc_name, POLICY_REORDER_PROC_NAME);
 	namestrcpy(&proc_schema, FUNCTIONS_SCHEMA_NAME);
-	namestrcpy(&check_name, POLICY_REORDER_CHECK_NAME);
-	namestrcpy(&check_schema, FUNCTIONS_SCHEMA_NAME);
 	namestrcpy(&owner, GetUserNameFromId(owner_id, false));
 
 	JsonbInState parse_state = { 0 };
@@ -271,8 +251,6 @@ policy_reorder_add(PG_FUNCTION_ARGS)
 										DEFAULT_RETRY_PERIOD,
 										&proc_schema,
 										&proc_name,
-										&check_schema,
-										&check_name,
 										owner_id,
 										true,
 										fixed_schedule,

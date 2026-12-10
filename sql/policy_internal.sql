@@ -6,20 +6,8 @@ CREATE OR REPLACE PROCEDURE _timescaledb_functions.policy_retention(job_id INTEG
 AS '@MODULE_PATHNAME@', 'ts_policy_retention_proc'
 LANGUAGE C;
 
-CREATE OR REPLACE FUNCTION _timescaledb_functions.policy_retention_check(config JSONB)
-RETURNS void AS '@MODULE_PATHNAME@', 'ts_policy_retention_check'
-LANGUAGE C;
-
 CREATE OR REPLACE PROCEDURE _timescaledb_functions.policy_reorder(job_id INTEGER, config JSONB)
 AS '@MODULE_PATHNAME@', 'ts_policy_reorder_proc'
-LANGUAGE C;
-
-CREATE OR REPLACE FUNCTION _timescaledb_functions.policy_reorder_check(config JSONB)
-RETURNS void AS '@MODULE_PATHNAME@', 'ts_policy_reorder_check'
-LANGUAGE C;
-
-CREATE OR REPLACE FUNCTION _timescaledb_functions.policy_compaction_check(config JSONB)
-RETURNS void AS '@MODULE_PATHNAME@', 'ts_policy_compaction_check'
 LANGUAGE C;
 
 CREATE OR REPLACE PROCEDURE _timescaledb_functions.policy_compaction(job_id INTEGER, config JSONB)
@@ -116,16 +104,8 @@ CREATE OR REPLACE PROCEDURE _timescaledb_functions.policy_recompression(job_id I
 AS '@MODULE_PATHNAME@', 'ts_policy_recompression_proc'
 LANGUAGE C;
 
-CREATE OR REPLACE FUNCTION _timescaledb_functions.policy_compression_check(config JSONB)
-RETURNS void AS '@MODULE_PATHNAME@', 'ts_policy_compression_check'
-LANGUAGE C;
-
 CREATE OR REPLACE PROCEDURE _timescaledb_functions.policy_refresh_continuous_aggregate(job_id INTEGER, config JSONB)
 AS '@MODULE_PATHNAME@', 'ts_policy_refresh_cagg_proc'
-LANGUAGE C;
-
-CREATE OR REPLACE FUNCTION _timescaledb_functions.policy_refresh_continuous_aggregate_check(config JSONB)
-RETURNS void AS '@MODULE_PATHNAME@', 'ts_policy_refresh_cagg_check'
 LANGUAGE C;
 
 CREATE OR REPLACE PROCEDURE

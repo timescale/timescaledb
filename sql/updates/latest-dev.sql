@@ -225,7 +225,7 @@ DELETE FROM _timescaledb_catalog.bgw_job j
 WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE r.oid = j.owner);
 
 -- Validate job rows with a CHECK constraint
-CREATE OR REPLACE FUNCTION _timescaledb_functions.bgw_job_validate(_owner regrole, _proc_schema name, _proc_name name, _check_schema name, _check_name name)
+CREATE OR REPLACE FUNCTION _timescaledb_functions.bgw_job_validate(_owner regrole, _proc_schema name, _proc_name name)
 RETURNS boolean LANGUAGE plpgsql AS $$
 DECLARE
   _prokind "char";
@@ -245,25 +245,6 @@ BEGIN
 
   IF FOUND AND _prokind NOT IN ('f', 'p') THEN
     RAISE EXCEPTION 'job procedure "%.%" is not a function or procedure', _proc_schema, _proc_name USING ERRCODE = 'TS601';
-  END IF;
-
-  IF (_check_schema IS NULL) <> (_check_name IS NULL) THEN
-    RAISE EXCEPTION 'job check function needs both a schema and a name' USING ERRCODE = 'TS601';
-  END IF;
-
-  IF _check_name IS NULL THEN
-    RETURN true;
-  END IF;
-
-  -- a missing check function is skipped with a warning
-  SELECT p.prokind INTO _prokind
-  FROM pg_catalog.pg_proc p
-  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-  WHERE n.nspname = _check_schema AND p.proname = _check_name
-    AND pg_catalog.oidvectortypes(p.proargtypes) = 'jsonb';
-
-  IF FOUND AND _prokind <> 'f' THEN
-    RAISE EXCEPTION 'job check function "%.%" is not a function', _check_schema, _check_name USING ERRCODE = 'TS601';
   END IF;
 
   RETURN true;
@@ -414,6 +395,72 @@ BEGIN
 END
 $$ SET search_path TO pg_catalog, pg_temp;
 
+-- Remove config check functions of jobs
+DROP FUNCTION IF EXISTS @extschema@.add_job(proc REGPROC, schedule_interval INTERVAL, config JSONB, initial_start TIMESTAMPTZ, scheduled BOOL, check_config REGPROC, fixed_schedule BOOL, timezone TEXT, job_name TEXT);
+DROP FUNCTION IF EXISTS @extschema@.alter_job(job_id INTEGER, schedule_interval INTERVAL, max_runtime INTERVAL, max_retries INTEGER, retry_period INTERVAL, scheduled BOOL, config JSONB, next_start TIMESTAMPTZ, if_exists BOOL, check_config REGPROC, fixed_schedule BOOL, initial_start TIMESTAMPTZ, timezone TEXT, job_name TEXT, config_merge JSONB);
+
+DROP FUNCTION IF EXISTS _timescaledb_functions.policy_compaction_check(jsonb);
+DROP FUNCTION IF EXISTS _timescaledb_functions.policy_compression_check(jsonb);
+DROP FUNCTION IF EXISTS _timescaledb_functions.policy_job_stat_history_retention_check(jsonb);
+DROP FUNCTION IF EXISTS _timescaledb_functions.policy_refresh_continuous_aggregate_check(jsonb);
+DROP FUNCTION IF EXISTS _timescaledb_functions.policy_reorder_check(jsonb);
+DROP FUNCTION IF EXISTS _timescaledb_functions.policy_retention_check(jsonb);
+DROP FUNCTION IF EXISTS _timescaledb_internal.policy_compression_check(jsonb);
+DROP FUNCTION IF EXISTS _timescaledb_internal.policy_job_stat_history_retention_check(jsonb);
+DROP FUNCTION IF EXISTS _timescaledb_internal.policy_refresh_continuous_aggregate_check(jsonb);
+DROP FUNCTION IF EXISTS _timescaledb_internal.policy_reorder_check(jsonb);
+DROP FUNCTION IF EXISTS _timescaledb_internal.policy_retention_check(jsonb);
+
+-- Rebuild _timescaledb_catalog.bgw_job without check_schema and check_name
+DROP VIEW IF EXISTS _timescaledb_config.bgw_job;
+DROP VIEW IF EXISTS timescaledb_experimental.policies;
+
+ALTER TABLE _timescaledb_internal.bgw_job_stat DROP CONSTRAINT bgw_job_stat_job_id_fkey;
+ALTER TABLE _timescaledb_internal.bgw_policy_chunk_stats DROP CONSTRAINT bgw_policy_chunk_stats_job_id_fkey;
+
+CREATE TABLE _timescaledb_catalog._tmp_bgw_job AS SELECT * FROM _timescaledb_catalog.bgw_job;
+
+ALTER EXTENSION timescaledb DROP TABLE _timescaledb_catalog.bgw_job;
+ALTER SEQUENCE _timescaledb_catalog.bgw_job_id_seq OWNED BY NONE;
+DROP TABLE _timescaledb_catalog.bgw_job;
+
+CREATE TABLE _timescaledb_catalog.bgw_job (
+  id integer NOT NULL DEFAULT nextval('_timescaledb_catalog.bgw_job_id_seq'),
+  application_name name NOT NULL,
+  schedule_interval interval NOT NULL,
+  max_runtime interval NOT NULL,
+  max_retries integer NOT NULL,
+  retry_period interval NOT NULL,
+  proc_schema name NOT NULL,
+  proc_name name NOT NULL,
+  owner regrole NOT NULL DEFAULT pg_catalog.quote_ident(current_role)::regrole,
+  scheduled bool NOT NULL DEFAULT TRUE,
+  fixed_schedule bool not null default true,
+  initial_start timestamptz,
+  hypertable_id integer,
+  config jsonb,
+  timezone text,
+  -- table constraints
+  CONSTRAINT bgw_job_pkey PRIMARY KEY (id),
+  CONSTRAINT bgw_job_hypertable_id_fkey FOREIGN KEY (hypertable_id) REFERENCES _timescaledb_catalog.hypertable (id) ON DELETE CASCADE
+);
+
+INSERT INTO _timescaledb_catalog.bgw_job (id, application_name, schedule_interval, max_runtime, max_retries, retry_period, proc_schema, proc_name, owner, scheduled, fixed_schedule, initial_start, hypertable_id, config, timezone)
+SELECT id, application_name, schedule_interval, max_runtime, max_retries, retry_period, proc_schema, proc_name, owner, scheduled, fixed_schedule, initial_start, hypertable_id, config, timezone
+FROM _timescaledb_catalog._tmp_bgw_job;
+
+DROP TABLE _timescaledb_catalog._tmp_bgw_job;
+
+ALTER SEQUENCE _timescaledb_catalog.bgw_job_id_seq OWNED BY _timescaledb_catalog.bgw_job.id;
+
+CREATE INDEX bgw_job_proc_hypertable_id_idx ON _timescaledb_catalog.bgw_job (proc_schema, proc_name, hypertable_id);
+
+SELECT pg_catalog.pg_extension_config_dump('_timescaledb_catalog.bgw_job', 'WHERE id >= 1000');
+GRANT SELECT ON _timescaledb_catalog.bgw_job TO PUBLIC;
+
+ALTER TABLE _timescaledb_internal.bgw_job_stat ADD CONSTRAINT bgw_job_stat_job_id_fkey FOREIGN KEY (job_id) REFERENCES _timescaledb_catalog.bgw_job (id) ON DELETE CASCADE;
+ALTER TABLE _timescaledb_internal.bgw_policy_chunk_stats ADD CONSTRAINT bgw_policy_chunk_stats_job_id_fkey FOREIGN KEY (job_id) REFERENCES _timescaledb_catalog.bgw_job (id) ON DELETE CASCADE;
+
 -- Add the CHECK constraints. A constraint that already exists is replaced.
 DO $$
 DECLARE
@@ -426,7 +473,7 @@ BEGIN
     ('_timescaledb_catalog.compression_settings'::regclass, 'compression_settings_check_relid'::name, '_timescaledb_functions.compression_settings_validate(relid, compress_relid)'),
     ('_timescaledb_catalog.chunk_rewrite'::regclass, 'chunk_rewrite_check'::name, '_timescaledb_functions.chunk_rewrite_validate(chunk_relid, new_relid)'),
     ('_timescaledb_catalog.hypertable'::regclass, 'hypertable_check'::name, '_timescaledb_functions.hypertable_validate(id, schema_name, table_name, associated_schema_name)'),
-    ('_timescaledb_catalog.bgw_job'::regclass, 'bgw_job_check'::name, '_timescaledb_functions.bgw_job_validate(owner, proc_schema, proc_name, check_schema, check_name)'),
+    ('_timescaledb_catalog.bgw_job'::regclass, 'bgw_job_check'::name, '_timescaledb_functions.bgw_job_validate(owner, proc_schema, proc_name)'),
     ('_timescaledb_catalog.continuous_agg'::regclass, 'continuous_agg_check'::name, '_timescaledb_functions.continuous_agg_validate(mat_hypertable_id, raw_hypertable_id, user_view_schema, user_view_name, partial_view_schema, partial_view_name, direct_view_schema, direct_view_name)'),
     ('_timescaledb_catalog.dimension'::regclass, 'dimension_validate_check'::name, '_timescaledb_functions.dimension_validate(hypertable_id, column_name, column_type, num_slices, partitioning_func_schema, partitioning_func, integer_now_func_schema, integer_now_func)')
   LOOP

@@ -47,22 +47,6 @@ policy_retention_proc(PG_FUNCTION_ARGS)
 	PG_RETURN_VOID();
 }
 
-Datum
-policy_retention_check(PG_FUNCTION_ARGS)
-{
-	TS_PREVENT_FUNC_IF_READ_ONLY();
-
-	if (PG_ARGISNULL(0))
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED), errmsg("config must not be NULL")));
-	}
-
-	policy_retention_read_and_validate_config(PG_GETARG_JSONB_P(0), NULL);
-
-	PG_RETURN_VOID();
-}
-
 int64
 policy_retention_get_drop_after_int(const Jsonb *config)
 {
@@ -330,11 +314,9 @@ policy_retention_add_internal(Oid ht_oid, Oid window_type, Datum window_datum,
 
 	/* Next, insert a new job into jobs table */
 	namestrcpy(&application_name, "Retention Policy");
-	NameData proc_name, proc_schema, check_schema, check_name;
+	NameData proc_name, proc_schema;
 	namestrcpy(&proc_name, POLICY_RETENTION_PROC_NAME);
 	namestrcpy(&proc_schema, FUNCTIONS_SCHEMA_NAME);
-	namestrcpy(&check_name, POLICY_RETENTION_CHECK_NAME);
-	namestrcpy(&check_schema, FUNCTIONS_SCHEMA_NAME);
 
 	job_id = ts_bgw_job_insert_relation(&application_name,
 										&default_schedule_interval,
@@ -343,8 +325,6 @@ policy_retention_add_internal(Oid ht_oid, Oid window_type, Datum window_datum,
 										&default_retry_period,
 										&proc_schema,
 										&proc_name,
-										&check_schema,
-										&check_name,
 										owner_id,
 										true,
 										fixed_schedule,

@@ -90,24 +90,9 @@ WARNING:  function _timescaledb_internal.interval_to_usec(interval) is deprecate
 ------------------
                  
 
-SELECT _timescaledb_internal.policy_compression_check(NULL);
-WARNING:  function _timescaledb_internal.policy_compression_check(jsonb) is deprecated and has been moved to _timescaledb_functions schema. this compatibility function will be removed in a future version.
-ERROR:  config must not be NULL
 SELECT _timescaledb_internal.policy_job_stat_history_retention(0,NULL);
 WARNING:  function _timescaledb_internal.policy_job_stat_history_retention(integer,jsonb) is deprecated and has been moved to _timescaledb_functions schema. this compatibility function will be removed in a future version.
 ERROR:  permission denied for table bgw_job_stat_history
-SELECT _timescaledb_internal.policy_job_stat_history_retention_check(NULL);
-WARNING:  function _timescaledb_internal.policy_job_stat_history_retention_check(jsonb) is deprecated and has been moved to _timescaledb_functions schema. this compatibility function will be removed in a future version.
-ERROR:  config cannot be NULL, and must contain drop_after
-SELECT _timescaledb_internal.policy_refresh_continuous_aggregate_check(NULL);
-WARNING:  function _timescaledb_internal.policy_refresh_continuous_aggregate_check(jsonb) is deprecated and has been moved to _timescaledb_functions schema. this compatibility function will be removed in a future version.
-ERROR:  config must not be NULL
-SELECT _timescaledb_internal.policy_reorder_check(NULL);
-WARNING:  function _timescaledb_internal.policy_reorder_check(jsonb) is deprecated and has been moved to _timescaledb_functions schema. this compatibility function will be removed in a future version.
-ERROR:  config must not be NULL
-SELECT _timescaledb_internal.policy_retention_check(NULL);
-WARNING:  function _timescaledb_internal.policy_retention_check(jsonb) is deprecated and has been moved to _timescaledb_functions schema. this compatibility function will be removed in a future version.
-ERROR:  config must not be NULL
 SELECT _timescaledb_internal.range_value_to_pretty(0,0);
 WARNING:  function _timescaledb_internal.range_value_to_pretty(bigint,regtype) is deprecated and has been moved to _timescaledb_functions schema. this compatibility function will be removed in a future version.
  range_value_to_pretty 
