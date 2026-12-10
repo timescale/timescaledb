@@ -18,6 +18,7 @@ This release contains bug fixes since the 2.32.2 release. We recommend that you 
 * [#11261](https://github.com/timescale/timescaledb/pull/11261) Duplicate rows from `time_bucket_gapfill` with a nondeterministic collation on a `GROUP BY` column
 * [#11283](https://github.com/timescale/timescaledb/pull/11283) Fix wrong table name in the permission error from `cagg_validate_query`
 * [#11292](https://github.com/timescale/timescaledb/pull/11292) Users should be able to query compression settings for columnstore objects from schemas they have `USAGE` on
+* [#10978](https://github.com/timescale/timescaledb/pull/10978) Check for invalid bucket count in `histogram()`
 
 ## 2.32.2 (2026-12-01)
 
