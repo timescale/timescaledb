@@ -473,6 +473,17 @@ build_decompression_map(DecompressionMapContext *context, List *compressed_outpu
 		};
 	}
 
+	if (!bulk_decompression_possible_for_some_columns)
+	{
+		/*
+		 * This is mostly a cosmetic thing for EXPLAIN -- don't say that we're
+		 * using bulk decompression, if it is enabled but we have no columns
+		 * that support it. The most common case when this happens is when we're
+		 * only selecting segmentby columns.
+		 */
+		path->enable_bulk_decompression = false;
+	}
+
 	/*
 	 * With row-by-row decompression, the executor can build the first row of
 	 * each batch from the first/last sparse metadata and defer the
@@ -480,8 +491,10 @@ build_decompression_map(DecompressionMapContext *context, List *compressed_outpu
 	 * needed. Check that we have all metadata columns required for this in the
 	 * compressed scan targetlist.
 	 */
+	fprintf(stderr, "ebd %d mo %d\n", path->enable_bulk_decompression, path->metadata_only);
+	bool have_columns_filled_from_metadata = false;
 	context->first_row_from_metadata = !path->enable_bulk_decompression && !path->metadata_only;
-	if (!path->enable_bulk_decompression)
+	if (context->first_row_from_metadata)
 	{
 		foreach (lc, compressed_output_tlist)
 		{
@@ -491,6 +504,9 @@ build_decompression_map(DecompressionMapContext *context, List *compressed_outpu
 				&context->compressed_attno_info[compressed_chunk_attno];
 			if (compressed_info->uncompressed_chunk_attno <= 0 || compressed_info->is_segmentby)
 			{
+				fprintf(stderr,
+						"accepting special compressed chunk attno %d\n",
+						compressed_chunk_attno);
 				continue;
 			}
 
@@ -509,27 +525,42 @@ build_decompression_map(DecompressionMapContext *context, List *compressed_outpu
 					if (castNode(Var, tle->expr)->varattno == metadata_relation_attno)
 					{
 						compressed_info->boundary_metadata_attno = tle->resno;
+						have_columns_filled_from_metadata = true;
 						break;
 					}
 				}
 			}
+			else
+			{
+				fprintf(stderr,
+						"no metadata for column %s\n",
+						get_attname(info->chunk_rte->relid,
+									compressed_info->uncompressed_chunk_attno,
+									true));
+			}
 
 			if (compressed_info->boundary_metadata_attno == InvalidAttrNumber)
 			{
+				fprintf(stderr,
+						"no targetlist entry for column %s\n",
+						get_attname(info->chunk_rte->relid,
+									compressed_info->uncompressed_chunk_attno,
+									true));
 				context->first_row_from_metadata = false;
+				break;
 			}
 		}
 	}
 
-	if (!bulk_decompression_possible_for_some_columns)
+	if (!have_columns_filled_from_metadata)
 	{
 		/*
-		 * This is mostly a cosmetic thing for EXPLAIN -- don't say that we're
-		 * using bulk decompression, if it is enabled but we have no columns
-		 * that support it. The most common case when this happens is when we're
-		 * only selecting segmentby columns.
+		 * If we select only segmentby columns, the optimization that fills the
+		 * first row from metadata doesn't really do anything. Don't enable it
+		 * in this case. This is mostly to avoid confusing EXPLAIN output, since
+		 * the actual behavior shouldn't change.
 		 */
-		path->enable_bulk_decompression = false;
+		context->first_row_from_metadata = false;
 	}
 
 	/*
