@@ -1,1 +1,0 @@
-Fixes: #11222 Check privileges on the source hypertable before locking it in continuous aggregate DDL
