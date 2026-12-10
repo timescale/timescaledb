@@ -4,7 +4,7 @@
 
 ## 2.32.3 (2026-12-10)
 
-This release contains performance improvements and bug fixes since the 2.32.2 release. We recommend that you upgrade at the next available opportunity.
+This release contains bug fixes since the 2.32.2 release. We recommend that you upgrade at the next available opportunity.
 
 **Backward-Incompatible Changes**
 * [#11222](https://github.com/timescale/timescaledb/pull/11222) Creating a continuous aggregate now requires the privileges for `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` on its source hypertable
