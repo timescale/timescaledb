@@ -1,0 +1,2 @@
+Fixes: #10799 Disable bulk decompression for unfiltered SkipScan on compressed chunks
+Thanks: @antekresic for reporting the issue
