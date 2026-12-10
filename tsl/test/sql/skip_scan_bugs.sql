@@ -350,3 +350,37 @@ SELECT DISTINCT ON (ts) * FROM t_proj ORDER BY ts, val || 'x';
 RESET enable_sort;
 RESET enable_seqscan;
 DROP TABLE t_proj;
+
+-- Issue #10799: SkipScan over ColumnarScan without residual quals should not use bulk decompression
+CREATE TABLE t_10799 (time timestamptz NOT NULL, sensor_id int, temp float8)
+WITH (tsdb.hypertable, tsdb.partition_column = 'time', tsdb.segmentby = 'sensor_id', tsdb.orderby = 'time DESC');
+INSERT INTO t_10799
+SELECT '2024-01-01 00:00:00+00'::timestamptz + t * interval '1 second', s, 20 + ((s * 31 + t * 17) % 1000) / 100.0
+FROM generate_series(1, 250) s, generate_series(0, 199) t;
+SELECT count(compress_chunk(c)) FROM show_chunks('t_10799') c;
+VACUUM ANALYZE t_10799;
+
+CREATE FUNCTION explain_bulk(query text) RETURNS SETOF text LANGUAGE plpgsql AS
+$$
+DECLARE
+    line text;
+BEGIN
+    FOR line IN EXECUTE 'EXPLAIN (analyze, verbose, buffers off, costs off, timing off, summary off) ' || query LOOP
+        IF line ~ 'SkipScan|Reverse|Filter: \(|Bulk Decompression' THEN
+            RETURN NEXT regexp_replace(line, '( on |: \().*', '');
+        END IF;
+    END LOOP;
+END
+$$;
+
+SET max_parallel_workers_per_gather = 0;
+SELECT explain_bulk('SELECT DISTINCT ON (sensor_id) * FROM t_10799 ORDER BY sensor_id, time DESC');
+SELECT count(*) FROM (SELECT DISTINCT ON (sensor_id) * FROM t_10799 ORDER BY sensor_id, time DESC) s
+WHERE time = '2024-01-01 00:03:19+00';
+SELECT explain_bulk('SELECT DISTINCT ON (sensor_id) * FROM t_10799 ORDER BY sensor_id DESC, time');
+-- residual vectorized and scalar filters still need bulk decompression
+SELECT explain_bulk('SELECT DISTINCT ON (sensor_id) * FROM t_10799 WHERE temp > 29 ORDER BY sensor_id, time DESC');
+SELECT explain_bulk('SELECT DISTINCT ON (sensor_id) * FROM t_10799 WHERE temp + 1 > 30 ORDER BY sensor_id, time DESC');
+RESET max_parallel_workers_per_gather;
+DROP TABLE t_10799;
+DROP FUNCTION explain_bulk(text);

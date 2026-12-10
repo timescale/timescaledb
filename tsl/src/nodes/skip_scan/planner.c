@@ -134,6 +134,7 @@ setup_index_plan(CustomScan *skip_plan, Plan *child_plan)
 	else if (ts_is_columnar_scan_plan(child_plan))
 	{
 		CustomScan *csplan = castNode(CustomScan, plan);
+		ts_columnar_scan_disable_bulk_decompression_if_unfiltered(child_plan);
 		skip_plan->scan = csplan->scan;
 		plan = linitial(csplan->custom_plans);
 	}

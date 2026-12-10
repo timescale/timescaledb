@@ -53,6 +53,27 @@ ts_is_columnar_scan_plan(Plan *plan)
 		   castNode(CustomScan, plan)->methods == &columnar_scan_plan_methods;
 }
 
+/*
+ * SkipScan reads one row per batch before rescanning, so bulk decompression
+ * only wastes work unless residual scalar or vectorized quals need it.
+ */
+void
+ts_columnar_scan_disable_bulk_decompression_if_unfiltered(Plan *plan)
+{
+	Assert(ts_is_columnar_scan_plan(plan));
+	CustomScan *csplan = castNode(CustomScan, plan);
+
+	/* Vectorized quals are stored in custom_exprs */
+	if (csplan->scan.plan.qual != NIL ||
+		(csplan->custom_exprs != NIL && linitial(csplan->custom_exprs) != NIL))
+	{
+		return;
+	}
+
+	List *settings = list_nth(csplan->custom_private, DCP_Settings);
+	lfirst_int(list_nth_cell(settings, DCS_EnableBulkDecompression)) = false;
+}
+
 void
 _columnar_scan_init(void)
 {
