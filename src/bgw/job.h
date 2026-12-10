@@ -43,6 +43,7 @@ typedef struct BgwJobHistory
 {
 	int64 id;
 	TimestampTz execution_start;
+	int32 pid;
 } BgwJobHistory;
 
 typedef struct BgwJob

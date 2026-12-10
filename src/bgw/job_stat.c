@@ -869,6 +869,16 @@ ts_bgw_job_stat_next_start(BgwJobStat *jobstat, BgwJob *job)
 		 */
 		if (!ts_flags_are_set_32(jobstat->fd.flags, LAST_CRASH_REPORTED))
 		{
+			/*
+			 * The job object was reloaded from the catalog after the restart
+			 * and does not contain the execution state of the crashed run.
+			 * Recover it from the persisted job statistics and the open
+			 * history entry written by the worker.
+			 */
+			job->job_history.execution_start = jobstat->fd.last_start;
+			job->job_history.id =
+				ts_bgw_job_stat_history_find_unfinished(job->fd.id, jobstat->fd.last_start);
+
 			next_start = calculate_next_start_on_crash(jobstat->fd.consecutive_crashes, job);
 			ts_bgw_job_stat_mark_crash_reported(job, JOB_FAILURE_IN_EXECUTION, next_start);
 			return next_start;
