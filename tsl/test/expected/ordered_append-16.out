@@ -156,6 +156,23 @@ LIMIT 1;
          ->  Index Only Scan using _hyper_1_2_chunk_metrics_time_idx on _hyper_1_2_chunk (never executed)
          ->  Index Only Scan using _hyper_1_1_chunk_metrics_time_idx on _hyper_1_1_chunk (never executed)
 
+-- operation that inverts order
+:PREFIX
+SELECT time
+FROM :TEST_TABLE
+ORDER BY '2000-01-07' - time DESC
+LIMIT 1;
+--- QUERY PLAN ---
+ Limit (actual rows=1.00 loops=1)
+   ->  Sort (actual rows=1.00 loops=1)
+         Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - metrics."time")) DESC
+         Sort Method: top-N heapsort 
+         ->  Result (actual rows=68370.00 loops=1)
+               ->  Append (actual rows=68370.00 loops=1)
+                     ->  Index Only Scan using _hyper_1_1_chunk_metrics_time_idx on _hyper_1_1_chunk (actual rows=17990.00 loops=1)
+                     ->  Index Only Scan using _hyper_1_2_chunk_metrics_time_idx on _hyper_1_2_chunk (actual rows=25190.00 loops=1)
+                     ->  Index Only Scan using _hyper_1_3_chunk_metrics_time_idx on _hyper_1_3_chunk (actual rows=25190.00 loops=1)
+
 -- test query with ORDER BY column not in targetlist
 :PREFIX
 SELECT pg_typeof(device_id),
@@ -833,6 +850,29 @@ LIMIT 1;
                ->  Index Only Scan Backward using _hyper_2_6_chunk_metrics_space_time_idx on _hyper_2_6_chunk (never executed)
                ->  Index Only Scan Backward using _hyper_2_5_chunk_metrics_space_time_idx on _hyper_2_5_chunk (never executed)
                ->  Index Only Scan Backward using _hyper_2_4_chunk_metrics_space_time_idx on _hyper_2_4_chunk (never executed)
+
+-- operation that inverts order
+:PREFIX
+SELECT time
+FROM :TEST_TABLE
+ORDER BY '2000-01-07' - time DESC
+LIMIT 1;
+--- QUERY PLAN ---
+ Limit (actual rows=1.00 loops=1)
+   ->  Sort (actual rows=1.00 loops=1)
+         Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - metrics_space."time")) DESC
+         Sort Method: top-N heapsort 
+         ->  Result (actual rows=273480.00 loops=1)
+               ->  Append (actual rows=273480.00 loops=1)
+                     ->  Index Only Scan using _hyper_2_4_chunk_metrics_space_time_idx on _hyper_2_4_chunk (actual rows=21588.00 loops=1)
+                     ->  Index Only Scan using _hyper_2_5_chunk_metrics_space_time_idx on _hyper_2_5_chunk (actual rows=28784.00 loops=1)
+                     ->  Index Only Scan using _hyper_2_6_chunk_metrics_space_time_idx on _hyper_2_6_chunk (actual rows=21588.00 loops=1)
+                     ->  Index Only Scan using _hyper_2_7_chunk_metrics_space_time_idx on _hyper_2_7_chunk (actual rows=30228.00 loops=1)
+                     ->  Index Only Scan using _hyper_2_8_chunk_metrics_space_time_idx on _hyper_2_8_chunk (actual rows=40304.00 loops=1)
+                     ->  Index Only Scan using _hyper_2_9_chunk_metrics_space_time_idx on _hyper_2_9_chunk (actual rows=30228.00 loops=1)
+                     ->  Index Only Scan using _hyper_2_10_chunk_metrics_space_time_idx on _hyper_2_10_chunk (actual rows=30228.00 loops=1)
+                     ->  Index Only Scan using _hyper_2_11_chunk_metrics_space_time_idx on _hyper_2_11_chunk (actual rows=40304.00 loops=1)
+                     ->  Index Only Scan using _hyper_2_12_chunk_metrics_space_time_idx on _hyper_2_12_chunk (actual rows=30228.00 loops=1)
 
 -- test query with ORDER BY column not in targetlist
 :PREFIX
@@ -1871,6 +1911,32 @@ LIMIT 1;
                ->  Sort (never executed)
                      Sort Key: _hyper_3_13_chunk_compressed._ts_meta_v2_first_time DESC
                      ->  Seq Scan on _hyper_3_13_chunk_compressed (never executed)
+
+-- operation that inverts order
+:PREFIX
+SELECT time
+FROM :TEST_TABLE
+ORDER BY '2000-01-07' - time DESC
+LIMIT 1;
+--- QUERY PLAN ---
+ Limit (actual rows=1.00 loops=1)
+   ->  Merge Append (actual rows=1.00 loops=1)
+         Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - metrics_compressed."time")) DESC
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_3_13_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_3_13_chunk (actual rows=17990.00 loops=1)
+                     ->  Seq Scan on _hyper_3_13_chunk_compressed (actual rows=20.00 loops=1)
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_3_14_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_3_14_chunk (actual rows=25190.00 loops=1)
+                     ->  Seq Scan on _hyper_3_14_chunk_compressed (actual rows=30.00 loops=1)
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_3_15_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_3_15_chunk (actual rows=25190.00 loops=1)
+                     ->  Seq Scan on _hyper_3_15_chunk_compressed (actual rows=30.00 loops=1)
 
 -- test query with ORDER BY column not in targetlist
 :PREFIX
@@ -2926,6 +2992,62 @@ LIMIT 1;
                      ->  Sort (never executed)
                            Sort Key: _hyper_4_16_chunk_compressed._ts_meta_v2_first_time DESC
                            ->  Seq Scan on _hyper_4_16_chunk_compressed (never executed)
+
+-- operation that inverts order
+:PREFIX
+SELECT time
+FROM :TEST_TABLE
+ORDER BY '2000-01-07' - time DESC
+LIMIT 1;
+--- QUERY PLAN ---
+ Limit (actual rows=1.00 loops=1)
+   ->  Merge Append (actual rows=1.00 loops=1)
+         Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - metrics_space_compressed."time")) DESC
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_4_16_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_4_16_chunk (actual rows=21588.00 loops=1)
+                     ->  Seq Scan on _hyper_4_16_chunk_compressed (actual rows=24.00 loops=1)
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_4_17_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_4_17_chunk (actual rows=28784.00 loops=1)
+                     ->  Seq Scan on _hyper_4_17_chunk_compressed (actual rows=32.00 loops=1)
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_4_18_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_4_18_chunk (actual rows=21588.00 loops=1)
+                     ->  Seq Scan on _hyper_4_18_chunk_compressed (actual rows=24.00 loops=1)
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_4_19_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_4_19_chunk (actual rows=30228.00 loops=1)
+                     ->  Seq Scan on _hyper_4_19_chunk_compressed (actual rows=36.00 loops=1)
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_4_20_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_4_20_chunk (actual rows=40304.00 loops=1)
+                     ->  Seq Scan on _hyper_4_20_chunk_compressed (actual rows=48.00 loops=1)
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_4_21_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_4_21_chunk (actual rows=30228.00 loops=1)
+                     ->  Seq Scan on _hyper_4_21_chunk_compressed (actual rows=36.00 loops=1)
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_4_22_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_4_22_chunk (actual rows=30228.00 loops=1)
+                     ->  Seq Scan on _hyper_4_22_chunk_compressed (actual rows=36.00 loops=1)
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_4_23_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_4_23_chunk (actual rows=40304.00 loops=1)
+                     ->  Seq Scan on _hyper_4_23_chunk_compressed (actual rows=48.00 loops=1)
+         ->  Sort (actual rows=1.00 loops=1)
+               Sort Key: (('Fri Jan 07 00:00:00 2000 PST'::timestamp with time zone - _hyper_4_24_chunk."time")) DESC
+               Sort Method: top-N heapsort 
+               ->  Custom Scan (ColumnarScan) on _hyper_4_24_chunk (actual rows=30228.00 loops=1)
+                     ->  Seq Scan on _hyper_4_24_chunk_compressed (actual rows=36.00 loops=1)
 
 -- test query with ORDER BY column not in targetlist
 :PREFIX
