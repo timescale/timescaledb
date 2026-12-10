@@ -20,7 +20,7 @@ This release contains performance improvements and bug fixes since the 2.32.2 re
 * [#11225](https://github.com/timescale/timescaledb/pull/11225) Keep the function telemetry table within its reserved shared memory
 * [#11261](https://github.com/timescale/timescaledb/pull/11261) Duplicate rows from `time_bucket_gapfill` with a nondeterministic collation on a `GROUP BY` column
 * [#11283](https://github.com/timescale/timescaledb/pull/11283) Fix wrong table name in the permission error from `cagg_validate_query`
-* [#11292](https://github.com/timescale/timescaledb/pull/11292) Users should be able to query compression settings for columnstore objects from schemas they have USAGE on
+* [#11292](https://github.com/timescale/timescaledb/pull/11292) Users should be able to query compression settings for columnstore objects from schemas they have `USAGE` on
 * [#11345](https://github.com/timescale/timescaledb/pull/11345) Fix a backend crash on the next query after an out-of-memory error during planning
 
 ## 2.32.2 (2026-12-01)
