@@ -51,6 +51,10 @@ get_compression_algorithm(char *name)
 	{
 		return COMPRESSION_ALGORITHM_AIC;
 	}
+	else if (pg_strcasecmp(name, "afc") == 0)
+	{
+		return COMPRESSION_ALGORITHM_AFC;
+	}
 
 	ereport(ERROR, (errmsg("unknown compression algorithm %s", name)));
 	return _INVALID_COMPRESSION_ALGORITHM;
@@ -60,6 +64,20 @@ get_compression_algorithm(char *name)
  * Specializations of test functions for arithmetic types.
  */
 #define ALGO GORILLA
+#define CTYPE float8
+#define PG_TYPE_PREFIX FLOAT8
+#define DATUM_TO_CTYPE DatumGetFloat8
+#define IS_FINITE(X) isfinite((double) (X))
+#include "decompress_arithmetic_test_impl.c"
+
+#define ALGO AFC
+#define CTYPE float4
+#define PG_TYPE_PREFIX FLOAT4
+#define DATUM_TO_CTYPE DatumGetFloat4
+#define IS_FINITE(X) isfinite((float) (X))
+#include "decompress_arithmetic_test_impl.c"
+
+#define ALGO AFC
 #define CTYPE float8
 #define PG_TYPE_PREFIX FLOAT8
 #define DATUM_TO_CTYPE DatumGetFloat8
@@ -118,6 +136,10 @@ get_compression_algorithm(char *name)
 #define APPLY_FOR_TYPES(X)                                                                         \
 	X(GORILLA, FLOAT8, true)                                                                       \
 	X(GORILLA, FLOAT8, false)                                                                      \
+	X(AFC, FLOAT4, true)                                                                           \
+	X(AFC, FLOAT4, false)                                                                          \
+	X(AFC, FLOAT8, true)                                                                           \
+	X(AFC, FLOAT8, false)                                                                          \
 	X(DELTADELTA, INT8, true)                                                                      \
 	X(DELTADELTA, INT8, false)                                                                     \
 	X(AIC, INT8, true)                                                                             \

@@ -39,6 +39,7 @@
 
 #include "compat/compat.h"
 
+#include "algorithms/afc.h"
 #include "algorithms/aic.h"
 #include "algorithms/array.h"
 #include "algorithms/bool_compress.h"
@@ -91,6 +92,7 @@ static const CompressionAlgorithmDefinition definitions[_END_COMPRESSION_ALGORIT
 	[COMPRESSION_ALGORITHM_NULL] = NULL_COMPRESS_ALGORITHM_DEFINITION,
 	[COMPRESSION_ALGORITHM_UUID] = UUID_COMPRESS_ALGORITHM_DEFINITION,
 	[COMPRESSION_ALGORITHM_AIC] = AIC_ALGORITHM_DEFINITION,
+	[COMPRESSION_ALGORITHM_AFC] = AFC_ALGORITHM_DEFINITION,
 };
 
 static NameData compression_algorithm_name[] = {
@@ -103,6 +105,7 @@ static NameData compression_algorithm_name[] = {
 	[COMPRESSION_ALGORITHM_NULL] = { "NULL" },
 	[COMPRESSION_ALGORITHM_UUID] = { "UUID" },
 	[COMPRESSION_ALGORITHM_AIC] = { "AIC" },
+	[COMPRESSION_ALGORITHM_AFC] = { "AFC" },
 };
 
 Name
@@ -3708,6 +3711,9 @@ tsl_compressed_data_info(PG_FUNCTION_ARGS)
 		case COMPRESSION_ALGORITHM_AIC:
 			has_nulls = aic_compressed_has_nulls(header);
 			break;
+		case COMPRESSION_ALGORITHM_AFC:
+			has_nulls = afc_compressed_has_nulls(header);
+			break;
 		default:
 			elog(ERROR, "unknown compression algorithm %d", header->compression_algorithm);
 			break;
@@ -3757,6 +3763,9 @@ compressed_data_has_nulls(Datum compressed_data)
 			break;
 		case COMPRESSION_ALGORITHM_AIC:
 			has_nulls = aic_compressed_has_nulls(header);
+			break;
+		case COMPRESSION_ALGORITHM_AFC:
+			has_nulls = afc_compressed_has_nulls(header);
 			break;
 		default:
 			elog(ERROR, "unknown compression algorithm %d", header->compression_algorithm);
@@ -3812,7 +3821,14 @@ compression_get_default_algorithm(Oid typeoid)
 
 		case FLOAT4OID:
 		case FLOAT8OID:
-			return COMPRESSION_ALGORITHM_GORILLA;
+			if (ts_guc_enable_afc_compression)
+			{
+				return COMPRESSION_ALGORITHM_AFC;
+			}
+			else
+			{
+				return COMPRESSION_ALGORITHM_GORILLA;
+			}
 
 		case NUMERICOID:
 			return COMPRESSION_ALGORITHM_ARRAY;
