@@ -1,0 +1,2 @@
+Fixes: #11348 Fix VACUUM FULL on hypertables with added column defaults under the Apache license
+Thanks: @maxcarrel for reporting VACUUM FULL failing under the Apache license after adding a column with a default

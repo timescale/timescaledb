@@ -136,3 +136,14 @@ SELECT tablename, attname, histogram_bounds, n_distinct FROM pg_stats
 WHERE schemaname = 'public'
 ORDER BY tablename, attname, array_to_string(histogram_bounds, ',');
 
+-- VACUUM FULL on a hypertable with missing attributes (a column added
+-- with a default after rows were inserted) and no compressed chunks must
+-- not need the TSL module
+CREATE TABLE vacuum_missing(time timestamptz NOT NULL, value float);
+SELECT create_hypertable('vacuum_missing', by_range('time', INTERVAL '1 day'));
+INSERT INTO vacuum_missing
+SELECT t, 1 FROM generate_series('2026-01-01'::timestamptz, '2026-01-03', INTERVAL '6 hour') t;
+ALTER TABLE vacuum_missing ADD COLUMN origin smallint NOT NULL DEFAULT 7;
+VACUUM FULL vacuum_missing;
+SELECT count(*), min(origin), max(origin) FROM vacuum_missing;
+DROP TABLE vacuum_missing;

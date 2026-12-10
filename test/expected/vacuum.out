@@ -194,3 +194,22 @@ ORDER BY tablename, attname, array_to_string(histogram_bounds, ',');
  vacuum_test  | temp    | {11,17.1,17.5,18.5,19.1,89.5}                                                                                                                                       |         -1
  vacuum_test  | time    | {"Fri Jan 20 16:00:01 2017","Sat Jan 21 16:00:01 2017","Thu Apr 20 16:00:01 2017","Fri Apr 21 16:00:01 2017","Tue Jun 20 16:00:01 2017","Wed Jun 21 16:00:01 2017"} |         -1
 
+-- VACUUM FULL on a hypertable with missing attributes (a column added
+-- with a default after rows were inserted) and no compressed chunks must
+-- not need the TSL module
+CREATE TABLE vacuum_missing(time timestamptz NOT NULL, value float);
+SELECT create_hypertable('vacuum_missing', by_range('time', INTERVAL '1 day'));
+ create_hypertable 
+-------------------
+ (5,t)
+
+INSERT INTO vacuum_missing
+SELECT t, 1 FROM generate_series('2026-01-01'::timestamptz, '2026-01-03', INTERVAL '6 hour') t;
+ALTER TABLE vacuum_missing ADD COLUMN origin smallint NOT NULL DEFAULT 7;
+VACUUM FULL vacuum_missing;
+SELECT count(*), min(origin), max(origin) FROM vacuum_missing;
+ count | min | max 
+-------+-----+-----
+     9 |   7 |   7
+
+DROP TABLE vacuum_missing;

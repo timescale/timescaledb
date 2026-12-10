@@ -1195,9 +1195,10 @@ register_chunk_for_rebuild_if_needed(Oid chunk_relid, VacuumCtx *ctx)
 
 	/*
 	 * VACUUM FULL will materialize missing attributes. Propagate
-	 * these changes to columnstore data by rebuilding it.
+	 * these changes to columnstore data by rebuilding it. Chunks without
+	 * columnstore data have nothing to rebuild.
 	 */
-	if (chunk_has_missing_attrs(chunk))
+	if (ts_chunk_is_compressed(chunk) && chunk_has_missing_attrs(chunk))
 	{
 		/*
 		 * Frozen chunks are not allowed to add columns with defaults
