@@ -257,8 +257,6 @@ decompress_column(DecompressContext *dcontext, DecompressBatchState *batch_state
 	CompressedColumnValues *column_values = &batch_state->compressed_columns[i];
 	Assert(column_values->decompression_type == DT_Invalid);
 
-	Assert(batch_state->next_batch_row == 0);
-
 	column_values->arrow = NULL;
 
 	/* Detoast the compressed datum. */
@@ -918,6 +916,66 @@ compressed_batch_lazy_init(DecompressContext *dcontext, DecompressBatchState *ba
 }
 
 static void
+make_first_tuple_from_metadata(DecompressContext *dcontext, DecompressBatchState *batch_state,
+							   TupleTableSlot *compressed_slot)
+{
+	for (int i = 0; i < dcontext->num_data_columns; i++)
+	{
+		CompressionColumnDescription *column_description = &dcontext->compressed_chunk_columns[i];
+		if (column_description->type != COMPRESSED_COLUMN)
+		{
+			continue;
+		}
+
+		CompressedColumnValues *column_values = &batch_state->compressed_columns[i];
+		if (column_values->decompression_type != DT_Invalid)
+		{
+			continue;
+		}
+
+		Assert(AttributeNumberIsValid(column_description->boundary_metadata_attno));
+
+		bool isnull;
+		Datum value =
+			slot_getattr(compressed_slot, column_description->boundary_metadata_attno, &isnull);
+
+		if (isnull)
+		{
+			/* The boundary row of the batch has a null in this column. */
+			*column_values->output_isnull = true;
+			continue;
+		}
+
+		/*
+		 * The batch does not own the compressed slot, so copy a by-reference
+		 * value into the per-batch context, like the segmentby values.
+		 */
+		if (!column_description->by_value && DatumGetPointer(value) != NULL)
+		{
+			if (column_description->value_bytes < 0)
+			{
+				/* This is a varlena type. */
+				value = PointerGetDatum(
+					detoaster_detoast_attr_copy((struct varlena *) DatumGetPointer(value),
+												&dcontext->detoaster,
+												batch_state->per_batch_context));
+			}
+			else
+			{
+				/* This is a fixed-length by-reference type. */
+				void *tmp = MemoryContextAlloc(batch_state->per_batch_context,
+											   column_description->value_bytes);
+				memcpy(tmp, DatumGetPointer(value), column_description->value_bytes);
+				value = PointerGetDatum(tmp);
+			}
+		}
+
+		*column_values->output_value = value;
+		*column_values->output_isnull = false;
+	}
+}
+
+static void
 decompress_data_columns(DecompressContext *dcontext, DecompressBatchState *batch_state)
 {
 	for (int i = 0; i < dcontext->num_data_columns; i++)
@@ -1127,6 +1185,14 @@ compressed_batch_set_compressed_tuple(DecompressContext *dcontext,
 		ts_stats_compression_acc_batch(&dcontext->observ_acc, batch_state->total_batch_rows);
 	}
 
+	if (dcontext->first_row_from_metadata)
+	{
+		Assert(dcontext->vectorized_quals_constified == NIL);
+		batch_state->vector_qual_result = NULL;
+		make_first_tuple_from_metadata(dcontext, batch_state, compressed_slot);
+		return;
+	}
+
 	CompressedBatchVectorQualState cbvqstate = {
 		.vqstate = {
 			.vectorized_quals_constified = dcontext->vectorized_quals_constified,
@@ -1230,6 +1296,15 @@ make_next_tuple(DecompressContext *dcontext, DecompressBatchState *batch_state, 
 		ExecStoreVirtualTuple(decompressed_scan_slot);
 	}
 
+	if (unlikely(dcontext->first_row_from_metadata && batch_state->next_batch_row == 0))
+	{
+		/*
+		 * The first row of the batch was already filled from the boundary
+		 * sparse metadata at batch setup.
+		 */
+		return;
+	}
+
 	compressed_columns_to_postgres_data(batch_state->compressed_columns,
 										num_data_columns,
 										arrow_row);
@@ -1281,6 +1356,7 @@ compressed_batch_advance(DecompressContext *dcontext, DecompressBatchState *batc
 	TupleTableSlot *decompressed_scan_slot = &batch_state->decompressed_scan_slot_data.base;
 
 	const bool reverse = dcontext->reverse;
+	const bool first_row_from_metadata = dcontext->first_row_from_metadata;
 	const int num_data_columns = dcontext->num_data_columns;
 
 	for (; batch_state->next_batch_row < batch_state->total_batch_rows;
@@ -1289,6 +1365,15 @@ compressed_batch_advance(DecompressContext *dcontext, DecompressBatchState *batc
 		const uint16 output_row = batch_state->next_batch_row;
 		const uint16 arrow_row =
 			unlikely(reverse) ? batch_state->total_batch_rows - 1 - output_row : output_row;
+
+		if (unlikely(first_row_from_metadata && output_row == 1))
+		{
+			/*
+			 * The data columns were not decompressed at batch setup because
+			 * the first row came from the sparse metadata. Decompress now.
+			 */
+			decompress_data_columns(dcontext, batch_state);
+		}
 
 		if (!vector_qual(batch_state, arrow_row))
 		{
@@ -1365,23 +1450,6 @@ compressed_batch_save_first_tuple(DecompressContext *dcontext, DecompressBatchSt
 	Assert(batch_state->total_batch_rows > 0);
 	Assert(TupIsNull(compressed_batch_current_tuple(batch_state)));
 
-	/*
-	 * Check that we have decompressed all columns even if the vector quals
-	 * didn't pass for the entire batch. We need them because we're asked
-	 * to save the first tuple. This doesn't actually happen yet, because the
-	 * vectorized decompression is disabled with sorted merge.
-	 */
-#ifdef USE_ASSERT_CHECKING
-	const int num_data_columns = dcontext->num_data_columns;
-	for (int i = 0; i < num_data_columns; i++)
-	{
-		CompressedColumnValues *column_values = &batch_state->compressed_columns[i];
-		Assert(column_values->decompression_type != DT_Invalid);
-	}
-#endif
-
-	/* Make the first tuple and save it. */
-	Assert(batch_state->next_batch_row == 0);
 	const uint16 arrow_row = dcontext->reverse ? batch_state->total_batch_rows - 1 : 0;
 	make_next_tuple(dcontext, batch_state, arrow_row);
 	ExecCopySlot(first_tuple_slot, &batch_state->decompressed_scan_slot_data.base);

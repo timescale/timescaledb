@@ -92,6 +92,7 @@ typedef struct
 	int uncompressed_chunk_attno;
 	bool bulk_decompression_possible;
 	bool is_segmentby;
+	AttrNumber boundary_metadata_attno;
 } CompressedColumnInfo;
 
 /*
@@ -153,6 +154,18 @@ typedef struct
 	 * column.
 	 */
 	List *bulk_decompression_column;
+
+	/*
+	 * Same structure as above, the position of the data column's boundary
+	 * sparse metadata column in the compressed scan targetlist,
+	 * InvalidAttrNumber if there is none.
+	 */
+	List *boundary_metadata_column;
+
+	/*
+	 * Build the first row of each batch from the metadata.
+	 */
+	bool first_row_from_metadata;
 
 } DecompressionMapContext;
 
@@ -465,9 +478,72 @@ build_decompression_map(DecompressionMapContext *context, List *compressed_outpu
 		/*
 		 * This is mostly a cosmetic thing for EXPLAIN -- don't say that we're
 		 * using bulk decompression, if it is enabled but we have no columns
-		 * that support it.
+		 * that support it. The most common case when this happens is when we're
+		 * only selecting segmentby columns.
 		 */
 		path->enable_bulk_decompression = false;
+	}
+
+	/*
+	 * With row-by-row decompression, the executor can build the first row of
+	 * each batch from the first/last sparse metadata and defer the
+	 * decompression of the data columns until a second row of the batch is
+	 * needed. Check that we have all metadata columns required for this in the
+	 * compressed scan targetlist.
+	 */
+	bool have_columns_filled_from_metadata = false;
+	context->first_row_from_metadata = !path->enable_bulk_decompression && !path->metadata_only;
+	if (context->first_row_from_metadata)
+	{
+		foreach (lc, compressed_output_tlist)
+		{
+			TargetEntry *target = lfirst_node(TargetEntry, lc);
+			const AttrNumber compressed_chunk_attno = castNode(Var, target->expr)->varattno;
+			CompressedColumnInfo *compressed_info =
+				&context->compressed_attno_info[compressed_chunk_attno];
+			if (compressed_info->uncompressed_chunk_attno <= 0 || compressed_info->is_segmentby)
+			{
+				continue;
+			}
+
+			const AttrNumber metadata_relation_attno =
+				compressed_column_metadata_attno(info->settings,
+												 info->chunk_rte->relid,
+												 compressed_info->uncompressed_chunk_attno,
+												 info->compressed_rte->relid,
+												 path->reverse ? "last" : "first");
+			if (metadata_relation_attno != InvalidAttrNumber)
+			{
+				ListCell *metadata_cell;
+				foreach (metadata_cell, compressed_output_tlist)
+				{
+					TargetEntry *tle = lfirst_node(TargetEntry, metadata_cell);
+					if (castNode(Var, tle->expr)->varattno == metadata_relation_attno)
+					{
+						compressed_info->boundary_metadata_attno = tle->resno;
+						have_columns_filled_from_metadata = true;
+						break;
+					}
+				}
+			}
+
+			if (compressed_info->boundary_metadata_attno == InvalidAttrNumber)
+			{
+				context->first_row_from_metadata = false;
+				break;
+			}
+		}
+	}
+
+	if (!have_columns_filled_from_metadata)
+	{
+		/*
+		 * If we select only segmentby columns, the optimization that fills the
+		 * first row from metadata doesn't really do anything. Don't enable it
+		 * in this case. This is mostly to avoid confusing EXPLAIN output, since
+		 * the actual behavior shouldn't change.
+		 */
+		context->first_row_from_metadata = false;
 	}
 
 	/*
@@ -571,6 +647,8 @@ build_decompression_map(DecompressionMapContext *context, List *compressed_outpu
 		context->bulk_decompression_column =
 			lappend_int(context->bulk_decompression_column,
 						compressed_info->bulk_decompression_possible);
+		context->boundary_metadata_column = lappend_int(context->boundary_metadata_column,
+														compressed_info->boundary_metadata_attno);
 	}
 }
 
@@ -1333,6 +1411,7 @@ columnar_scan_plan_create(PlannerInfo *root, RelOptInfo *rel, CustomPath *path,
 		dcpath->enable_bulk_decompression;
 	lfirst_int(list_nth_cell(settings, DCS_HasRowMarks)) = root->parse->rowMarks != NIL;
 	lfirst_int(list_nth_cell(settings, DCS_ChunkStatus)) = dcpath->chunk_status;
+	lfirst_int(list_nth_cell(settings, DCS_FirstRowFromMetadata)) = context.first_row_from_metadata;
 	lfirst_int(list_nth_cell(settings, DCS_MetadataOnly)) = dcpath->metadata_only;
 
 	/*
@@ -1351,6 +1430,8 @@ columnar_scan_plan_create(PlannerInfo *root, RelOptInfo *rel, CustomPath *path,
 	lfirst(list_nth_cell(decompress_plan->custom_private, DCP_BulkDecompressionColumn)) =
 		context.bulk_decompression_column;
 	lfirst(list_nth_cell(decompress_plan->custom_private, DCP_SortInfo)) = sort_options;
+	lfirst(list_nth_cell(decompress_plan->custom_private, DCP_BoundaryMetadataColumn)) =
+		context.boundary_metadata_column;
 
 	/*
 	 * We might be using a custom scan tuple if it allows us to avoid the
