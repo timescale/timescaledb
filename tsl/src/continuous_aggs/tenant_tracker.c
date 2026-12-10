@@ -149,9 +149,9 @@
  *
  * DURABILITY & FAILURE
  *   The shared-memory flip and seqnum bump are NON-transactional; the catalog
- *   inserts are part of refresh txn 2 and durable only on its commit.  Drained
+ *   inserts are part of refresh txn 2a and durable only on its commit.  Drained
  *   data is NOT re-merged into the live generation, and the old buffer is wiped by
- *   the next flush -- so if txn 2 rolls back, that seqnum leaves no rows and the
+ *   the next flush -- so if txn 2a rolls back, that seqnum leaves no rows and the
  *   data is gone from shmem.  Correctness then depends on the consumer treating a
  *   seqnum with no tracking rows as "fall back to the full log"; see the
  *   restart-recovery TODO below.
@@ -479,7 +479,7 @@ retry_generation:
 }
 
 /*
- * Refresh Transaction 2 flush path.  Drains the current generation, starts a
+ * Refresh Transaction 2a flush path.  Drains the current generation, starts a
  * fresh one, and persists the drained tenants directly into
  * _timescaledb_catalog.continuous_aggs_tenant_tracking
  *
