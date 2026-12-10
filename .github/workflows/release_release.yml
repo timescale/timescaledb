@@ -78,7 +78,7 @@ jobs:
   build_windows:
     name: Build Windows binaries
     needs: create_release
-    uses: timescale/release-build-scripts/.github/workflows/timescaledb-windows.yml@main
+    uses: timescale/release-build-scripts/.github/workflows/timescaledb-windows.yml@6a0b27ad9113461da025db682080d7f603b129db # main
     with:
       version: ${{ inputs.version }}
       upload-artifacts: true
