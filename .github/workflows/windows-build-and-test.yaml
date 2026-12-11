@@ -126,24 +126,6 @@ jobs:
         bgw_db_scheduler_fixed
     steps:
 
-    - name: Remove Existing PostgreSQL
-      shell: powershell
-      run: |
-        # Search for any installed application package containing 'PostgreSQL' in the name.
-        $PostgresPackages = Get-Package -Name "*PostgreSQL*" -Provider Programs -ErrorAction SilentlyContinue
-        if ($PostgresPackages) {
-            Write-Host "Found $($PostgresPackages.Count) PostgreSQL package(s) to uninstall."
-            # Use Uninstall-Package with -Force for a silent, non-interactive removal.
-            $PostgresPackages | Uninstall-Package -Force
-            # Manually remove common installation paths and data folders
-            # to ensure no conflicts with the new installation.
-            Remove-Item "C:\Program Files\PostgreSQL" -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item "C:\PostgreSQL" -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item "HKLM:\SOFTWARE\PostgreSQL" -Recurse -Force -ErrorAction SilentlyContinue
-        } else {
-            Write-Host "No registered PostgreSQL installation found. Skipping uninstall step."
-        }
-
     - name: Reserve PostgreSQL port
       if: matrix.installcheck
       shell: powershell
@@ -216,38 +198,48 @@ jobs:
       run: |
         echo "date=$(Get-Date -UFormat '%V')" >> $env:GITHUB_OUTPUT
 
-      # Use a cache for the PostgreSQL installation to speed things up
-      # and avoid unnecessary package downloads. Since we only save
-      # the directory containing the binaries, the runs with a cache
-      # hit won't have PostgreSQL installed with a running service
-      # since the installer never runs. We therefore install with
-      # --extract-only and launch our own test instance, which is
-      # probably better anyway since it gives us more control.
+      # Restore the installation directory. The regression tests initialize and
+      # start their own cluster whether or not the installer ran.
     - name: Cache PostgreSQL installation
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      id: cache-postgresql
       with:
         path: C:\Progra~1\PostgreSQL\${{ matrix.versions.pg }}
-        key: "${{ runner.os }}-build-pg${{ matrix.versions.pg_version }}\
+        key: "${{ runner.os }}-build-pg${{ matrix.versions.pg }}\
+          -${{ github.event_name == 'schedule' && 'latest' || matrix.versions.pg_version }}\
           -${{ steps.get-date.outputs.date }}-${{ hashFiles('.github/**') }}"
 
-    - name: Install PostgreSQL ${{ matrix.versions.pg }} (using ${{ matrix.versions.pg_version }})
-      if: github.event_name != 'schedule' && steps.cache-postgresql.outputs.cache-hit != 'true'
+    - name: Set up PostgreSQL ${{ matrix.versions.pg }}
+      shell: pwsh
+      env:
+        PG_MAJOR: ${{ matrix.versions.pg }}
+        PG_VERSION: ${{ matrix.versions.pg_version }}
       run: |
-        $version = "${{ matrix.versions.pg_version }}"
-        $version = $version.Replace('"', '') + "-1"
-        winget install --id PostgreSQL.PostgreSQL.${{ matrix.versions.pg }} `
-          --force --accept-source-agreements --accept-package-agreements --disable-interactivity `
-          --custom "--disable-components pgAdmin,stackbuilder" `
-          --version $version
+        $pgConfig = "C:\Progra~1\PostgreSQL\$env:PG_MAJOR\bin\pg_config.exe"
+        $expectedVersion = "PostgreSQL $env:PG_MAJOR.*"
+        $versionArgs = @()
+        if ($env:GITHUB_EVENT_NAME -ne 'schedule') {
+            $expectedVersion = "PostgreSQL $env:PG_VERSION"
+            # Chocolatey appends a package revision to the PostgreSQL version.
+            $versionArgs = @('--version', "${env:PG_VERSION}.0")
+        }
 
-    # This is for nightly builds. Here we pick the latest version of the package.
-    - name: Install PostgreSQL ${{ matrix.versions.pg }}
-      if: github.event_name == 'schedule' && steps.cache-postgresql.outputs.cache-hit != 'true'
-      run: |
-        winget install --id PostgreSQL.PostgreSQL.${{ matrix.versions.pg }} `
-          --force --accept-source-agreements --accept-package-agreements --disable-interactivity `
-          --custom "--disable-components pgAdmin,stackbuilder"
+        $version = $null
+        if (Test-Path -LiteralPath $pgConfig -PathType Leaf) {
+            $version = & $pgConfig --version
+        }
+        if ($version -notlike $expectedVersion) {
+            $password = "Pg1-$([guid]::NewGuid().ToString('N'))"
+            Write-Host "::add-mask::$password"
+            choco install "postgresql$env:PG_MAJOR" --yes --no-progress @versionArgs --params "/Password:$password /NoPath"
+            if ($LASTEXITCODE -ne 0) {
+                throw "Chocolatey failed to install PostgreSQL $env:PG_MAJOR (exit code $LASTEXITCODE)."
+            }
+            $version = & $pgConfig --version
+        }
+        if ($LASTEXITCODE -ne 0 -or $version -notlike $expectedVersion) {
+            throw "Expected $expectedVersion at $pgConfig, got '$version'."
+        }
+        Write-Host "Using $version at $pgConfig"
 
     - name: Configure TimescaleDB
       run: cmake -B build_win -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} `
