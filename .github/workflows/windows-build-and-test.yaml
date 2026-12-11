@@ -92,8 +92,8 @@ jobs:
       # PostgreSQL configuration
       PGPORT: 55432
       PGDATA: pgdata
-      TABLESPACE1: D:\tablespace1\
-      TABLESPACE2: D:\tablespace2\
+      TABLESPACE1: C:\tablespace1\
+      TABLESPACE2: C:\tablespace2\
       IGNORES: >-
         bgw_launcher
         chunk_adaptive
@@ -271,13 +271,14 @@ jobs:
     - name: Setup postgres cluster
       if: matrix.installcheck
       run: |
+        $runnerUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
         C:\Progra~1/PostgreSQL/${{ matrix.versions.pg }}/bin/initdb -U postgres -A trust --locale=en_US --encoding=UTF8
         mkdir -p ${{ env.TABLESPACE1 }}\_default
         mkdir -p ${{ env.TABLESPACE2 }}\_default
-        icacls ${{ env.TABLESPACE1 }} /grant runneradmin:F /T
-        icacls ${{ env.TABLESPACE2 }} /grant runneradmin:F /T
+        icacls ${{ env.TABLESPACE1 }} /grant "${runnerUser}:F" /T
+        icacls ${{ env.TABLESPACE2 }} /grant "${runnerUser}:F" /T
         copy build_win/test/postgresql.conf ${{ env.PGDATA }}
-        icacls . /grant runneradmin:F /T
+        icacls . /grant "${runnerUser}:F" /T
         Add-Content ${{ env.PGDATA }}\pg_hba.conf "host all all 0.0.0.0/0 trust"
         C:\Progra~1/PostgreSQL/${{ matrix.versions.pg }}/bin/pg_ctl start -o "${{ matrix.pg_config }}" --log=postmaster.log
         C:\Progra~1/PostgreSQL/${{ matrix.versions.pg }}/bin/pg_isready -U postgres -d postgres --timeout=60
