@@ -1,10 +1,17 @@
-Backward-Incompatible Change: #NNNNN <one line description of the feature>
+Changelog entries are trailers in the last paragraph of the commit
+message. The commit subject is the changelog text. Issue numbers are
+optional. Without them, or with "PR" as the value, the entry references
+the pull request, which is found when the changelog is generated. Text after the issue numbers
+replaces the commit subject.
 
-Implements: #NNNNN <one line description of the feature>
+Backward-Incompatible: #NNNNN
 
-Fixes: #NNNNN <one line description of the Issue>
+Implements:
 
-Loader: #NNNNN <one line description of the loader change>
+Fixes: #NNNNN
+Fixes: PR
+
+Loader:
 
 Setting: <one-line description of the new or changed setting (GUC)>
 

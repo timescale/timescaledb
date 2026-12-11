@@ -122,7 +122,8 @@ ca_append_begin(CustomScanState *node, EState *estate, int eflags)
 	ConstraintAwareAppendState *state = (ConstraintAwareAppendState *) node;
 	CustomScan *cscan = (CustomScan *) node->ss.ps.plan;
 	Plan *subplan = copyObject(state->subplan);
-	List *chunk_ri_clauses = lsecond(cscan->custom_private);
+	/* Copy so ChangeVarNodes below does not modify the cached plan */
+	List *chunk_ri_clauses = copyObject(lsecond(cscan->custom_private));
 	List *chunk_relids = lthird(cscan->custom_private);
 	List **appendplans, *old_appendplans;
 	ListCell *lc_plan;

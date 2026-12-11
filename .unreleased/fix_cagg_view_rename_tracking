@@ -1,0 +1,1 @@
+Fixes: #11296 Fix crash when internal continuous aggregate views are renamed with ALTER TABLE or ALTER INDEX

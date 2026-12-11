@@ -256,9 +256,10 @@ FROM _timescaledb_catalog.hypertable ht,
 WHERE dim.hypertable_id = ht.id;
 
 ---compression parameters information ---
-CREATE OR REPLACE VIEW timescaledb_information.compression_settings AS
+CREATE OR REPLACE VIEW timescaledb_information.compression_settings
+WITH (security_barrier = true) AS
 SELECT
-	schema_name AS hypertable_schema,
+  schema_name AS hypertable_schema,
   table_name AS hypertable_name,
   (unnest(cs.segmentby))::name COLLATE "C" AS attname,
   generate_series(1,array_length(cs.segmentby,1))::smallint AS segmentby_column_index,
@@ -266,10 +267,11 @@ SELECT
   NULL::bool AS orderby_asc,
   NULL::bool AS orderby_nullsfirst
 FROM _timescaledb_catalog.hypertable ht
-INNER JOIN _timescaledb_catalog.compression_settings cs ON cs.relid = format('%I.%I',ht.schema_name,ht.table_name)::regclass AND cs.segmentby IS NOT NULL
+INNER JOIN _timescaledb_catalog.compression_settings cs ON cs.relid = pg_catalog.format('%I.%I',ht.schema_name,ht.table_name)::regclass AND cs.segmentby IS NOT NULL
+WHERE pg_catalog.has_schema_privilege(ht.schema_name, 'USAGE')
 UNION ALL
 SELECT
-	schema_name AS hypertable_schema,
+  schema_name AS hypertable_schema,
   table_name AS hypertable_name,
   (unnest(cs.orderby))::name COLLATE "C" AS attname,
   NULL::smallint AS segmentby_column_index,
@@ -277,7 +279,8 @@ SELECT
   unnest(array_replace(array_replace(array_replace(cs.orderby_desc,false,NULL),true,false),NULL,true)) AS orderby_asc,
   unnest(cs.orderby_nullsfirst) AS orderby_nullsfirst
 FROM _timescaledb_catalog.hypertable ht
-INNER JOIN _timescaledb_catalog.compression_settings cs ON cs.relid = format('%I.%I',ht.schema_name,ht.table_name)::regclass AND cs.orderby IS NOT NULL
+INNER JOIN _timescaledb_catalog.compression_settings cs ON cs.relid = pg_catalog.format('%I.%I',ht.schema_name,ht.table_name)::regclass AND cs.orderby IS NOT NULL
+WHERE pg_catalog.has_schema_privilege(ht.schema_name, 'USAGE')
 ORDER BY hypertable_name,
   segmentby_column_index,
   orderby_column_index;
@@ -354,7 +357,8 @@ SELECT
           ELSE h.data->'error_data'->>'message'
           END
         END
-    END AS err_message
+    END AS err_message,
+    h.data->'info' AS execution_info
 FROM
     _timescaledb_internal.bgw_job_stat_history h
 LEFT JOIN
@@ -366,9 +370,10 @@ WHERE (pg_catalog.pg_has_role(current_user,
 			   'MEMBER') IS TRUE
     OR pg_catalog.pg_has_role(current_user, owner, 'MEMBER') IS TRUE);
 
-CREATE OR REPLACE VIEW timescaledb_information.hypertable_compression_settings AS
+CREATE OR REPLACE VIEW timescaledb_information.hypertable_compression_settings
+WITH (security_barrier = true) AS
 	SELECT
-		format('%I.%I',ht.schema_name,ht.table_name)::regclass AS hypertable,
+		pg_catalog.format('%I.%I',ht.schema_name,ht.table_name)::regclass AS hypertable,
 		array_to_string(segmentby,',') AS segmentby,
 		un.orderby,
     d.compress_interval_length,
@@ -383,21 +388,23 @@ CREATE OR REPLACE VIEW timescaledb_information.hypertable_compression_settings A
       END AS compress_interval_length
     FROM _timescaledb_catalog.dimension d WHERE d.hypertable_id = ht.id ORDER BY id LIMIT 1
   ) d ON true
-  LEFT JOIN _timescaledb_catalog.compression_settings s ON format('%I.%I',ht.schema_name,ht.table_name)::regclass = s.relid
+  LEFT JOIN _timescaledb_catalog.compression_settings s ON pg_catalog.format('%I.%I',ht.schema_name,ht.table_name)::regclass = s.relid
 	LEFT JOIN LATERAL (
 		SELECT
 			string_agg(
-				format('%I%s%s',orderby,
+				pg_catalog.format('%I%s%s',orderby,
 					CASE WHEN "desc" THEN ' DESC' ELSE '' END,
 					CASE WHEN nullsfirst AND NOT "desc" THEN ' NULLS FIRST' WHEN NOT nullsfirst AND "desc" THEN ' NULLS LAST' ELSE '' END
 				)
 			,',') AS orderby
 		FROM unnest(s.orderby, s.orderby_desc, s.orderby_nullsfirst) un(orderby, "desc", nullsfirst)
-	) un ON true;
+	) un ON true
+WHERE pg_catalog.has_schema_privilege(ht.schema_name, 'USAGE');
 
-CREATE OR REPLACE VIEW timescaledb_information.chunk_compression_settings AS
+CREATE OR REPLACE VIEW timescaledb_information.chunk_compression_settings
+WITH (security_barrier = true) AS
 	SELECT
-		format('%I.%I',ht.schema_name,ht.table_name)::regclass AS hypertable,
+		pg_catalog.format('%I.%I',ht.schema_name,ht.table_name)::regclass AS hypertable,
 		ch.relid AS chunk,
 		array_to_string(segmentby,',') AS segmentby,
 		un.orderby,
@@ -408,13 +415,14 @@ CREATE OR REPLACE VIEW timescaledb_information.chunk_compression_settings AS
 	LEFT JOIN LATERAL (
 		SELECT
 			string_agg(
-				format('%I%s%s',orderby,
+				pg_catalog.format('%I%s%s',orderby,
 					CASE WHEN "desc" THEN ' DESC' ELSE '' END,
 					CASE WHEN nullsfirst AND NOT "desc" THEN ' NULLS FIRST' WHEN NOT nullsfirst AND "desc" THEN ' NULLS LAST' ELSE '' END
 				)
 			,',') AS orderby
 		FROM unnest(s.orderby, s.orderby_desc, s.orderby_nullsfirst) un(orderby, "desc", nullsfirst)
-	) un ON true;
+	) un ON true
+WHERE pg_catalog.has_schema_privilege(ht.schema_name, 'USAGE');
 
 
 CREATE OR REPLACE VIEW timescaledb_information.hypertable_columnstore_settings

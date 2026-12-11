@@ -229,7 +229,9 @@ TRUNCATE custom_log;
 
 -- Forced Exception
 SELECT add_job('custom_proc4', '1h', config := '{"type":"procedure"}'::jsonb, initial_start := now()) AS job_id_3 \gset
-SELECT _timescaledb_functions.restart_background_workers();
+-- Wake the scheduler instead of restarting it here and below. The current
+-- scheduler can start the job right away, and a restart would kill it.
+SELECT pg_reload_conf();
 SELECT test.wait_for_job_to_run(:job_id_3, 1);
 
 -- Check results
@@ -262,7 +264,7 @@ SELECT * FROM _timescaledb_internal.compressed_chunk_stats ORDER BY chunk_name;
 
 -- Compression policy
 SELECT add_compression_policy('conditions', interval '1 day') AS job_id_4 \gset
-SELECT _timescaledb_functions.restart_background_workers();
+SELECT pg_reload_conf();
 SELECT test.wait_for_job_to_run(:job_id_4, 1);
 
 -- Chunk compress stats
@@ -279,7 +281,7 @@ order by id;
 
 --running job second time, wait for it to complete
 select t.schedule_interval FROM alter_job(:job_id_4, next_start=> now() ) t;
-SELECT _timescaledb_functions.restart_background_workers();
+SELECT pg_reload_conf();
 SELECT test.wait_for_job_to_run(:job_id_4, 2);
 
 SELECT id, relid::text AS table_name, status from _timescaledb_catalog.chunk
@@ -307,7 +309,7 @@ WITH NO DATA;
 
 -- Refresh Continous Aggregate by Job
 SELECT add_job('custom_proc5', '1h', config := '{"type":"procedure"}'::jsonb, initial_start := now()) AS job_id_5 \gset
-SELECT _timescaledb_functions.restart_background_workers();
+SELECT pg_reload_conf();
 SELECT test.wait_for_job_to_run(:job_id_5, 1);
 SELECT count(*) FROM conditions_summary_daily;
 
@@ -461,7 +463,7 @@ initial_start => :'time_zero'::timestamptz) as job_id_int \gset
 -- rename the check function and then call alter_job to register the new name
 ALTER FUNCTION test_config_check_func RENAME TO renamed_func;
 select job_id, schedule_interval, config, check_config from alter_job(:job_id, check_config => 'renamed_func'::regproc, schedule_interval => '1 hour');
--- run alter again, should get a config check
+-- run alter again with the same config, no config check
 select job_id, schedule_interval, config, check_config from alter_job(:job_id, config => '{}');
 
 -- drop the registered check function, verify that alter_job will work and print a warning that
@@ -509,8 +511,9 @@ select add_job('test_proc_with_check', '5 secs', config => '{}', check_config =>
 \c :TEST_DBNAME :ROLE_SUPERUSER
 
 -- check that alter_job rejects a check function with invalid signature
+-- Don't schedule the job, so it does not run while alter_job reads its stats
 select add_job('test_proc_with_check', '5 secs', config => '{}', check_config => 'renamed_func',
-initial_start => :'time_zero'::timestamptz) as job_id_alter \gset
+initial_start => :'time_zero'::timestamptz, scheduled => false) as job_id_alter \gset
 select job_id, schedule_interval, config, check_config from alter_job(:job_id_alter, check_config => 'test_config_check_func_0args');
 select job_id, schedule_interval, config, check_config from alter_job(:job_id_alter);
 -- test that we can unregister the check function
@@ -527,8 +530,7 @@ END
 $$;
 
 select add_job('add_scheduled_jobs_with_check', schedule_interval => '1 hour') as last_job_id \gset
--- wait for enough time
-SELECT _timescaledb_functions.restart_background_workers();
+SELECT pg_reload_conf();
 SELECT test.wait_for_job_to_run(:last_job_id, 1);
 select total_runs, total_successes, last_run_status from timescaledb_information.job_stats where job_id = :last_job_id;
 
@@ -730,10 +732,13 @@ $$;
 -- Hold the lock so any worker running proc_that_blocks waits on it.
 SELECT pg_advisory_lock(8584);
 
+-- Stop the scheduler while the jobs are added. A running scheduler could
+-- start one of them before the workers are started below.
+SELECT _timescaledb_functions.stop_background_workers();
 SELECT add_job('proc_that_blocks', '1h', initial_start => now()) AS job_id_1 \gset
 SELECT add_job('proc_that_blocks', '1h', initial_start => now()) AS job_id_2 \gset
 
-SELECT _timescaledb_functions.restart_background_workers();
+SELECT _timescaledb_functions.start_background_workers();
 -- wait for both jobs to be picked up and blocked on the lock
 CALL wait_for_job_status(:job_id_1, 'Running');
 CALL wait_for_job_status(:job_id_2, 'Running');
@@ -787,8 +792,10 @@ SELECT add_job('custom_proc', '1h', config => '{"type":"procedure"}'::jsonb) AS 
 SELECT ts_test_bgw_job_function_call_string(:job_func);
 SELECT ts_test_bgw_job_function_call_string(:job_proc);
 
--- Remove the procedure and let's check it errors out when we try to call the function that gets the proc name
-DROP PROCEDURE custom_proc(jobid int, args jsonb);
+-- Point the job at a procedure that does not exist (dropping the procedure
+-- is blocked while a job depends on it) and check that building the call
+-- string errors out.
+UPDATE _timescaledb_catalog.bgw_job SET proc_name = 'custom_proc_missing' WHERE id = :job_proc;
 \set ON_ERROR_STOP 0
 SELECT ts_test_bgw_job_function_call_string(:job_proc);
 \set ON_ERROR_STOP 1
@@ -839,3 +846,68 @@ SELECT proc_name, owner::regrole FROM _timescaledb_config.bgw_job
 WHERE id IN (:job_owner_policy, :job_owner_custom) ORDER BY id;
 SELECT delete_job(:job_owner_custom);
 DROP TABLE owner_ht;
+
+-- The config check function runs as the job owner even when another
+-- role alters the job
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE check_caller_log(caller name);
+GRANT INSERT ON check_caller_log TO PUBLIC;
+CREATE FUNCTION check_caller(config jsonb) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO public.check_caller_log VALUES (current_user);
+END
+$$;
+SELECT add_job('custom_func', '1h', config => '{}', check_config => 'check_caller') AS job_check_caller \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+SELECT config FROM alter_job(:job_check_caller, config => '{"a":1}', scheduled => false);
+SELECT caller FROM check_caller_log;
+SELECT delete_job(:job_check_caller);
+DROP TABLE check_caller_log;
+DROP FUNCTION check_caller;
+
+-- Job doing transaction control cannot be run from a function or a transaction block
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE custom_log(job_id int, args jsonb, extra text, runner NAME DEFAULT CURRENT_ROLE);
+SELECT add_job('custom_proc2', '1h', config => '{"type":"procedure"}') AS job_commit \gset
+CREATE FUNCTION run_job_func(job_id int) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    CALL run_job(job_id);
+END
+$$;
+\set ON_ERROR_STOP 0
+SELECT run_job_func(:job_commit);
+BEGIN;
+CALL run_job(:job_commit);
+ROLLBACK;
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM custom_log;
+CALL run_job(:job_commit);
+SELECT extra FROM custom_log ORDER BY extra;
+SELECT delete_job(:job_commit);
+DROP FUNCTION run_job_func;
+DROP TABLE custom_log;
+
+-- Alter jobs named like the refresh policy that have no config
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE PROCEDURE policy_refresh_continuous_aggregate(job_id int, config jsonb) LANGUAGE plpgsql AS $$ BEGIN END $$;
+SELECT add_job('public.policy_refresh_continuous_aggregate', '1h') AS job_cagg_name \gset
+SELECT scheduled FROM alter_job(:job_cagg_name, scheduled => false);
+SELECT delete_job(:job_cagg_name);
+DROP PROCEDURE policy_refresh_continuous_aggregate;
+SELECT add_job('_timescaledb_functions.policy_refresh_continuous_aggregate', '1h') AS job_cagg_name \gset
+\set ON_ERROR_STOP 0
+SELECT scheduled FROM alter_job(:job_cagg_name, scheduled => false);
+\set ON_ERROR_STOP 1
+SELECT delete_job(:job_cagg_name);
+
+-- alter_job_set_hypertable_id allows only one job per hypertable for single-job policies
+CREATE TABLE single_policy_ht(time timestamptz NOT NULL, value int) WITH (tsdb.hypertable);
+SELECT add_retention_policy('single_policy_ht', INTERVAL '1 month') AS single_policy_job \gset
+SELECT add_job('_timescaledb_functions.policy_retention', '1h') AS single_policy_extra \gset
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:single_policy_extra, 'single_policy_ht');
+\set ON_ERROR_STOP 1
+SELECT _timescaledb_functions.alter_job_set_hypertable_id(:single_policy_job, 'single_policy_ht') = :single_policy_job;
+SELECT delete_job(:single_policy_extra);
+SELECT remove_retention_policy('single_policy_ht');
+DROP TABLE single_policy_ht;

@@ -78,6 +78,7 @@ extern bool ts_bgw_job_has_timeout(BgwJob *job);
 extern TimestampTz ts_bgw_job_timeout_at(BgwJob *job, TimestampTz start_time);
 
 extern TSDLLEXPORT bool ts_bgw_job_delete_by_id(int32 job_id);
+extern void ts_bgw_job_cancel_worker(pid_t pid);
 extern TSDLLEXPORT bool ts_bgw_job_update_by_id(int32 job_id, BgwJob *job);
 extern TSDLLEXPORT int32 ts_bgw_job_insert_relation(
 	Name application_name, Interval *schedule_interval, Interval *max_runtime, int32 max_retries,
@@ -87,9 +88,14 @@ extern TSDLLEXPORT int32 ts_bgw_job_insert_relation(
 extern TSDLLEXPORT void ts_bgw_job_permission_check(BgwJob *job, const char *cmd);
 
 extern TSDLLEXPORT void ts_bgw_job_validate_job_owner(Oid owner);
+#define BGW_JOB_OWNER_BLOCKED_DETAIL "The owner of the database is not a superuser."
+
+extern bool ts_bgw_job_owner_is_blocked(Oid owner);
+extern void ts_bgw_job_owner_blocked_error(Oid owner);
 
 extern JobResult ts_bgw_job_execute(BgwJob *job);
-extern TSDLLEXPORT void ts_bgw_job_run_config_check(Oid check, int32 job_id, Jsonb *config);
+extern TSDLLEXPORT void ts_bgw_job_run_config_check(Oid check, int32 job_id, Oid owner,
+													Jsonb *config);
 
 extern TSDLLEXPORT Datum ts_bgw_job_entrypoint(PG_FUNCTION_ARGS);
 extern void ts_bgw_job_set_scheduler_test_hook(scheduler_test_hook_type hook);
@@ -99,10 +105,13 @@ extern TSDLLEXPORT bool ts_bgw_job_run_and_set_next_start(BgwJob *job, job_main_
 														  Interval *next_interval, bool atomic,
 														  bool mark);
 extern TSDLLEXPORT void ts_bgw_job_validate_schedule_interval(Interval *schedule_interval);
+extern bool ts_bgw_job_add_interval(TimestampTz ts, const Interval *interval, TimestampTz *result);
 extern TSDLLEXPORT char *ts_bgw_job_validate_timezone(Datum timezone);
 
 extern TSDLLEXPORT bool ts_is_telemetry_job(BgwJob *job);
 
+extern TSDLLEXPORT Oid ts_bgw_job_get_funcid_from_catalog(const NameData *proc_schema,
+														  const NameData *proc_name);
 extern TSDLLEXPORT Oid ts_bgw_job_get_funcid(BgwJob *job);
 extern TSDLLEXPORT const char *ts_bgw_job_function_call_string(BgwJob *job);
 

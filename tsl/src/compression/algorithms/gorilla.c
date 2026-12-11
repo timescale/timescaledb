@@ -68,6 +68,7 @@ bool
 gorilla_compressed_has_nulls(const CompressedDataHeader *header)
 {
 	const GorillaCompressed *gc = (const GorillaCompressed *) header;
+	CheckCompressedData(VARSIZE(header) >= sizeof(GorillaCompressed));
 	return gc->has_nulls;
 }
 
@@ -577,6 +578,7 @@ static void
 compressed_gorilla_data_init_from_stringinfo(CompressedGorillaData *expanded, StringInfo si)
 {
 	expanded->header = (GorillaCompressed *) consumeCompressedData(si, sizeof(GorillaCompressed));
+	CheckCompressedData(expanded->header->has_nulls == 0 || expanded->header->has_nulls == 1);
 
 	if (expanded->header->compression_algorithm != COMPRESSION_ALGORITHM_GORILLA)
 	{
@@ -884,7 +886,10 @@ gorilla_decompression_iterator_from_datum_reverse(Datum gorilla_compressed, Oid 
 		bit_array_iter_next_rev(&iter->leading_zeros, BITS_PER_LEADING_ZEROS);
 	num_xor_bits = simple8brle_decompression_iterator_try_next_reverse(&iter->num_bits_used);
 	CheckCompressedData(!num_xor_bits.is_done);
+	CheckCompressedData(num_xor_bits.val <= BITS_PER_BUCKET);
 	iter->prev_xor_bits_used = num_xor_bits.val;
+	/* more than 64 bits of data doesn't make sense */
+	CheckCompressedData(iter->prev_leading_zeroes + iter->prev_xor_bits_used <= BITS_PER_BUCKET);
 	iter->prev_val = iter->gorilla_data.header->last_value;
 
 	/* on reverse iteration the `last_value` in the header is critical for

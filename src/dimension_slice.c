@@ -190,16 +190,13 @@ static void
 dimension_slice_update_catalog_tuple(ItemPointer tid, FormData_dimension_slice *update)
 {
 	HeapTuple new_tuple;
-	CatalogSecurityContext sec_ctx;
 	Catalog *catalog = ts_catalog_get();
 	Oid table = catalog_get_table_id(catalog, DIMENSION_SLICE);
 	Relation dimension_slice_rel = relation_open(table, RowExclusiveLock);
 
 	new_tuple = dimension_slice_formdata_make_tuple(update, dimension_slice_rel->rd_att);
 
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 	ts_catalog_update_tid(dimension_slice_rel, tid, new_tuple);
-	ts_catalog_restore_user(&sec_ctx);
 	heap_freetuple(new_tuple);
 	relation_close(dimension_slice_rel, NoLock);
 }
@@ -215,14 +212,11 @@ dimension_slice_update_catalog_tuple(ItemPointer tid, FormData_dimension_slice *
 static void
 dimension_slice_delete_catalog_tuple(ItemPointer tid)
 {
-	CatalogSecurityContext sec_ctx;
 	Catalog *catalog = ts_catalog_get();
 	Oid table = catalog_get_table_id(catalog, DIMENSION_SLICE);
 	Relation dimension_slice_rel = relation_open(table, RowExclusiveLock);
 
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 	ts_catalog_delete_tid(dimension_slice_rel, tid);
-	ts_catalog_restore_user(&sec_ctx);
 	relation_close(dimension_slice_rel, NoLock);
 }
 
@@ -744,8 +738,6 @@ ts_dimension_slice_scan_by_chunk_id(int32 chunk_id, MemoryContext mctx)
 static ScanTupleResult
 dimension_slice_tuple_delete(TupleInfo *ti, void *data)
 {
-	CatalogSecurityContext sec_ctx;
-
 	if (ti->lockresult != TM_Ok)
 	{
 		if (IsolationUsesXactSnapshot())
@@ -766,9 +758,7 @@ dimension_slice_tuple_delete(TupleInfo *ti, void *data)
 		}
 	}
 
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 	ts_catalog_delete_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti));
-	ts_catalog_restore_user(&sec_ctx);
 
 	return SCAN_CONTINUE;
 }
@@ -878,18 +868,6 @@ ts_dimension_slice_scan_iterator_create(const ScanTupLock *tuplock, MemoryContex
 }
 
 void
-ts_dimension_slice_scan_iterator_set_slice_id(ScanIterator *it, int32 slice_id)
-{
-	it->ctx.index = catalog_get_index(ts_catalog_get(), DIMENSION_SLICE, DIMENSION_SLICE_ID_IDX);
-	ts_scan_iterator_scan_key_reset(it);
-	ts_scan_iterator_scan_key_init(it,
-								   Anum_dimension_slice_id_idx_id,
-								   BTEqualStrategyNumber,
-								   F_INT4EQ,
-								   Int32GetDatum(slice_id));
-}
-
-void
 ts_dimension_slice_scan_iterator_set_chunk_id(ScanIterator *it, int32 chunk_id)
 {
 	it->ctx.index = catalog_get_index(ts_catalog_get(),
@@ -901,27 +879,6 @@ ts_dimension_slice_scan_iterator_set_chunk_id(ScanIterator *it, int32 chunk_id)
 								   BTEqualStrategyNumber,
 								   F_INT4EQ,
 								   Int32GetDatum(chunk_id));
-}
-
-DimensionSlice *
-ts_dimension_slice_scan_iterator_get_by_id(ScanIterator *it, int32 slice_id)
-{
-	TupleInfo *ti;
-
-	ts_dimension_slice_scan_iterator_set_slice_id(it, slice_id);
-	ts_scan_iterator_start_or_restart_scan(it);
-	ti = ts_scan_iterator_next(it);
-
-	if (!ti)
-	{
-		return NULL;
-	}
-
-	DimensionSlice *slice = ts_dimension_slice_from_tuple(ti);
-	/* There should be only one slice with the given id */
-	Assert(ts_scan_iterator_next(it) == NULL);
-
-	return slice;
 }
 
 DimensionSlice *
@@ -1025,7 +982,6 @@ dimension_slice_insert_relation(const Relation rel, DimensionSlice *slice)
 	TupleDesc desc = RelationGetDescr(rel);
 	Datum values[Natts_dimension_slice];
 	bool nulls[Natts_dimension_slice] = { false };
-	CatalogSecurityContext sec_ctx;
 
 	if (slice->fd.id > 0)
 	{
@@ -1037,7 +993,6 @@ dimension_slice_insert_relation(const Relation rel, DimensionSlice *slice)
 		   "dimension slice insert requires a valid chunk id (dimension_id=%d)",
 		   slice->fd.dimension_id);
 
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 	memset(values, 0, sizeof(values));
 	slice->fd.id = ts_catalog_table_next_seq_id(ts_catalog_get(), DIMENSION_SLICE);
 	values[AttrNumberGetAttrOffset(Anum_dimension_slice_id)] = Int32GetDatum(slice->fd.id);
@@ -1051,7 +1006,6 @@ dimension_slice_insert_relation(const Relation rel, DimensionSlice *slice)
 		Int64GetDatum(slice->fd.range_end);
 
 	ts_catalog_insert_values(rel, desc, values, nulls);
-	ts_catalog_restore_user(&sec_ctx);
 
 	return true;
 }

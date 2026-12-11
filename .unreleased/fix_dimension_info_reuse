@@ -1,0 +1,1 @@
+Fixes: #11275 Fix crash when reusing a stored dimension_info value in create_hypertable

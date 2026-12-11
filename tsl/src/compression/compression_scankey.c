@@ -580,7 +580,10 @@ create_segment_filter_scankey(Relation in_rel, char *segment_filter_col_name,
 			elog(ERROR, "no btree opfamily for type \"%s\"", format_type_be(atttypid));
 		}
 
-		opr = get_opfamily_member(tce->btree_opf, atttypid, atttypid, strategy);
+		/* Heap scans ignore sk_subtype, so the operator must take the value's type */
+		Oid righttype = OidIsValid(subtype) ? subtype : atttypid;
+
+		opr = get_opfamily_member(tce->btree_opf, atttypid, righttype, strategy);
 
 		/*
 		 * Fall back to btree operator input type when it is binary compatible with
@@ -588,10 +591,12 @@ create_segment_filter_scankey(Relation in_rel, char *segment_filter_col_name,
 		 */
 		if (!OidIsValid(opr) && IsBinaryCoercible(atttypid, tce->btree_opintype))
 		{
-			opr = get_opfamily_member(tce->btree_opf,
-									  tce->btree_opintype,
-									  tce->btree_opintype,
-									  strategy);
+			if (IsBinaryCoercible(righttype, tce->btree_opintype))
+			{
+				righttype = tce->btree_opintype;
+			}
+
+			opr = get_opfamily_member(tce->btree_opf, tce->btree_opintype, righttype, strategy);
 		}
 
 		/* No operator could be found so we can't create the scankey. */

@@ -52,11 +52,12 @@ ALTER TABLE test2 set (timescaledb.compress, timescaledb.compress_segmentby='i',
 -- Verify we are not generating unordered chunks
 BEGIN;
   SELECT count(compress_chunk(chunk,  true)) FROM show_chunks('test2') chunk;
+  -- Use the first chunk, which is one of the 10 hour chunks
   SELECT cs.compress_relid::text AS "CHUNK"
     FROM _timescaledb_catalog.compression_settings cs
     JOIN _timescaledb_catalog.chunk ch ON cs.relid=ch.relid
     JOIN _timescaledb_catalog.hypertable ht2 ON ch.hypertable_id=ht2.id AND ht2.table_name='test2'
-    WHERE cs.compress_relid IS NOT NULL LIMIT 1 \gset
+    WHERE cs.compress_relid IS NOT NULL ORDER BY ch.id LIMIT 1 \gset
 
   -- We want to sure we are not fully recompressing them which will make
   -- the chunk contain multiple batches per segment group
@@ -77,7 +78,7 @@ BEGIN;
     FROM _timescaledb_catalog.compression_settings cs
     JOIN _timescaledb_catalog.chunk ch ON cs.relid=ch.relid
     JOIN _timescaledb_catalog.hypertable ht2 ON ch.hypertable_id=ht2.id AND ht2.table_name='test2'
-    WHERE cs.compress_relid IS NOT NULL LIMIT 1 \gset
+    WHERE cs.compress_relid IS NOT NULL ORDER BY ch.id LIMIT 1 \gset
 
   -- Not using time as first column in orderby makes the merged chunks unordered
   -- We want to sure we are fully recompressing them which will make only
@@ -413,3 +414,26 @@ SELECT range_start, range_end FROM timescaledb_information.chunks
 WHERE hypertable_name = 'test_sparse_default' ORDER BY 1;
 
 DROP TABLE test_sparse_default;
+
+-- Merge a chunk into an adjacent compressed chunk with a different column layout
+CREATE TABLE rollup_drop("time" timestamptz NOT NULL, dropme int, a bigint, b text, c int)
+WITH (tsdb.hypertable, tsdb.partition_column='time', tsdb.chunk_interval='1 hour',
+      tsdb.orderby='time', tsdb.segmentby='', tsdb.index='minmax(a), firstlast(b), bloom(b, c)');
+ALTER TABLE rollup_drop SET (timescaledb.compress_chunk_time_interval='2 hours');
+INSERT INTO rollup_drop
+SELECT t, 0, 1000 + extract(minute FROM t)::int, 'x' || extract(minute FROM t)::int, extract(minute FROM t)::int
+FROM generate_series('2018-03-02 0:00+00'::timestamptz, '2018-03-02 0:59+00', '1 minute') t;
+ALTER TABLE rollup_drop DROP COLUMN dropme;
+INSERT INTO rollup_drop
+SELECT t, 2000 + extract(minute FROM t)::int, 'y' || extract(minute FROM t)::int, 100 + extract(minute FROM t)::int
+FROM generate_series('2018-03-02 1:00+00'::timestamptz, '2018-03-02 1:59+00', '1 minute') t;
+SELECT count(compress_chunk(ch)) FROM (SELECT ch FROM show_chunks('rollup_drop') ch ORDER BY 1) s;
+SELECT count(*) AS chunk_count FROM show_chunks('rollup_drop');
+SELECT cs.compress_relid AS "COMPRESSED_CHUNK" FROM _timescaledb_catalog.compression_settings cs
+JOIN show_chunks('rollup_drop') ch ON cs.relid = ch \gset
+SELECT _ts_meta_count, _ts_meta_v2_min_a, _ts_meta_v2_max_a, _ts_meta_v2_first_b, _ts_meta_v2_last_b
+FROM :COMPRESSED_CHUNK ORDER BY _ts_meta_v2_min_a;
+SELECT count(*) FROM rollup_drop WHERE a = 2030;
+SELECT count(*) FROM rollup_drop WHERE b = 'y30' AND c = 130;
+SELECT * FROM rollup_drop WHERE a > 2057 ORDER BY time;
+DROP TABLE rollup_drop;

@@ -10,15 +10,18 @@
 #include <catalog/indexing.h>
 #include <catalog/namespace.h>
 #include <catalog/pg_inherits.h>
+#include <catalog/pg_tablespace.h>
 #include <commands/defrem.h>
 #include <commands/event_trigger.h>
 #include <commands/tablecmds.h>
 #include <commands/tablespace.h>
 #include <fmgr.h>
+#include <miscadmin.h>
 #include <nodes/makefuncs.h>
 #include <nodes/parsenodes.h>
 #include <nodes/value.h>
 #include <parser/parse_utilcmd.h>
+#include <utils/acl.h>
 #include <utils/builtins.h>
 #include <utils/lsyscache.h>
 #include <utils/syscache.h>
@@ -30,6 +33,7 @@
 #include "hypertable_cache.h"
 #include "indexing.h"
 #include "partitioning.h"
+#include "utils.h"
 
 static bool
 index_has_attribute(const List *indexelems, const char *attrname)
@@ -415,7 +419,7 @@ ts_indexing_relation_get_unique_columns(Relation rel)
  */
 extern ObjectAddress
 ts_indexing_root_table_create_index(IndexStmt *stmt, const char *queryString,
-									bool is_multitransaction)
+									bool is_multitransaction, bool check_schema_permission)
 {
 	Oid relid;
 	LOCKMODE lockmode;
@@ -474,24 +478,38 @@ ts_indexing_root_table_create_index(IndexStmt *stmt, const char *queryString,
 		list_free(inheritors);
 	}
 
+	/* DefineIndex checks schema and tablespace permissions together */
+	if (!check_schema_permission)
+	{
+		Oid tablespace = stmt->tableSpace ? get_tablespace_oid(stmt->tableSpace, false) :
+											GetDefaultTablespace(get_rel_persistence(relid), false);
+
+		if (OidIsValid(tablespace) && tablespace != MyDatabaseTableSpace)
+		{
+			AclResult aclresult =
+				object_aclcheck(TableSpaceRelationId, tablespace, GetUserId(), ACL_CREATE);
+
+			if (aclresult != ACLCHECK_OK)
+			{
+				aclcheck_error(aclresult, OBJECT_TABLESPACE, get_tablespace_name(tablespace));
+			}
+		}
+	}
+
 	/* Run parse analysis ... */
 	stmt = transformIndexStmt(relid, stmt, queryString);
 
-	/* ... and do it */
-	EventTriggerAlterTableStart((Node *) stmt);
-
-	(void) total_parts;
 	root_table_address = DefineIndexCompat(relid, /* OID of heap relation */
 										   stmt,
-										   InvalidOid,	/* no predefined OID */
-										   InvalidOid,	/* parentIndexId */
-										   InvalidOid,	/* parentConstraintId */
-										   total_parts, /* total_parts */
-										   false,		/* is_alter_table */
-										   true,		/* check_rights */
-										   false,		/* check_not_in_use */
-										   false,		/* skip_build */
-										   false);		/* quiet */
+										   InvalidOid,				/* no predefined OID */
+										   InvalidOid,				/* parentIndexId */
+										   InvalidOid,				/* parentConstraintId */
+										   total_parts,				/* total_parts */
+										   false,					/* is_alter_table */
+										   check_schema_permission, /* check_rights */
+										   false,					/* check_not_in_use */
+										   false,					/* skip_build */
+										   false);					/* quiet */
 
 	return root_table_address;
 }
@@ -629,6 +647,20 @@ ts_index_matches(PG_FUNCTION_ARGS)
 	PG_RETURN_BOOL(result);
 }
 
+/* Build IndexInfo as the table owner since it can evaluate index expressions */
+TSDLLEXPORT IndexInfo *
+ts_indexing_build_index_info_as_owner(Relation indexrel)
+{
+	TSSecurityContext sec_ctx;
+	IndexInfo *info;
+
+	ts_security_context_enter(ts_rel_get_owner(indexrel->rd_index->indrelid), 0, &sec_ctx);
+	info = BuildIndexInfo(indexrel);
+	ts_security_context_exit(&sec_ctx);
+
+	return info;
+}
+
 /* Returns true if the indexes are equivalent */
 bool
 ts_indexing_compare(Oid index1, Oid index2)
@@ -647,8 +679,8 @@ ts_indexing_compare(Oid index1, Oid index2)
 						RelationGetRelationName(indexrel2))));
 	}
 
-	IndexInfo *info1 = BuildIndexInfo(indexrel1);
-	IndexInfo *info2 = BuildIndexInfo(indexrel2);
+	IndexInfo *info1 = ts_indexing_build_index_info_as_owner(indexrel1);
+	IndexInfo *info2 = ts_indexing_build_index_info_as_owner(indexrel2);
 
 	AttrMap *attmap = build_attrmap_by_name(RelationGetDescr(rel1), RelationGetDescr(rel2), false);
 

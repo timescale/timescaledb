@@ -506,3 +506,33 @@ ORDER BY chunk_id;
 SELECT ranged FROM chunk_skip_existing WHERE ranged >= 10 ORDER BY ranged;
 
 RESET timescaledb.enable_chunk_skipping;
+
+-- Test renaming a column keeps one chunk skipping entry per column
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+SET timescaledb.enable_chunk_skipping = on;
+CREATE TABLE chunk_skip_rename(ts int NOT NULL, val int);
+SELECT table_name FROM create_hypertable('chunk_skip_rename', 'ts', chunk_time_interval => 10);
+SELECT * FROM enable_chunk_skipping('chunk_skip_rename', 'ts');
+SELECT * FROM enable_chunk_skipping('chunk_skip_rename', 'val');
+ALTER TABLE chunk_skip_rename RENAME COLUMN ts TO ts2;
+ALTER TABLE chunk_skip_rename RENAME COLUMN val TO val2;
+\set ON_ERROR_STOP 0
+SELECT * FROM enable_chunk_skipping('chunk_skip_rename', 'ts2');
+\set ON_ERROR_STOP 1
+SELECT column_name FROM _timescaledb_catalog.chunk_column_stats ccs
+JOIN _timescaledb_catalog.hypertable h ON h.id = ccs.hypertable_id
+WHERE h.table_name = 'chunk_skip_rename' AND ccs.chunk_id IS NULL ORDER BY column_name;
+
+-- Test loading a hypertable with more chunk skipping entries than columns
+\c :TEST_DBNAME :ROLE_SUPERUSER
+INSERT INTO _timescaledb_catalog.chunk_column_stats(hypertable_id, chunk_id, column_name, range_start, range_end, valid)
+SELECT h.id, NULL, 'val2', -9223372036854775808, 9223372036854775807, true
+FROM _timescaledb_catalog.hypertable h, generate_series(1, 5)
+WHERE h.table_name = 'chunk_skip_rename';
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+SET timescaledb.enable_chunk_skipping = on;
+\set ON_ERROR_STOP 0
+SELECT * FROM chunk_skip_rename;
+\set ON_ERROR_STOP 1
+RESET timescaledb.enable_chunk_skipping;
+DROP TABLE chunk_skip_rename;

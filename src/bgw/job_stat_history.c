@@ -24,6 +24,73 @@ typedef struct BgwJobStatHistoryContext
 	Jsonb *edata;
 } BgwJobStatHistoryContext;
 
+/*
+ * The job execution currently running in this process, if any. Opened and
+ * closed by the background worker around the execution of the job, see
+ * ts_bgw_job_entrypoint().
+ *
+ * While running, the job can record information about what it did with
+ * ts_bgw_job_execution_set_info(). The information is a JSON value that ends
+ * up under the "info" key of the history entry of the execution.
+ */
+typedef struct BgwJobExecution
+{
+	/* Owns this struct and the information. The job commits between
+	 * transactions while running, so it must outlive all of them. */
+	MemoryContext mcxt;
+	Jsonb *info;
+} BgwJobExecution;
+
+static BgwJobExecution *current_execution = NULL;
+
+void
+ts_bgw_job_execution_begin(void)
+{
+	Assert(current_execution == NULL);
+
+	MemoryContext mcxt =
+		AllocSetContextCreate(TopMemoryContext, "BgwJobExecution", ALLOCSET_SMALL_SIZES);
+	current_execution = MemoryContextAllocZero(mcxt, sizeof(BgwJobExecution));
+	current_execution->mcxt = mcxt;
+}
+
+void
+ts_bgw_job_execution_end(void)
+{
+	Assert(current_execution != NULL);
+
+	MemoryContextDelete(current_execution->mcxt);
+	current_execution = NULL;
+}
+
+/*
+ * Set the information recorded for the running job execution, replacing what
+ * was set before. The information is copied, so the caller keeps ownership of
+ * it.
+ *
+ * Nothing is recorded when the job is not run by a background worker, for
+ * example by run_job(), since there is no history entry for the execution.
+ */
+void
+ts_bgw_job_execution_set_info(const Jsonb *info)
+{
+	Assert(info != NULL);
+
+	if (current_execution == NULL)
+	{
+		return;
+	}
+
+	Jsonb *copy = MemoryContextAlloc(current_execution->mcxt, VARSIZE(info));
+	memcpy(copy, info, VARSIZE(info));
+
+	if (current_execution->info != NULL)
+	{
+		pfree(current_execution->info);
+	}
+	current_execution->info = copy;
+}
+
 static Jsonb *
 build_job_info(BgwJob *job)
 {
@@ -98,6 +165,12 @@ ts_bgw_job_stat_history_build_data_info(BgwJobStatHistoryContext *context)
 		ts_jsonb_add_value(&parse_state, "error_data", &value);
 	}
 
+	if (current_execution != NULL && current_execution->info != NULL)
+	{
+		JsonbToJsonbValue(current_execution->info, &value);
+		ts_jsonb_add_value(&parse_state, "info", &value);
+	}
+
 	pushJsonbValueCompat(&parse_state, WJB_END_OBJECT, NULL);
 	return JsonbValueToJsonb(parse_state.result);
 }
@@ -111,7 +184,6 @@ bgw_job_stat_history_insert(BgwJobStatHistoryContext *context, bool track_only_e
 							  ShareRowExclusiveLock);
 	TupleDesc desc = RelationGetDescr(rel);
 	NullableDatum values[Natts_bgw_job_stat_history] = { { 0 } };
-	CatalogSecurityContext sec_ctx;
 
 	ts_datum_set_int32(Anum_bgw_job_stat_history_job_id, values, context->job->fd.id, false);
 	ts_datum_set_timestamptz(Anum_bgw_job_stat_history_execution_start,
@@ -141,8 +213,6 @@ bgw_job_stat_history_insert(BgwJobStatHistoryContext *context, bool track_only_e
 					   values,
 					   ts_bgw_job_stat_history_build_data_info(context));
 
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
-
 	if (context->job->job_history.id == INVALID_BGW_JOB_STAT_HISTORY_ID)
 	{
 		/* We need to get a new job id to mark the end later */
@@ -152,7 +222,6 @@ bgw_job_stat_history_insert(BgwJobStatHistoryContext *context, bool track_only_e
 	ts_datum_set_int64(Anum_bgw_job_stat_history_id, values, context->job->job_history.id, false);
 
 	ts_catalog_insert_datums(rel, desc, values);
-	ts_catalog_restore_user(&sec_ctx);
 
 	table_close(rel, NoLock);
 }

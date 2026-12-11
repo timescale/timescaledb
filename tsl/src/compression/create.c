@@ -15,6 +15,7 @@
 #include <catalog/pg_class.h>
 #include <catalog/pg_constraint.h>
 #include <catalog/pg_constraint_d.h>
+#include <catalog/pg_inherits.h>
 #include <catalog/pg_type.h>
 #include <catalog/toasting.h>
 #include <commands/alter.h>
@@ -35,7 +36,6 @@
 #include <utils/guc.h>
 #include <utils/jsonb.h>
 #include <utils/lsyscache.h>
-#include <utils/regproc.h>
 #include <utils/rel.h>
 #include <utils/snapmgr.h>
 #include <utils/syscache.h>
@@ -59,6 +59,7 @@
 #include "guc.h"
 #include "hypertable.h"
 #include "hypertable_cache.h"
+#include "indexing.h"
 #include "jsonb_utils.h"
 #include "trigger.h"
 #include "ts_catalog/array_utils.h"
@@ -108,7 +109,7 @@ static void compression_settings_set_manually_for_create(Hypertable *ht,
 static void compression_settings_set_manually_for_alter(Hypertable *ht,
 														CompressionSettings *settings,
 														WithClauseResult *with_clause_options);
-static void create_default_composite_bloom(IndexInfo *index_info, Hypertable *ht,
+static void create_default_composite_bloom(Form_pg_index index, Hypertable *ht,
 										   CompressionSettings *settings, JsonbInState *parse_state,
 										   TsBmsList *sparse_index_columns, bool *has_object);
 static Interval *direct_compress_default_schedule_interval(void);
@@ -401,9 +402,42 @@ compressed_column_metadata_attno(const CompressionSettings *settings, Oid chunk_
 								 AttrNumber chunk_attno, Oid compressed_reloid,
 								 char const *metadata_type)
 {
+	char *attname = get_attname(chunk_reloid, chunk_attno, /* missing_ok = */ false);
+	AttrNumber attno = compressed_column_metadata_attno_by_name(settings,
+																attname,
+																compressed_reloid,
+																metadata_type);
+	if (attno == InvalidAttrNumber)
+	{
+		return InvalidAttrNumber;
+	}
+
+	/* callers build expressions with these types, so the column must have them */
+	bool is_value_metadata =
+		strcmp(metadata_type, "min") == 0 || strcmp(metadata_type, "max") == 0 ||
+		strcmp(metadata_type, "first") == 0 || strcmp(metadata_type, "last") == 0;
+	Oid expected_typid = is_value_metadata ? get_atttype(chunk_reloid, chunk_attno) :
+											 ts_custom_type_cache_get(CUSTOM_TYPE_BLOOM1)->type_oid;
+	Oid actual_typid = get_atttype(compressed_reloid, attno);
+	if (actual_typid != expected_typid)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("column \"%s\" of columnstore table has type %s but %s was expected",
+						get_attname(compressed_reloid, attno, false),
+						format_type_be(actual_typid),
+						format_type_be(expected_typid))));
+	}
+
+	return attno;
+}
+
+int
+compressed_column_metadata_attno_by_name(const CompressionSettings *settings, const char *attname,
+										 Oid compressed_reloid, char const *metadata_type)
+{
 	Assert(is_sparse_index_type(metadata_type));
 
-	char *attname = get_attname(chunk_reloid, chunk_attno, /* missing_ok = */ false);
 	int16 orderby_pos = ts_array_position(settings->fd.orderby, attname);
 
 	if (orderby_pos != 0 &&
@@ -413,8 +447,7 @@ compressed_column_metadata_attno(const CompressionSettings *settings, Oid chunk_
 		return get_attnum(compressed_reloid, metadata_name);
 	}
 
-	char *metadata_name =
-		compressed_column_metadata_name_v2(metadata_type, (const char **) &attname, 1);
+	char *metadata_name = compressed_column_metadata_name_v2(metadata_type, &attname, 1);
 	return get_attnum(compressed_reloid, metadata_name);
 }
 
@@ -1085,6 +1118,35 @@ create_compress_chunk(Chunk *src_chunk, Oid table_id, bool skip_segmentby_defaul
 							   get_rel_name(owner_relid))));
 		}
 
+		/* DDL on parents, children or the row type would reach the table */
+		HeapTuple classtup = SearchSysCache1(RELOID, ObjectIdGetDatum(table_id));
+		if (!HeapTupleIsValid(classtup))
+		{
+			elog(ERROR, "cache lookup failed for relation %u", table_id);
+		}
+		Form_pg_class classform = (Form_pg_class) GETSTRUCT(classtup);
+		bool is_plain = !classform->relispartition && !classform->relhassubclass &&
+						!OidIsValid(classform->reloftype);
+		bool is_temp = classform->relpersistence == RELPERSISTENCE_TEMP;
+		ReleaseSysCache(classtup);
+		/* Temporary tables are dropped without running our drop handling */
+		if (is_temp)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("relation \"%s\" is not a valid compressed chunk",
+							get_rel_name(table_id)),
+					 errdetail("The relation is a temporary table.")));
+		}
+		if (!is_plain || has_superclass(table_id))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("relation \"%s\" is not a valid compressed chunk",
+							get_rel_name(table_id)),
+					 errdetail("The relation is a typed table or part of an inheritance tree.")));
+		}
+
 		/*
 		 * Make sure it has every column the settings require, otherwise a
 		 * later query over the chunk fails when a missing column is looked up.
@@ -1123,6 +1185,42 @@ create_compress_chunk(Chunk *src_chunk, Oid table_id, bool skip_segmentby_defaul
 								   format_type_be(expected_typid))));
 			}
 		}
+
+		/* Queries find metadata columns by name, so reject any the settings do not require */
+		Relation rel = table_open(table_id, AccessShareLock);
+		TupleDesc desc = RelationGetDescr(rel);
+		for (int i = 0; i < desc->natts; i++)
+		{
+			Form_pg_attribute attr = TupleDescAttr(desc, i);
+			const char *name = NameStr(attr->attname);
+			bool required = false;
+
+			if (attr->attisdropped || strncmp(name,
+											  COMPRESSION_COLUMN_METADATA_PREFIX,
+											  strlen(COMPRESSION_COLUMN_METADATA_PREFIX)) != 0)
+			{
+				continue;
+			}
+
+			foreach_node(ColumnDef, coldef, column_defs)
+			{
+				if (strcmp(coldef->colname, name) == 0)
+				{
+					required = true;
+					break;
+				}
+			}
+
+			if (!required)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_RESERVED_NAME),
+						 errmsg("relation \"%s\" is not a valid compressed chunk",
+								get_rel_name(table_id)),
+						 errdetail("Column \"%s\" is not a metadata column of the chunk.", name)));
+			}
+		}
+		table_close(rel, NoLock);
 
 		/*
 		 * The data comes from the outside, make sure that the batches have
@@ -1891,108 +1989,6 @@ validate_hypertable_for_compression(Hypertable *ht)
 	table_close(rel, AccessShareLock);
 }
 
-typedef struct DefaultFnSecurityContext
-{
-	Oid save_userid;
-	int save_sec_context;
-	int save_nestlevel;
-} DefaultFnSecurityContext;
-
-static void
-default_fn_security_enter(const Hypertable *ht, DefaultFnSecurityContext *ctx)
-{
-	GetUserIdAndSecContext(&ctx->save_userid, &ctx->save_sec_context);
-	SetUserIdAndSecContext(ts_rel_get_owner(ht->main_table_relid),
-						   ctx->save_sec_context | SECURITY_RESTRICTED_OPERATION);
-	ctx->save_nestlevel = NewGUCNestLevel();
-	RestrictSearchPath();
-}
-
-static void
-default_fn_security_exit(const DefaultFnSecurityContext *ctx)
-{
-	/* Roll back any GUC changes made by the default function */
-	AtEOXact_GUC(false, ctx->save_nestlevel);
-	/* Restore the caller's identity and security context */
-	SetUserIdAndSecContext(ctx->save_userid, ctx->save_sec_context);
-}
-
-/*
- * The default functions are verified to return a single row.
- */
-static void
-ensure_single_row_result(Oid fnoid)
-{
-	if (SPI_processed != 1)
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("function %s returned " UINT64_FORMAT " rows",
-						format_procedure_qualified(fnoid),
-						SPI_processed),
-				 errdetail("The default function must return exactly one row.")));
-	}
-}
-
-/*
- * Validate the segmentby columns returned by the default segmentby function.
- * The function is user-configurable, so nothing about its result can be trusted.
- */
-static ArrayType *
-validate_default_segmentby(const Hypertable *ht, Oid fnoid, ArrayType *columns)
-{
-	ArrayType *segmentby = NULL;
-	Datum datum;
-	bool isnull;
-
-	if (columns == NULL)
-	{
-		return NULL;
-	}
-
-	ArrayIterator it = array_create_iterator(columns, 0, NULL);
-	while (array_iterate(it, &datum, &isnull))
-	{
-		if (isnull)
-		{
-			ereport(ERROR,
-					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-					 errmsg("invalid segmentby columns returned by function %s",
-							format_procedure_qualified(fnoid)),
-					 errdetail("Column names must not be NULL.")));
-		}
-
-		char *colname = TextDatumGetCString(datum);
-		AttrNumber attno = get_attnum(ht->main_table_relid, colname);
-
-		if (attno == InvalidAttrNumber)
-		{
-			ereport(ERROR,
-					(errcode(ERRCODE_UNDEFINED_COLUMN),
-					 errmsg("column \"%s\" does not exist", colname),
-					 errdetail("The column was returned by function %s.",
-							   format_procedure_qualified(fnoid))));
-		}
-
-		/* get normalized column name */
-		colname = get_attname(ht->main_table_relid, attno, false);
-
-		if (ts_array_is_member(segmentby, colname))
-		{
-			ereport(ERROR,
-					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-					 errmsg("duplicate column name \"%s\"", colname),
-					 errdetail("The column was returned by function %s.",
-							   format_procedure_qualified(fnoid))));
-		}
-
-		segmentby = ts_array_add_element_text(segmentby, colname);
-	}
-	array_free_iterator(it);
-
-	return segmentby;
-}
-
 /*
  * Get the default segment by value for a hypertable
  */
@@ -2000,38 +1996,20 @@ ArrayType *
 tsl_compression_setting_segmentby_get_default(const Hypertable *ht)
 {
 	StringInfoData command;
-	StringInfoData result;
 	int res;
 	ArrayType *column_res = NULL;
 	Datum datum;
-	text *message;
 	bool isnull;
 	MemoryContext upper = CurrentMemoryContext;
 	MemoryContext old;
-	int32 confidence = -1;
-	Oid default_segmentby_fn = ts_guc_default_segmentby_fn_oid();
 
-	if (!OidIsValid(default_segmentby_fn))
-	{
-		elog(LOG_SERVER_ONLY,
-			 "segment_by default: hypertable=\"%s\" columns=\"\" function: \"\" confidence=-1",
-			 get_rel_name(ht->main_table_relid));
-		return NULL;
-	}
-
-	DefaultFnSecurityContext secctx;
-	default_fn_security_enter(ht, &secctx);
+	TSSecurityContext secctx;
+	ts_security_context_enter(ts_rel_get_owner(ht->main_table_relid), 0, &secctx);
 
 	initStringInfo(&command);
 	appendStringInfo(&command,
-					 "SELECT "
-					 " (SELECT array_agg(x)  "
-					 " FROM jsonb_array_elements_text(seg_by->'columns') t(x))::text[], "
-					 " seg_by->>'message', "
-					 " (seg_by->>'confidence')::int "
-					 "FROM %s.%s(%d) seg_by",
-					 quote_identifier(get_namespace_name(get_func_namespace(default_segmentby_fn))),
-					 quote_identifier(get_func_name(default_segmentby_fn)),
+					 "SELECT NULLIF(seg_by, '{}'::text[]) "
+					 "FROM " FUNCTIONS_SCHEMA_NAME ".get_segmentby_defaults(%d) seg_by",
 					 ht->main_table_relid);
 
 	if (SPI_connect() != SPI_OK_CONNECT)
@@ -2049,8 +2027,6 @@ tsl_compression_setting_segmentby_get_default(const Hypertable *ht)
 						 get_rel_name(ht->main_table_relid)))));
 	}
 
-	ensure_single_row_result(default_segmentby_fn);
-
 	old = MemoryContextSwitchTo(upper);
 	datum = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
 	if (!isnull)
@@ -2059,25 +2035,9 @@ tsl_compression_setting_segmentby_get_default(const Hypertable *ht)
 	}
 	MemoryContextSwitchTo(old);
 
-	datum = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &isnull);
-
-	if (!isnull)
-	{
-		message = DatumGetTextPP(datum);
-		elog(LOG_SERVER_ONLY,
-			 "there was some uncertainty picking the default segment by for the hypertable: %s",
-			 text_to_cstring(message));
-	}
-
-	datum = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 3, &isnull);
-	if (!isnull)
-	{
-		confidence = DatumGetInt32(datum);
-	}
-
 	pfree(command.data);
 
-	default_fn_security_exit(&secctx);
+	ts_security_context_exit(&secctx);
 
 	res = SPI_finish();
 	if (res != SPI_OK_FINISH)
@@ -2085,19 +2045,6 @@ tsl_compression_setting_segmentby_get_default(const Hypertable *ht)
 		elog(ERROR, "SPI_finish failed: %s", SPI_result_code_string(res));
 	}
 
-	column_res = validate_default_segmentby(ht, default_segmentby_fn, column_res);
-
-	initStringInfo(&result);
-	ts_array_append_stringinfo(column_res, &result);
-
-	elog(LOG_SERVER_ONLY,
-		 "segment_by default: hypertable=\"%s\" columns=\"%s\" function: \"%s.%s\" confidence=%d",
-		 get_rel_name(ht->main_table_relid),
-		 result.data,
-		 get_namespace_name(get_func_namespace(default_segmentby_fn)),
-		 get_func_name(default_segmentby_fn),
-		 confidence);
-	pfree(result.data);
 	return column_res;
 }
 
@@ -2111,43 +2058,23 @@ compression_setting_orderby_get_default(Hypertable *ht, ArrayType *segmentby)
 	int res;
 	text *column_res = NULL;
 	Datum datum;
-	text *message;
 	bool isnull;
 	MemoryContext upper = CurrentMemoryContext;
 	MemoryContext old;
 	char *orderby;
-	int32 confidence = -1;
 
 	Oid types[] = { TEXTARRAYOID };
 	Datum values[] = { PointerGetDatum(segmentby) };
 	char nulls[] = { segmentby == NULL ? 'n' : 'v' };
-	Oid orderby_fn = ts_guc_default_orderby_fn_oid();
 
-	if (!OidIsValid(orderby_fn))
-	{
-		/* fallback to original logic */
-		OrderBySettings obs = (OrderBySettings){ 0 };
-		obs = add_time_to_order_by_if_not_included(obs, segmentby, ht);
-		elog(LOG_SERVER_ONLY,
-			 "order_by default: hypertable=\"%s\" function=\"\" confidence=-1",
-			 get_rel_name(ht->main_table_relid));
-		return obs;
-	}
-
-	DefaultFnSecurityContext secctx;
-	default_fn_security_enter(ht, &secctx);
+	TSSecurityContext secctx;
+	ts_security_context_enter(ts_rel_get_owner(ht->main_table_relid), 0, &secctx);
 
 	initStringInfo(&command);
 	appendStringInfo(&command,
-					 "SELECT "
-					 " (SELECT string_agg(x, ', ') FROM "
-					 "jsonb_array_elements_text(seg_by->'clauses') "
-					 "t(x))::text, "
-					 " seg_by->>'message', "
-					 " (seg_by->>'confidence')::int "
-					 "FROM %s.%s(%d, coalesce($1, array[]::text[])) seg_by",
-					 quote_identifier(get_namespace_name(get_func_namespace(orderby_fn))),
-					 quote_identifier(get_func_name(orderby_fn)),
+					 "SELECT pg_catalog.array_to_string(order_by, ', ') "
+					 "FROM " FUNCTIONS_SCHEMA_NAME
+					 ".get_orderby_defaults(%d, coalesce($1, array[]::text[])) order_by",
 					 ht->main_table_relid);
 
 	if (SPI_connect() != SPI_OK_CONNECT)
@@ -2170,8 +2097,6 @@ compression_setting_orderby_get_default(Hypertable *ht, ArrayType *segmentby)
 						 get_rel_name(ht->main_table_relid)))));
 	}
 
-	ensure_single_row_result(orderby_fn);
-
 	old = MemoryContextSwitchTo(upper);
 	datum = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
 
@@ -2181,22 +2106,7 @@ compression_setting_orderby_get_default(Hypertable *ht, ArrayType *segmentby)
 	}
 	MemoryContextSwitchTo(old);
 
-	datum = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &isnull);
-
-	if (!isnull)
-	{
-		message = DatumGetTextPP(datum);
-		elog(LOG_SERVER_ONLY,
-			 "there was some uncertainty picking the default order by for the hypertable: %s",
-			 text_to_cstring(message));
-	}
-	datum = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 3, &isnull);
-	if (!isnull)
-	{
-		confidence = DatumGetInt32(datum);
-	}
-
-	default_fn_security_exit(&secctx);
+	ts_security_context_exit(&secctx);
 
 	pfree(command.data);
 
@@ -2215,14 +2125,6 @@ compression_setting_orderby_get_default(Hypertable *ht, ArrayType *segmentby)
 		orderby = "";
 	}
 
-	elog(LOG_SERVER_ONLY,
-		 "order_by default: hypertable=\"%s\" clauses=\"%s\" function=\"%s.%s\" confidence=%d",
-		 get_rel_name(ht->main_table_relid),
-		 orderby,
-		 get_namespace_name(get_func_namespace(orderby_fn)),
-		 get_func_name(orderby_fn),
-		 confidence);
-
 	if (*orderby == '\0')
 	{
 		return (OrderBySettings){ 0 };
@@ -2232,11 +2134,11 @@ compression_setting_orderby_get_default(Hypertable *ht, ArrayType *segmentby)
 }
 
 static void
-create_default_composite_bloom(IndexInfo *index_info, Hypertable *ht, CompressionSettings *settings,
+create_default_composite_bloom(Form_pg_index index, Hypertable *ht, CompressionSettings *settings,
 							   JsonbInState *parse_state, TsBmsList *sparse_index_columns,
 							   bool *has_object)
 {
-	int num_cols = index_info->ii_NumIndexKeyAttrs;
+	int num_cols = index->indnkeyatts;
 
 	/* Allocate bloom config for the number of columns in the index */
 	BloomFilterConfig bloom_config;
@@ -2266,7 +2168,7 @@ create_default_composite_bloom(IndexInfo *index_info, Hypertable *ht, Compressio
 
 	for (int i = 0; i < num_cols; i++)
 	{
-		AttrNumber attno = index_info->ii_IndexAttrNumbers[i];
+		AttrNumber attno = index->indkey.values[i];
 
 		/* Skip expression indexes */
 		if (attno == InvalidAttrNumber)
@@ -2372,9 +2274,10 @@ compression_setting_sparse_index_get_default(Hypertable *ht, CompressionSettings
 	foreach (lc, index_oids)
 	{
 		Oid index_oid = lfirst_oid(lc);
+		/* Read the catalog entry only; expressions and predicates are not evaluated */
 		Relation index_rel = index_open(index_oid, AccessShareLock);
-		IndexInfo *index_info = BuildIndexInfo(index_rel);
-		index_close(index_rel, NoLock);
+		Oid index_am = index_rel->rd_rel->relam;
+		Form_pg_index index = index_rel->rd_index;
 
 		/*
 		 * We want to create the sparse minmax index, if it can satisfy the same
@@ -2387,17 +2290,17 @@ compression_setting_sparse_index_get_default(Hypertable *ht, CompressionSettings
 		 * queries. Create it when we have uncompressed index types that can
 		 * also satisfy equality.
 		 */
-		if (index_info->ii_Am != BTREE_AM_OID && index_info->ii_Am != HASH_AM_OID &&
-			index_info->ii_Am != BRIN_AM_OID)
+		if (index_am != BTREE_AM_OID && index_am != HASH_AM_OID && index_am != BRIN_AM_OID)
 		{
+			index_close(index_rel, NoLock);
 			continue;
 		}
 
-		int num_cols = index_info->ii_NumIndexKeyAttrs;
+		int num_cols = index->indnkeyatts;
 		if (ts_guc_enable_sparse_index_bloom && num_cols >= 2 &&
 			num_cols <= MAX_BLOOM_FILTER_COLUMNS)
 		{
-			create_default_composite_bloom(index_info,
+			create_default_composite_bloom(index,
 										   ht,
 										   settings,
 										   &parse_state,
@@ -2413,7 +2316,7 @@ compression_setting_sparse_index_get_default(Hypertable *ht, CompressionSettings
 			BloomFilterConfig bloom_config;
 			SparseIndexConfigBase *config = NULL;
 			TypeCacheEntry *type;
-			const int attno = index_info->ii_IndexAttrNumbers[i];
+			const int attno = index->indkey.values[i];
 			if (attno == InvalidAttrNumber)
 			{
 				continue;
@@ -2461,6 +2364,7 @@ compression_setting_sparse_index_get_default(Hypertable *ht, CompressionSettings
 			sparse_index_columns = ts_bmslist_add_member(sparse_index_columns, &attno, 1);
 			has_object = true;
 		}
+		index_close(index_rel, NoLock);
 	}
 	table_close(rel, AccessShareLock);
 	ts_bmslist_free(sparse_index_columns);
@@ -2626,6 +2530,23 @@ compression_settings_set_manually_for_create(Hypertable *ht, CompressionSettings
 	ts_compression_settings_update(settings);
 }
 
+/* Error out if a compressed chunk column exists with a type other than typid */
+static void
+check_compressed_column_type(Oid compressed_relid, const char *attname, Oid typid)
+{
+	AttrNumber attno = get_attnum(compressed_relid, attname);
+
+	if (attno != InvalidAttrNumber && get_atttype(compressed_relid, attno) != typid)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("compressed chunk \"%s\" has column \"%s\" of another type",
+						get_rel_name(compressed_relid),
+						attname),
+				 errhint("Decompress the chunk before adding the column.")));
+	}
+}
+
 /* Add a column to a table that has compression enabled
  * This function specifically adds the column to the internal compression table.
  */
@@ -2641,6 +2562,10 @@ tsl_process_compress_table_add_column(Hypertable *ht, ColumnDef *orig_def)
 	List *chunks = ts_chunk_get_by_hypertable_id(ht->fd.id);
 	ListCell *lc;
 	Oid coloid = LookupTypeNameOid(NULL, orig_def->typeName, false);
+	/* differs from coloid for ADD COLUMN IF NOT EXISTS on an existing column */
+	Oid ht_coltype =
+		get_atttype(ht->main_table_relid, get_attnum(ht->main_table_relid, orig_def->colname));
+	Oid compresseddata_oid = ts_custom_type_cache_get(CUSTOM_TYPE_COMPRESSED_DATA)->type_oid;
 
 	foreach (lc, chunks)
 	{
@@ -2650,14 +2575,42 @@ tsl_process_compress_table_add_column(Hypertable *ht, ColumnDef *orig_def)
 		{
 			continue;
 		}
-		/* don't add column if it already exists */
-		if (get_attnum(compressed_relid, orig_def->colname) != InvalidAttrNumber)
-		{
-			return;
-		}
-		ColumnDef *coldef = build_columndef_singlecolumn(orig_def->colname, coloid);
 		CompressionSettings *settings =
 			ts_compression_settings_get_by_compress_relid(compressed_relid);
+
+		/* never bind the column to leftover compressed columns of another type */
+		AttrNumber attno = get_attnum(compressed_relid, orig_def->colname);
+		if (attno != InvalidAttrNumber &&
+			get_atttype(compressed_relid, attno) != compresseddata_oid)
+		{
+			check_compressed_column_type(compressed_relid, orig_def->colname, ht_coltype);
+		}
+		List *meta_names = NIL;
+		int16 orderby_pos = ts_array_position(settings->fd.orderby, orig_def->colname);
+		if (orderby_pos > 0)
+		{
+			meta_names = list_make2(column_segment_min_name(orderby_pos),
+									column_segment_max_name(orderby_pos));
+		}
+		for (size_t i = 0; i < lengthof(sparse_index_types); i++)
+		{
+			meta_names =
+				lappend(meta_names,
+						compressed_column_metadata_name_v2(sparse_index_types[i],
+														   (const char **) &orig_def->colname,
+														   1));
+		}
+		foreach_ptr(char, meta_name, meta_names)
+		{
+			check_compressed_column_type(compressed_relid, meta_name, ht_coltype);
+		}
+
+		/* don't add column to this chunk if the chunk has the column already */
+		if (attno != InvalidAttrNumber)
+		{
+			continue;
+		}
+		ColumnDef *coldef = build_columndef_singlecolumn(orig_def->colname, coloid);
 		add_column_to_compression_table(compressed_relid, settings, coldef);
 	}
 }
@@ -2822,9 +2775,17 @@ tsl_process_compress_table_rename_column(Hypertable *ht, const RenameStmt *stmt)
 		{
 			continue;
 		}
+		char *compressed_name = get_rel_name(compressed_relid);
+		if (compressed_name == NULL)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_TABLE),
+					 errmsg("columnstore relation of chunk \"%s\" does not exist",
+							get_rel_name(chunk->fd.relid))));
+		}
 		compressed_col_stmt->relation =
 			makeRangeVar(get_namespace_name(get_rel_namespace(compressed_relid)),
-						 get_rel_name(compressed_relid),
+						 compressed_name,
 						 -1);
 		ExecRenameStmt(compressed_col_stmt);
 
@@ -2958,6 +2919,16 @@ tsl_process_compress_table_rename_column(Hypertable *ht, const RenameStmt *stmt)
 				Assert(from_to != NULL);
 				Assert(from_to->from != NULL);
 				Assert(from_to->to != NULL);
+				/* never bind the renamed column to an existing metadata column */
+				if (get_attnum(compressed_relid, from_to->to) != InvalidAttrNumber)
+				{
+					ereport(ERROR,
+							(errcode(ERRCODE_DUPLICATE_COLUMN),
+							 errmsg("compressed chunk \"%s\" already has column \"%s\"",
+									get_rel_name(compressed_relid),
+									from_to->to),
+							 errhint("Decompress the chunk before renaming the column.")));
+				}
 				if (get_attnum(compressed_relid, from_to->from) == InvalidAttrNumber)
 				{
 					continue;

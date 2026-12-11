@@ -33,6 +33,7 @@ setup
            join pg_inherits inh
            on (cl.oid = inh.inhrelid)
            where inh.inhparent = hypertable
+           order by cl.oid
            limit 1;
         execute format('call split_chunk(%L)', chunk);
     end;

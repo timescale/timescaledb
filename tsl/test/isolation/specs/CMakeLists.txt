@@ -24,6 +24,8 @@ list(
   compression_conflicts_iso.spec
   cagg_insert.spec
   cagg_multi_iso.spec
+  cagg_truncate_permissions.spec
+  chunk_api_permissions.spec
   deadlock_drop_chunks_compress.spec
   deadlock_drop_index_vacuum.spec
   fk_hypertable_lock.spec
@@ -32,7 +34,9 @@ list(
   osm_range_updates_iso.spec
   concurrent_decompress_update.spec
   compression_read_committed_update.spec
-  delete_job_deadlock.spec)
+  delete_job_deadlock.spec
+  chunk_skipping_enable_concurrent.spec
+  create_compressed_chunk_ddl.spec)
 
 if(CMAKE_BUILD_TYPE MATCHES Debug)
   list(APPEND TEST_TEMPLATES_MODULE ${TEST_TEMPLATES_MODULE_DEBUG})
@@ -54,6 +58,7 @@ if(CMAKE_BUILD_TYPE MATCHES Debug)
     cagg_refresh_cleanup_register.spec
     compact_chunk_concurrent.spec
     compression_chunk_race.spec
+    compression_read_snapshot.spec
     direct_compress_copy.spec
     compression_freeze.spec
     compression_merge_race.spec

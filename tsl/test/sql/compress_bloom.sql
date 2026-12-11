@@ -973,3 +973,24 @@ alter table rename_bloom rename a to a2;
 select relname,attname from metacols where relname = 'rename_bloom' order by 1,2;
 explain (buffers off, costs off) select * from rename_bloom where a2 = 5 and b = 3;
 drop table rename_bloom;
+
+-- comparing a text column with a constant of another type
+CREATE TABLE text_crosstype(ts int NOT NULL, t text, v varchar, i int)
+WITH (tsdb.hypertable, tsdb.partition_column = 'ts',
+    tsdb.compress, tsdb.compress_orderby = 'ts', tsdb.compress_index = 'bloom(t), bloom(v), bloom(t, i)')
+;
+INSERT INTO text_crosstype SELECT i, CASE WHEN i % 5 = 0 THEN 'abc' ELSE 'v' || i END,
+    CASE WHEN i % 5 = 0 THEN 'abc' ELSE 'v' || i END, i % 3 FROM generate_series(1, 1000) i;
+SELECT count(compress_chunk(c)) FROM show_chunks('text_crosstype') c;
+
+SELECT count(*) FROM text_crosstype WHERE t = 'abc';
+SELECT count(*) FROM text_crosstype WHERE t = CAST('abc'::varchar AS name);
+SELECT count(*) FROM text_crosstype WHERE v = CAST('abc'::varchar AS name);
+SELECT count(*) FROM text_crosstype WHERE t = 'abc'::varchar;
+SELECT count(*) FROM text_crosstype WHERE t = ANY(ARRAY[CAST('abc'::varchar AS name), 'x'::name]);
+SELECT count(*) FROM text_crosstype WHERE t = CAST('abc'::varchar AS name) AND i = 0;
+EXPLAIN (buffers off, costs off) SELECT * FROM text_crosstype WHERE t = CAST('abc'::varchar AS name);
+EXPLAIN (buffers off, costs off) SELECT * FROM text_crosstype WHERE t = ANY(ARRAY[CAST('abc'::varchar AS name), 'x'::name]);
+EXPLAIN (buffers off, costs off) SELECT * FROM text_crosstype WHERE t = CAST('abc'::varchar AS name) AND i = 0;
+EXPLAIN (buffers off, costs off) SELECT * FROM text_crosstype WHERE t = 'abc'::varchar;
+DROP TABLE text_crosstype;

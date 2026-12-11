@@ -6,12 +6,14 @@
 #include <postgres.h>
 
 #include <access/xact.h>
+#include <common/int.h>
 #include <math.h>
 #include <stdlib.h>
 #include <utils/builtins.h>
 #include <utils/fmgrprotos.h>
 #include <utils/resowner.h>
 
+#include "debug_point.h"
 #include "guc.h"
 #include "job.h"
 #include "job_stat.h"
@@ -39,6 +41,8 @@ bgw_job_stat_tuple_found(TupleInfo *ti, void *const data)
 
 	*job_stat_pp = STRUCT_FROM_SLOT(ti->slot, ti->mctx, BgwJobStat, FormData_bgw_job_stat);
 
+	DEBUG_WAITPOINT("bgw_job_stat_find_during_scan");
+
 	/*
 	 * Return SCAN_CONTINUE because we check for multiple tuples as an error
 	 * condition.
@@ -48,7 +52,8 @@ bgw_job_stat_tuple_found(TupleInfo *ti, void *const data)
 
 static bool
 bgw_job_stat_scan_one(int indexid, ScanKeyData scankey[], int nkeys, tuple_found_func tuple_found,
-					  tuple_filter_func tuple_filter, void *data, LOCKMODE lockmode)
+					  tuple_filter_func tuple_filter, void *data, LOCKMODE lockmode,
+					  bool use_catalog_snapshot)
 {
 	Catalog *catalog = ts_catalog_get();
 	ScannerCtx scanctx = {
@@ -62,9 +67,20 @@ bgw_job_stat_scan_one(int indexid, ScanKeyData scankey[], int nkeys, tuple_found
 		.data = data,
 		.lockmode = lockmode,
 		.scandirection = ForwardScanDirection,
+		.use_catalog_snapshot = use_catalog_snapshot,
 	};
 
 	return ts_scanner_scan_one(&scanctx, false, "bgw job stat");
+}
+
+static inline void
+bgw_job_stat_scankey_init(ScanKeyData *scankey, int32 bgw_job_id)
+{
+	ScanKeyInit(scankey,
+				Anum_bgw_job_stat_pkey_idx_job_id,
+				BTEqualStrategyNumber,
+				F_INT4EQ,
+				Int32GetDatum(bgw_job_id));
 }
 
 static inline bool
@@ -73,30 +89,37 @@ bgw_job_stat_scan_job_id(int32 bgw_job_id, tuple_found_func tuple_found,
 {
 	ScanKeyData scankey[1];
 
-	ScanKeyInit(&scankey[0],
-				Anum_bgw_job_stat_pkey_idx_job_id,
-				BTEqualStrategyNumber,
-				F_INT4EQ,
-				Int32GetDatum(bgw_job_id));
+	bgw_job_stat_scankey_init(&scankey[0], bgw_job_id);
 	return bgw_job_stat_scan_one(BGW_JOB_STAT_PKEY_IDX,
 								 scankey,
 								 1,
 								 tuple_found,
 								 tuple_filter,
 								 data,
-								 lockmode);
+								 lockmode,
+								 false);
 }
 
 TSDLLEXPORT BgwJobStat *
 ts_bgw_job_stat_find(int32 bgw_job_id)
 {
 	BgwJobStat *job_stat = NULL;
+	ScanKeyData scankey[1];
 
-	bgw_job_stat_scan_job_id(bgw_job_id,
-							 bgw_job_stat_tuple_found,
-							 NULL,
-							 (void *) &job_stat,
-							 AccessShareLock);
+	/*
+	 * Readers do not block job workers that update the stats, and a
+	 * SnapshotSelf scan can see both the old and the new row if the update
+	 * commits during the scan. An MVCC snapshot sees only one of them.
+	 */
+	bgw_job_stat_scankey_init(&scankey[0], bgw_job_id);
+	bgw_job_stat_scan_one(BGW_JOB_STAT_PKEY_IDX,
+						  scankey,
+						  1,
+						  bgw_job_stat_tuple_found,
+						  NULL,
+						  (void *) &job_stat,
+						  AccessShareLock,
+						  true);
 
 	return job_stat;
 }
@@ -174,6 +197,14 @@ typedef struct
 	JobResult result;
 	BgwJob *job;
 } JobResultCtx;
+
+/* Length of a day and time interval with days counted as 24 hours */
+static bool
+interval_period(const Interval *interval, int64 *period)
+{
+	return !pg_mul_s64_overflow(interval->day, USECS_PER_DAY, period) &&
+		   !pg_add_s64_overflow(*period, interval->time, period);
+}
 
 /*
  * logic is the following
@@ -271,9 +302,31 @@ ts_get_next_scheduled_execution_slot(BgwJob *job, TimestampTz finish_time)
 			result = timebucket_fini;
 		}
 	}
+	/* Step by a fixed length when day and time have opposite signs so DST cannot cancel the step */
+	Interval fixed_step = { 0 };
+	Interval *schedint = &job->fd.schedule_interval;
+	if (schedint->month == 0 &&
+		((schedint->day > 0 && schedint->time < 0) || (schedint->day < 0 && schedint->time > 0)) &&
+		interval_period(schedint, &fixed_step.time))
+	{
+		schedint_datum = IntervalPGetDatum(&fixed_step);
+	}
+
 	while (DatumGetTimestampTz(result) <= finish_time)
 	{
-		result = DirectFunctionCall2(timestamptz_pl_interval, result, schedint_datum);
+		Datum next = DirectFunctionCall2(timestamptz_pl_interval, result, schedint_datum);
+
+		CHECK_FOR_INTERRUPTS();
+
+		if (DatumGetTimestampTz(next) <= DatumGetTimestampTz(result))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("schedule interval of job %d does not advance the next start",
+							job->fd.id),
+					 errhint("Use alter_job to set a positive schedule interval.")));
+		}
+		result = next;
 	}
 	return DatumGetTimestampTz(result);
 }
@@ -391,6 +444,18 @@ calculate_next_start_on_failure(TimestampTz finish_time, int consecutive_failure
 
 		res = DatumGetTimestampTz(
 			DirectFunctionCall2(timestamptz_pl_interval, TimestampTzGetDatum(last_finish), ival));
+
+		/* for fixed_schedules, we make sure that if the calculated next_start time
+		 * surpasses the next scheduled slot, then next_start will be set to the value
+		 * of the next scheduled slot, so we don't get off track */
+		if (job->fd.fixed_schedule)
+		{
+			TimestampTz next_slot = ts_get_next_scheduled_execution_slot(job, finish_time);
+			if (res > next_slot)
+			{
+				res = next_slot;
+			}
+		}
 		res_set = true;
 		ReleaseCurrentSubTransaction();
 		MemoryContextSwitchTo(oldctx);
@@ -413,22 +478,17 @@ calculate_next_start_on_failure(TimestampTz finish_time, int consecutive_failure
 	Assert(CurrentMemoryContext == oldctx);
 	if (!res_set)
 	{
-		TimestampTz nowt;
-		/* job->fd_retry_period is a valid non-null value */
-		nowt = ts_timer_get_current_timestamp();
-		res = DatumGetTimestampTz(DirectFunctionCall2(timestamptz_pl_interval,
-													  TimestampTzGetDatum(nowt),
-													  IntervalPGetDatum(&job->fd.retry_period)));
-	}
-	/* for fixed_schedules, we make sure that if the calculated next_start time
-	 * surpasses the next scheduled slot, then next_start will be set to the value
-	 * of the next scheduled slot, so we don't get off track */
-	if (job->fd.fixed_schedule)
-	{
-		TimestampTz next_slot = ts_get_next_scheduled_execution_slot(job, finish_time);
-		if (res > next_slot)
+		TimestampTz nowt = ts_timer_get_current_timestamp();
+		TimestampTz retry_at;
+
+		/* Wait the minimum time when now plus retry_period is out of range */
+		if (ts_bgw_job_add_interval(nowt, &job->fd.retry_period, &retry_at))
 		{
-			res = next_slot;
+			res = retry_at;
+		}
+		else
+		{
+			res = TimestampTzPlusMilliseconds(nowt, MIN_WAIT_AFTER_CRASH_MS);
 		}
 	}
 	return res;
@@ -542,6 +602,9 @@ bgw_job_stat_tuple_mark_crash_reported(TupleInfo *ti, void *const data)
 
 	fd->flags = ts_set_flags_32(fd->flags, LAST_CRASH_REPORTED);
 
+	/* Replaces any next_start written by the run that crashed */
+	fd->next_start = *(TimestampTz *) data;
+
 	ts_catalog_update(ti->scanrel, new_tuple);
 	heap_freetuple(new_tuple);
 
@@ -576,7 +639,6 @@ bgw_job_stat_insert_relation(Relation rel, int32 bgw_job_id, bool mark_start,
 	TupleDesc desc = RelationGetDescr(rel);
 	Datum values[Natts_bgw_job_stat];
 	bool nulls[Natts_bgw_job_stat] = { false };
-	CatalogSecurityContext sec_ctx;
 	Interval zero_ival = {
 		.time = 0,
 	};
@@ -622,9 +684,7 @@ bgw_job_stat_insert_relation(Relation rel, int32 bgw_job_id, bool mark_start,
 		values[AttrNumberGetAttrOffset(Anum_bgw_job_stat_consecutive_crashes)] = Int32GetDatum(0);
 	}
 
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 	ts_catalog_insert_values(rel, desc, values, nulls);
-	ts_catalog_restore_user(&sec_ctx);
 
 	return true;
 }
@@ -658,7 +718,8 @@ ts_bgw_job_stat_mark_start(BgwJob *job)
 	pgstat_report_activity(STATE_IDLE, NULL);
 }
 
-void
+/* Returns false if the job was deleted during execution */
+bool
 ts_bgw_job_stat_mark_end(BgwJob *job, JobResult result, Jsonb *edata)
 {
 	JobResultCtx res = {
@@ -677,7 +738,7 @@ ts_bgw_job_stat_mark_end(BgwJob *job, JobResult result, Jsonb *edata)
 			elog(WARNING,
 				 "skipping job statistics update for job %d, job was deleted during execution",
 				 job->fd.id);
-			return;
+			return false;
 		}
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
@@ -687,16 +748,18 @@ ts_bgw_job_stat_mark_end(BgwJob *job, JobResult result, Jsonb *edata)
 	ts_bgw_job_stat_history_update(JOB_STAT_HISTORY_UPDATE_END, job, result, edata);
 
 	pgstat_report_activity(STATE_IDLE, NULL);
+
+	return true;
 }
 
 void
-ts_bgw_job_stat_mark_crash_reported(BgwJob *job, JobResult result)
+ts_bgw_job_stat_mark_crash_reported(BgwJob *job, JobResult result, TimestampTz next_start)
 {
 	if (!bgw_job_stat_scan_job_id(job->fd.id,
 								  bgw_job_stat_tuple_mark_crash_reported,
 								  NULL,
-								  NULL,
-								  RowExclusiveLock))
+								  &next_start,
+								  ShareRowExclusiveLock))
 	{
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
@@ -787,16 +850,6 @@ ts_bgw_job_stat_upsert_next_start(int32 bgw_job_id, TimestampTz next_start)
 	table_close(rel, NoLock);
 }
 
-bool
-ts_bgw_job_stat_should_execute(BgwJobStat *jobstat, BgwJob *job)
-{
-	/*
-	 * Stub to allow the system to disable jobs based on the number of crashes
-	 * or failures.
-	 */
-	return true;
-}
-
 TimestampTz
 ts_bgw_job_stat_next_start(BgwJobStat *jobstat, BgwJob *job)
 {
@@ -808,13 +861,40 @@ ts_bgw_job_stat_next_start(BgwJobStat *jobstat, BgwJob *job)
 
 	if (jobstat->fd.consecutive_crashes > 0)
 	{
-		/* Update the errors table regarding the crash */
+		TimestampTz next_start;
+
+		/*
+		 * The wait is stored when the crash is reported, so reloading the
+		 * job list reads it back instead of starting it over.
+		 */
 		if (!ts_flags_are_set_32(jobstat->fd.flags, LAST_CRASH_REPORTED))
 		{
-			ts_bgw_job_stat_mark_crash_reported(job, JOB_FAILURE_IN_EXECUTION);
+			next_start = calculate_next_start_on_crash(jobstat->fd.consecutive_crashes, job);
+			ts_bgw_job_stat_mark_crash_reported(job, JOB_FAILURE_IN_EXECUTION, next_start);
+			return next_start;
 		}
 
-		return calculate_next_start_on_crash(jobstat->fd.consecutive_crashes, job);
+		if (jobstat->fd.next_start != DT_NOBEGIN)
+		{
+			return jobstat->fd.next_start;
+		}
+
+		/*
+		 * No stored wait: a schedule change cleared it, or an older version
+		 * reported the crash. Store a new one.
+		 */
+		next_start = calculate_next_start_on_crash(jobstat->fd.consecutive_crashes, job);
+		if (!bgw_job_stat_scan_job_id(job->fd.id,
+									  bgw_job_stat_tuple_set_next_start,
+									  NULL,
+									  &next_start,
+									  ShareRowExclusiveLock))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("unable to find job statistics for job %d", job->fd.id)));
+		}
+		return next_start;
 	}
 
 	/*

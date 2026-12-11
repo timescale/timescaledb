@@ -246,3 +246,28 @@ DROP TABLESPACE tablespace1;
 SELECT detach_tablespace('tablespace1', 'tbl_1');
 DROP TABLESPACE tablespace1;
 DROP TABLESPACE tablespace2;
+
+-- show_tablespaces fetched through a cursor across savepoints
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE tbl_cursor(time timestamptz NOT NULL, temp float);
+SELECT table_name FROM create_hypertable('tbl_cursor', 'time');
+SELECT attach_tablespace('pg_default', 'tbl_cursor');
+SELECT * FROM show_tablespaces('tbl_cursor');
+
+BEGIN;
+DECLARE c1 CURSOR FOR SELECT show_tablespaces('tbl_cursor') FROM generate_series(1,2);
+FETCH 1 FROM c1;
+SAVEPOINT sp1;
+FETCH ALL FROM c1;
+RELEASE SAVEPOINT sp1;
+COMMIT;
+
+BEGIN;
+SAVEPOINT sp1;
+DECLARE c2 CURSOR FOR SELECT show_tablespaces('tbl_cursor') FROM generate_series(1,2);
+FETCH 1 FROM c2;
+RELEASE SAVEPOINT sp1;
+FETCH ALL FROM c2;
+COMMIT;
+
+DROP TABLE tbl_cursor;

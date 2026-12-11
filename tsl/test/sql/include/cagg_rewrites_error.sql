@@ -156,7 +156,7 @@ ORDER BY 1 LIMIT 1;
 SELECT time_bucket(INTERVAL '1 day', day) AS bucket,
    AVG(temperature) AS avg
 FROM conditions
-GROUP BY bucket, city
+GROUP BY bucket, temperature
 ORDER BY 1 LIMIT 1;
 
 -- Almost cagg1 but unmatched aggregate
@@ -344,3 +344,10 @@ FROM conditions_addcol
 GROUP BY bucket
 ORDER BY 1 LIMIT 1;
 
+-- Cagg with a groupby column not in SELECT (cagg_junktarget) is ineligible to rewrite query selecting this column
+-- as cagg target list does not match query target list
+SELECT city, time_bucket(INTERVAL '1 day', day) AS bucket,
+   AVG(temperature) AS avg
+FROM conditions
+GROUP BY city, time_bucket(INTERVAL '1 day', day)
+ORDER BY bucket;

@@ -17,28 +17,6 @@
 
 #define TS_INVALIDATION_SLOT_NAME_MAX (32)
 
-/*switch to ts user for _timescaledb_internal access */
-#define SWITCH_TO_TS_USER(schemaname, newuid, saved_uid, saved_secctx)                             \
-	do                                                                                             \
-	{                                                                                              \
-		if ((schemaname) && strcmp(schemaname, INTERNAL_SCHEMA_NAME) == 0)                         \
-			(newuid) = ts_catalog_database_info_get()->owner_uid;                                  \
-		else                                                                                       \
-			(newuid) = InvalidOid;                                                                 \
-		if (OidIsValid((newuid)))                                                                  \
-		{                                                                                          \
-			GetUserIdAndSecContext(&(saved_uid), &(saved_secctx));                                 \
-			SetUserIdAndSecContext(newuid, (saved_secctx) | SECURITY_LOCAL_USERID_CHANGE);         \
-		}                                                                                          \
-	} while (0)
-
-#define RESTORE_USER(newuid, saved_uid, saved_secctx)                                              \
-	do                                                                                             \
-	{                                                                                              \
-		if (OidIsValid((newuid)))                                                                  \
-			SetUserIdAndSecContext(saved_uid, saved_secctx);                                       \
-	} while (0);
-
 typedef enum ContinuousAggViewType
 {
 	ContinuousAggUserView = 0,
@@ -59,14 +37,7 @@ typedef enum ContinuousAggInvalidateUsing
  */
 typedef struct ContinuousAggBucketFunction
 {
-	/* Oid of the bucketing function. In the catalog table, the regprocedure is used. This ensures
-	 * that the Oid is mapped to a string when a backup is taken and the string is converted back to
-	 * the Oid when the backup is restored. This way, we can use an Oid in the catalog table even
-	 * when a backup is restored and the Oid may have changed. However, the dependency management in
-	 * PostgreSQL does not track the Oid. If the function is dropped and a new one is created, the
-	 * Oid changes and this value points to a non-existing Oid. This can not happen in real-world
-	 * situations since PostgreSQL protects the bucket_function from deletion until the CAgg is
-	 * defined. */
+	/* Oid of the bucketing function, taken from the direct view of the cagg */
 	Oid bucket_function;
 	Oid bucket_width_type; /* type of bucket_width */
 
@@ -100,12 +71,16 @@ typedef struct ContinuousAggBucketFunction
 
 } ContinuousAggBucketFunction;
 
+#define IS_TIME_BUCKET_INFO_TIME_BASED(bucket_function)                                            \
+	(bucket_function->bucket_width_type == INTERVALOID)
+
 typedef struct ContinuousAgg
 {
 	FormData_continuous_agg data;
 
-	/* Info about the time bucketing function */
-	ContinuousAggBucketFunction *bucket_function;
+	/* Filled on first use, read it with ts_continuous_agg_bucket_function() */
+	ContinuousAggBucketFunction *bucket_function_cache;
+	MemoryContext mctx;
 
 	/* Relid of the user-facing view */
 	Oid relid;
@@ -185,6 +160,15 @@ extern ContinuousAgg *ts_continuous_agg_find_userview_name(const char *schema, c
 extern TSDLLEXPORT void ts_continuous_agg_invalidate_chunk(Hypertable *ht, Chunk *chunk);
 
 extern TSDLLEXPORT bool ts_continuous_agg_bucket_on_interval(Oid bucket_function);
+extern TSDLLEXPORT ContinuousAggBucketFunction *ts_cagg_get_bucket_function_info(Oid view_oid);
+extern TSDLLEXPORT ContinuousAggBucketFunction *
+ts_continuous_agg_bucket_function(const ContinuousAgg *cagg);
+extern TSDLLEXPORT void
+ts_cagg_process_timebucket_parameters(FuncExpr *fe, ContinuousAggBucketFunction *bf,
+									  bool process_checks, bool is_cagg_create,
+									  AttrNumber htpartcolno, StringInfo msg, bool for_rewrites);
+extern TSDLLEXPORT bool
+ts_cagg_bucket_function_has_fixed_width(const ContinuousAggBucketFunction *bf);
 
 extern TSDLLEXPORT void
 ts_compute_inscribed_bucketed_refresh_window_variable(int64 *start, int64 *end,
@@ -197,6 +181,8 @@ extern TSDLLEXPORT int64 ts_cagg_variable_next_bucket_start(int64 timeval,
 extern TSDLLEXPORT int64
 ts_cagg_variable_current_bucket_start(int64 timeval, const ContinuousAggBucketFunction *bf);
 
+extern TSDLLEXPORT Relation ts_continuous_agg_open_view(const char *schema, const char *name,
+														LOCKMODE lockmode);
 extern TSDLLEXPORT Query *ts_continuous_agg_get_query(ContinuousAgg *cagg);
 
 extern TSDLLEXPORT Query *ts_continuous_agg_get_finalized_query(ContinuousAgg *cagg);
@@ -205,4 +191,3 @@ extern TSDLLEXPORT int64
 ts_continuous_agg_fixed_bucket_width(const ContinuousAggBucketFunction *bucket_function);
 extern TSDLLEXPORT int64
 ts_continuous_agg_bucket_width(const ContinuousAggBucketFunction *bucket_function);
-extern TSDLLEXPORT void ts_get_invalidation_replication_slot_name(char *slotname, Size szslot);

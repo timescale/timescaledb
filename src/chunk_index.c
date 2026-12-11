@@ -20,6 +20,7 @@
 #include <miscadmin.h>
 #include <nodes/parsenodes.h>
 #include <optimizer/optimizer.h>
+#include <parser/parse_coerce.h>
 #include <utils/builtins.h>
 #include <utils/fmgroids.h>
 #include <utils/lsyscache.h>
@@ -38,7 +39,8 @@
 
 static Oid chunk_index_create_from_indexinfo(int32 hypertable_id, Relation template_indexrel,
 											 Relation chunkrel, IndexInfo *indexinfo,
-											 bool isconstraint, Oid index_tablespace);
+											 bool isconstraint, Oid index_tablespace,
+											 const char *indexname, uint16 constr_flags);
 
 static List *
 create_index_colnames(Relation indexrel)
@@ -218,9 +220,10 @@ ts_chunk_index_get_tablespace(int32 hypertable_id, Relation template_indexrel, R
  */
 static Oid
 chunk_relation_index_create(Relation htrel, Relation template_indexrel, Relation chunkrel,
-							bool isconstraint, Oid index_tablespace)
+							bool isconstraint, Oid index_tablespace, const char *indexname,
+							uint16 constr_flags)
 {
-	IndexInfo *indexinfo = BuildIndexInfo(template_indexrel);
+	IndexInfo *indexinfo = ts_indexing_build_index_info_as_owner(template_indexrel);
 	int32 hypertable_id;
 	bool skip_mapping = false;
 
@@ -254,16 +257,18 @@ chunk_relation_index_create(Relation htrel, Relation template_indexrel, Relation
 											 chunkrel,
 											 indexinfo,
 											 isconstraint,
-											 index_tablespace);
+											 index_tablespace,
+											 indexname,
+											 constr_flags);
 }
 
 static Oid
 chunk_index_create_from_indexinfo(int32 hypertable_id, Relation template_indexrel,
 								  Relation chunkrel, IndexInfo *indexinfo, bool isconstraint,
-								  Oid index_tablespace)
+								  Oid index_tablespace, const char *indexname, uint16 constr_flags)
 {
 	Oid chunk_indexrelid = InvalidOid;
-	const char *indexname;
+	Datum *opclassOptions;
 	HeapTuple tuple;
 	bool isnull;
 	Datum reloptions;
@@ -291,9 +296,38 @@ chunk_index_create_from_indexinfo(int32 hypertable_id, Relation template_indexre
 	Assert(!isnull);
 	indclassoid = (oidvector *) DatumGetPointer(indclass);
 
-	indexname = chunk_index_choose_name(get_rel_name(RelationGetRelid(chunkrel)),
-										get_rel_name(RelationGetRelid(template_indexrel)),
-										get_rel_namespace(RelationGetRelid(chunkrel)));
+	/* Check that each chunk key column has a type the template's operator class accepts */
+	for (int i = 0; i < indexinfo->ii_NumIndexKeyAttrs; i++)
+	{
+		AttrNumber attno = indexinfo->ii_IndexAttrNumbers[i];
+		Oid atttype;
+
+		if (attno <= 0)
+		{
+			continue;
+		}
+
+		atttype =
+			TupleDescAttr(RelationGetDescr(chunkrel), AttrNumberGetAttrOffset(attno))->atttypid;
+		if (!IsBinaryCoercible(atttype, get_opclass_input_type(indclassoid->values[i])))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_DATATYPE_MISMATCH),
+					 errmsg("column \"%s\" of chunk \"%s\" has type %s, which does not match index "
+							"\"%s\"",
+							get_attname(RelationGetRelid(chunkrel), attno, false),
+							RelationGetRelationName(chunkrel),
+							format_type_be(atttype),
+							RelationGetRelationName(template_indexrel))));
+		}
+	}
+
+	if (indexname == NULL)
+	{
+		indexname = chunk_index_choose_name(get_rel_name(RelationGetRelid(chunkrel)),
+											get_rel_name(RelationGetRelid(template_indexrel)),
+											get_rel_namespace(RelationGetRelid(chunkrel)));
+	}
 	if (OidIsValid(index_tablespace))
 	{
 		tablespace = index_tablespace;
@@ -313,6 +347,13 @@ chunk_index_create_from_indexinfo(int32 hypertable_id, Relation template_indexre
 		flags |= INDEX_CREATE_IS_PRIMARY;
 	}
 
+	/* Copy the per-column opclass options of the template index */
+	opclassOptions = palloc0(sizeof(Datum) * indexinfo->ii_NumIndexAttrs);
+	for (int i = 0; i < indexinfo->ii_NumIndexAttrs; i++)
+	{
+		opclassOptions[i] = get_attoptions(RelationGetRelid(template_indexrel), i + 1);
+	}
+
 	chunk_indexrelid = index_create_compat(chunkrel,
 										   indexname,
 										   InvalidOid,
@@ -325,13 +366,12 @@ chunk_index_create_from_indexinfo(int32 hypertable_id, Relation template_indexre
 										   tablespace,
 										   template_indexrel->rd_indcollation,
 										   indclassoid->values,
-										   NULL, /* opclassOptions */
+										   opclassOptions,
 										   template_indexrel->rd_indoption,
 										   NULL, /* stattargets */
 										   reloptions,
 										   flags,
-										   0,	  /* constr_flags constant and 0
-												   * for now */
+										   constr_flags,
 										   false, /* allow system table mods */
 										   false, /* is internal */
 										   NULL); /* constraintId */
@@ -339,6 +379,24 @@ chunk_index_create_from_indexinfo(int32 hypertable_id, Relation template_indexre
 	ReleaseSysCache(tuple);
 
 	return chunk_indexrelid;
+}
+
+/*
+ * Create the index backing a PK, UNIQUE or EXCLUSION constraint on a chunk
+ * from the hypertable constraint's index. The constraint is named after the
+ * index.
+ */
+void
+ts_chunk_index_create_constraint(Relation htrel, Relation ht_idxrel, Relation chunkrel,
+								 const char *constraint_name, uint16 constr_flags)
+{
+	chunk_relation_index_create(htrel,
+								ht_idxrel,
+								chunkrel,
+								true,
+								InvalidOid,
+								constraint_name,
+								constr_flags);
 }
 
 /*
@@ -369,7 +427,9 @@ chunk_index_create(Relation hypertable_rel, Relation hypertable_idxrel, Relation
 									hypertable_idxrel,
 									chunkrel,
 									false,
-									index_tblspc);
+									index_tblspc,
+									NULL,
+									0);
 	}
 }
 
@@ -382,7 +442,9 @@ ts_chunk_index_create_from_adjusted_index_info(int32 hypertable_id, Relation hyp
 									  chunkrel,
 									  indexinfo,
 									  false,
-									  false);
+									  InvalidOid,
+									  NULL,
+									  0);
 }
 
 /*
@@ -475,6 +537,27 @@ ts_chunk_index_get_mappings(Hypertable *ht, Oid hypertable_indexrelid)
 	return mappings;
 }
 
+/*
+ * Return true if the index is usable, i.e. it is live, ready and valid.
+ */
+static bool
+chunk_index_is_usable(Oid indexoid)
+{
+	HeapTuple tuple = SearchSysCache1(INDEXRELID, ObjectIdGetDatum(indexoid));
+	bool usable;
+
+	if (!HeapTupleIsValid(tuple))
+	{
+		return false;
+	}
+
+	Form_pg_index idxform = (Form_pg_index) GETSTRUCT(tuple);
+	usable = idxform->indislive && idxform->indisready && idxform->indisvalid;
+	ReleaseSysCache(tuple);
+
+	return usable;
+}
+
 TSDLLEXPORT Oid
 ts_chunk_index_get_by_hypertable_indexrelid(Relation chunk_rel, Oid ht_indexoid)
 {
@@ -485,6 +568,16 @@ ts_chunk_index_get_by_hypertable_indexrelid(Relation chunk_rel, Oid ht_indexoid)
 	foreach (lc, indexlist)
 	{
 		Oid indexoid = lfirst_oid(lc);
+
+		/*
+		 * Skip indexes that are not valid/ready.
+		 * They do not enforce their definition, so they cannot stand in for the hypertable's index
+		 * on the chunk.
+		 */
+		if (!chunk_index_is_usable(indexoid))
+		{
+			continue;
+		}
 
 		if (ts_indexing_compare(indexoid, ht_indexoid))
 		{
@@ -572,12 +665,15 @@ chunk_index_duplicate_index(Oid chunk_index_oid, Relation dest_chunk_rel, Oid in
 	Oid new_chunk_indexrelid;
 
 	constraint_oid = get_index_constraint(chunk_index_oid);
-	new_chunk_indexrelid = chunk_index_create_from_indexinfo(INVALID_HYPERTABLE_ID,
-															 chunk_index_rel,
-															 dest_chunk_rel,
-															 BuildIndexInfo(chunk_index_rel),
-															 OidIsValid(constraint_oid),
-															 index_tablespace);
+	new_chunk_indexrelid =
+		chunk_index_create_from_indexinfo(INVALID_HYPERTABLE_ID,
+										  chunk_index_rel,
+										  dest_chunk_rel,
+										  ts_indexing_build_index_info_as_owner(chunk_index_rel),
+										  OidIsValid(constraint_oid),
+										  index_tablespace,
+										  NULL,
+										  0);
 
 	index_close(chunk_index_rel, NoLock);
 	return new_chunk_indexrelid;

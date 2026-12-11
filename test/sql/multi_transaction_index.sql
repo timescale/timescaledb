@@ -139,3 +139,20 @@ SET enable_bitmapscan TO true;
 \set ON_ERROR_STOP 0
 CREATE INDEX ON partial_index_test (time) WITH (timescaledb.transaction_per_chunk, timescaledb.max_chunks='1');
 \set ON_ERROR_STOP 1
+
+-- cannot create a transaction_per_chunk index from a function or DO block
+CREATE TABLE mti_func(time int NOT NULL, temp float);
+SELECT table_name FROM create_hypertable('mti_func', 'time', chunk_time_interval => 10);
+INSERT INTO mti_func VALUES (1, 1.0), (11, 2.0);
+CREATE FUNCTION mti_func_create_index() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  CREATE INDEX ON mti_func (temp) WITH (timescaledb.transaction_per_chunk);
+END
+$$;
+\set ON_ERROR_STOP 0
+SELECT mti_func_create_index();
+DO $$ BEGIN CREATE INDEX ON mti_func (temp) WITH (timescaledb.transaction_per_chunk); END $$;
+\set ON_ERROR_STOP 1
+SELECT * FROM test.show_indexes('mti_func');
+DROP FUNCTION mti_func_create_index();
+DROP TABLE mti_func;

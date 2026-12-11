@@ -1,0 +1,1 @@
+Fixes: #11304 Fix crash in show_tablespaces when fetching through a cursor across savepoints

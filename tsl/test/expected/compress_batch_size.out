@@ -327,3 +327,32 @@ DROP TABLE wide_delta;
 DROP TABLE wide_delta_expected;
 RESET timescaledb.compression_batch_size_limit;
 RESET timescaledb.enable_aic_compression;
+-- Batch size estimate only reads statistics of compressed chunks
+CREATE TABLE meta_count_text(_ts_meta_count text);
+INSERT INTO meta_count_text SELECT 'x' FROM generate_series(1, 100);
+ANALYZE meta_count_text;
+SELECT _timescaledb_functions.estimate_compressed_batch_size('meta_count_text');
+ estimate_compressed_batch_size 
+--------------------------------
+                           1000
+
+DROP TABLE meta_count_text;
+CREATE TABLE meta_count_ht(sb int, ts int) WITH (tsdb.hypertable,
+    tsdb.partition_column = 'ts', tsdb.chunk_interval = 1000,
+    tsdb.compress_segmentby = 'sb', tsdb.compress_orderby = 'ts');
+INSERT INTO meta_count_ht SELECT x % 10, x FROM generate_series(1, 700) x;
+SELECT count(compress_chunk(x)) FROM show_chunks('meta_count_ht') x;
+ count 
+-------
+     1
+
+SELECT cs.compress_relid::regclass AS compressed_chunk
+FROM _timescaledb_catalog.compression_settings cs, show_chunks('meta_count_ht') c
+WHERE cs.relid = c \gset
+ANALYZE :compressed_chunk;
+SELECT _timescaledb_functions.estimate_compressed_batch_size(:'compressed_chunk');
+ estimate_compressed_batch_size 
+--------------------------------
+                             70
+
+DROP TABLE meta_count_ht;

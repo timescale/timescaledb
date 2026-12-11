@@ -1,0 +1,1 @@
+Fixes: #11237 Crash when calling compression helper functions without the TSL module

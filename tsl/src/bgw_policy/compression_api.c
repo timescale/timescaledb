@@ -8,6 +8,7 @@
 #include <access/xact.h>
 #include <fmgr.h>
 #include <miscadmin.h>
+#include <nodes/parsenodes.h>
 #include <utils/builtins.h>
 
 #include "compression_api.h"
@@ -63,7 +64,7 @@ policy_recompression_get_recompress_after_int(const Jsonb *config)
 	if (!found)
 	{
 		ereport(ERROR,
-				(errcode(ERRCODE_INTERNAL_ERROR),
+				(errcode(ERRCODE_SQL_JSON_MEMBER_NOT_FOUND),
 				 errmsg("could not find %s in config for job",
 						POL_RECOMPRESSION_CONF_KEY_RECOMPRESS_AFTER)));
 	}
@@ -80,7 +81,7 @@ policy_recompression_get_recompress_after_interval(const Jsonb *config)
 	if (interval == NULL)
 	{
 		ereport(ERROR,
-				(errcode(ERRCODE_INTERNAL_ERROR),
+				(errcode(ERRCODE_SQL_JSON_MEMBER_NOT_FOUND),
 				 errmsg("could not find %s in config for job",
 						POL_RECOMPRESSION_CONF_KEY_RECOMPRESS_AFTER)));
 	}
@@ -99,7 +100,11 @@ policy_recompression_proc(PG_FUNCTION_ARGS)
 	ts_feature_flag_check(FEATURE_POLICY);
 	TS_PREVENT_FUNC_IF_READ_ONLY();
 
-	policy_recompression_execute(PG_GETARG_INT32(0), PG_GETARG_JSONB_P(1));
+	/* Commit per chunk only in a non-atomic CALL, else use one transaction */
+	bool atomic = !(fcinfo->context && IsA(fcinfo->context, CallContext) &&
+					!castNode(CallContext, fcinfo->context)->atomic);
+
+	policy_recompression_execute(PG_GETARG_INT32(0), PG_GETARG_JSONB_P(1), atomic);
 
 	PG_RETURN_VOID();
 }
@@ -268,7 +273,7 @@ policy_compression_add_internal(Oid user_rel_oid, Datum compress_after_datum,
 	if (dim && IS_TIMESTAMP_TYPE(ts_dimension_get_partition_type(dim)) &&
 		!user_defined_schedule_interval)
 	{
-		int64 hypertable_schedule_interval = dim->fd.interval_length / 2;
+		int64 hypertable_schedule_interval = Max(dim->fd.interval_length / 2, 1);
 
 		/* On hypertables with a small chunk_time_interval, schedule the compression job more often
 		 * than DEFAULT_MAX_SCHEDULE_PERIOD */

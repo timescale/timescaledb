@@ -180,6 +180,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.RELEASE_BRANCH }}
+          fetch-depth: 0
 
       - name: Generate release artefacts on release branch
         env:
@@ -226,7 +227,7 @@ jobs:
 
           BRANCH="release/${{ env.NEXT_VERSION }}-changelog"
           git checkout -b $BRANCH
-          git add .unreleased/* CHANGELOG.md
+          git add CHANGELOG.md
           git commit -m "CHANGELOG ${{ env.NEXT_VERSION }}"
           git push origin $BRANCH
 

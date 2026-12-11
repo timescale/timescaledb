@@ -11,6 +11,7 @@
 #include <catalog/namespace.h>
 #include <catalog/pg_type.h>
 #include <commands/defrem.h>
+#include <executor/spi.h>
 #include <extension.h>
 #include <funcapi.h>
 #include <hypertable_cache.h>
@@ -226,6 +227,7 @@ policy_reorder_execute(int32 job_id, Jsonb *config)
 	PolicyReorderData policy;
 
 	policy_reorder_read_and_validate_config(config, &policy);
+	ts_hypertable_permissions_check(policy.hypertable->main_table_relid, GetUserId());
 
 	/* Find a chunk to reorder in the selected hypertable */
 	chunk_id = get_chunk_id_to_reorder(job_id, policy.hypertable);
@@ -247,9 +249,30 @@ policy_reorder_execute(int32 job_id, Jsonb *config)
 	chunk = ts_chunk_get_by_id(chunk_id, false);
 	const char *schema_name = ts_chunk_get_schema_name(chunk);
 	const char *table_name = ts_chunk_get_table_name(chunk);
-	elog(DEBUG1, "reordering chunk %s.%s", schema_name, table_name);
-	reorder_chunk(chunk->fd.relid, policy.index_relid, false, InvalidOid, InvalidOid, InvalidOid);
-	elog(DEBUG1, "completed reordering chunk %s.%s", schema_name, table_name);
+
+	/*
+	 * A chunk owned by another role, e.g., an attached table, cannot be
+	 * reordered by the job owner. Record the run for it anyway so the policy
+	 * moves on to the next chunk instead of failing on this one every time.
+	 */
+	if (!ts_chunk_has_privs_of(chunk->fd.relid, GetUserId()))
+	{
+		ereport(WARNING,
+				(errmsg("skipping reorder of chunk \"%s.%s\", which is owned by another role",
+						schema_name,
+						table_name)));
+	}
+	else
+	{
+		elog(DEBUG1, "reordering chunk %s.%s", schema_name, table_name);
+		reorder_chunk(chunk->fd.relid,
+					  policy.index_relid,
+					  false,
+					  InvalidOid,
+					  InvalidOid,
+					  InvalidOid);
+		elog(DEBUG1, "completed reordering chunk %s.%s", schema_name, table_name);
+	}
 
 	/* Now update chunk_stats table */
 	ts_bgw_policy_chunk_stats_record_job_run(job_id, chunk_id, ts_timer_get_current_timestamp());
@@ -397,7 +420,7 @@ policy_retention_read_and_validate_config(Jsonb *config, PolicyRetentionData *po
 }
 
 bool
-policy_refresh_cagg_execute(int32 job_id, Jsonb *config)
+policy_refresh_cagg_execute(int32 job_id, Jsonb *config, bool atomic)
 {
 	PolicyContinuousAggData policy_data;
 
@@ -483,12 +506,15 @@ policy_refresh_cagg_execute(int32 job_id, Jsonb *config)
 
 		if (chunkid_lst)
 		{
-			if (ActiveSnapshotSet())
+			/* A procedure caller has an SPI connection that must survive the commits */
+			bool use_spi_commit = !atomic && SPI_inside_nonatomic_context();
+
+			if (!atomic && !use_spi_commit && ActiveSnapshotSet())
 			{
 				PopActiveSnapshot();
 			}
 
-			/* Process each chunk in its own transaction */
+			/* Process each chunk in its own transaction unless the caller is atomic */
 			ListCell *lc;
 			foreach (lc, chunkid_lst)
 			{
@@ -506,8 +532,19 @@ policy_refresh_cagg_execute(int32 job_id, Jsonb *config)
 					 ts_chunk_get_table_name(chunk));
 
 				PopActiveSnapshot();
-				CommitTransactionCommand();
-				StartTransactionCommand();
+				if (atomic)
+				{
+					CommandCounterIncrement();
+				}
+				else if (use_spi_commit)
+				{
+					SPI_commit_and_chain();
+				}
+				else
+				{
+					CommitTransactionCommand();
+					StartTransactionCommand();
+				}
 			}
 		}
 	}
@@ -634,7 +671,7 @@ policy_recompression_read_and_validate_config(Jsonb *config, PolicyCompressionDa
 }
 
 bool
-policy_recompression_execute(int32 job_id, Jsonb *config)
+policy_recompression_execute(int32 job_id, Jsonb *config, bool atomic)
 {
 	List *chunkid_lst;
 	ListCell *lc;
@@ -680,15 +717,30 @@ policy_recompression_execute(int32 job_id, Jsonb *config)
 		return true;
 	}
 	ts_cache_release(&policy_data.hcache);
-	if (ActiveSnapshotSet())
+
+	/* A procedure caller has an SPI connection that must survive the commits */
+	bool use_spi_commit = !atomic && SPI_inside_nonatomic_context();
+
+	if (!atomic && !use_spi_commit && ActiveSnapshotSet())
 	{
 		PopActiveSnapshot();
 	}
-	/* process each chunk in a new transaction */
+	/* process each chunk in a new transaction unless the caller is atomic */
 	foreach (lc, chunkid_lst)
 	{
-		CommitTransactionCommand();
-		StartTransactionCommand();
+		if (atomic)
+		{
+			CommandCounterIncrement();
+		}
+		else if (use_spi_commit)
+		{
+			SPI_commit_and_chain();
+		}
+		else
+		{
+			CommitTransactionCommand();
+			StartTransactionCommand();
+		}
 		int32 chunkid = lfirst_int(lc);
 		Chunk *chunk = ts_chunk_get_by_id(chunkid, true);
 		Assert(chunk);
@@ -725,24 +777,24 @@ job_execute_function(FuncExpr *funcexpr)
 }
 
 static void
-job_execute_procedure(FuncExpr *funcexpr)
+job_execute_procedure(FuncExpr *funcexpr, bool atomic)
 {
 	CallStmt *call = makeNode(CallStmt);
 	call->funcexpr = funcexpr;
 	DestReceiver *dest = CreateDestReceiver(DestNone);
 	/* we don't need to create proper param list cause we pass in all arguments as Const */
 	ParamListInfo params = makeParamList(0);
-	ExecuteCallStmt(call, params, false, dest);
+	ExecuteCallStmt(call, params, atomic, dest);
 }
 
 /*
  * Execute the job.
  *
  * This function can be called both from a portal and from a background
- * worker.
+ * worker. When atomic is true the job must not do transaction control.
  */
 bool
-job_execute(BgwJob *job)
+job_execute_in_context(BgwJob *job, bool atomic)
 {
 	Const *arg1, *arg2;
 	bool portal_created = false;
@@ -781,6 +833,7 @@ job_execute(BgwJob *job)
 		portal = CreatePortal("", true, true);
 		portal->visible = false;
 		portal->resowner = CurrentResourceOwner;
+		portal->status = PORTAL_ACTIVE;
 		ActivePortal = portal;
 		PortalContext = portal->portalContext;
 
@@ -856,7 +909,7 @@ job_execute(BgwJob *job)
 			job_execute_function(funcexpr);
 			break;
 		case PROKIND_PROCEDURE:
-			job_execute_procedure(funcexpr);
+			job_execute_procedure(funcexpr, atomic);
 			break;
 		default:
 			ereport(ERROR,
@@ -872,10 +925,17 @@ job_execute(BgwJob *job)
 			PopActiveSnapshot();
 		}
 		CommitTransactionCommand();
+		MarkPortalDone(portal);
 		PortalDrop(portal, false);
 		ActivePortal = NULL;
 		PortalContext = NULL;
 	}
 
 	return true;
+}
+
+bool
+job_execute(BgwJob *job)
+{
+	return job_execute_in_context(job, false);
 }

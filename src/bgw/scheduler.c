@@ -21,6 +21,7 @@
 #include <storage/latch.h>
 #include <storage/lwlock.h>
 #include <storage/proc.h>
+#include <storage/procarray.h>
 #include <storage/shmem.h>
 #include <tcop/tcopprot.h>
 #include <utils/acl.h>
@@ -317,6 +318,37 @@ scheduled_bgw_job_transition_state_to(ScheduledBgwJob *sjob, JobState new_state)
 				return;
 			}
 
+			/* Fail the run without using a worker when the owner must not run jobs. */
+			if (ts_bgw_job_owner_is_blocked(sjob->job.fd.owner))
+			{
+				ErrorData *edata = palloc0(sizeof(ErrorData));
+
+				edata->elevel = ERROR;
+				edata->sqlerrcode = ERRCODE_INSUFFICIENT_PRIVILEGE;
+				edata->message =
+					psprintf("permission denied to run background job as superuser \"%s\"",
+							 GetUserNameFromId(sjob->job.fd.owner, false));
+				edata->detail = BGW_JOB_OWNER_BLOCKED_DETAIL;
+
+				elog(WARNING,
+					 "failed to launch job %d \"%s\": %s",
+					 sjob->job.fd.id,
+					 NameStr(sjob->job.fd.application_name),
+					 edata->message);
+
+				mark_job_as_started(sjob);
+				mark_job_as_ended(sjob,
+								  JOB_FAILURE_TO_START,
+								  ts_errdata_to_jsonb(edata,
+													  &sjob->job.fd.proc_schema,
+													  &sjob->job.fd.proc_name));
+				scheduled_bgw_job_transition_state_to(sjob, JOB_STATE_SCHEDULED);
+				PopActiveSnapshot();
+				CommitTransactionCommand();
+				MemoryContextSwitchTo(scratch_mctx);
+				return;
+			}
+
 			/* If no worker is available, stay scheduled and keep the existing start time. */
 			sjob->reserved_worker = ts_bgw_worker_reserve();
 			if (!sjob->reserved_worker)
@@ -449,10 +481,6 @@ scheduled_ts_bgw_job_start(ScheduledBgwJob *sjob,
 	}
 
 	Assert(sjob->handle != NULL);
-	if (bgw_register != NULL)
-	{
-		bgw_register(sjob->handle, scheduler_mctx);
-	}
 
 	status = WaitForBackgroundWorkerStartup(sjob->handle, &pid);
 	switch (status)
@@ -461,11 +489,25 @@ scheduled_ts_bgw_job_start(ScheduledBgwJob *sjob,
 			bgw_scheduler_on_postmaster_death();
 			break;
 		case BGWH_STARTED:
-			/* all good */
+			/*
+			 * Only pass the handle on once the worker has started. If it
+			 * already stopped, the handle is freed below.
+			 */
+			if (bgw_register != NULL)
+			{
+				bgw_register(sjob->handle, scheduler_mctx);
+			}
 			break;
 		case BGWH_STOPPED:
+			/* The worker already finished, so there is no handle to wait on */
+			if (bgw_register != NULL)
+			{
+				bgw_register(NULL, scheduler_mctx);
+			}
 			StartTransactionCommand();
+			PushActiveSnapshot(GetTransactionSnapshot());
 			scheduled_bgw_job_transition_state_to(sjob, JOB_STATE_SCHEDULED);
+			PopActiveSnapshot();
 			CommitTransactionCommand();
 			MemoryContextSwitchTo(scratch_mctx);
 			break;
@@ -487,8 +529,8 @@ terminate_and_cleanup_job(ScheduledBgwJob *sjob)
 		status = GetBackgroundWorkerPid(sjob->handle, &pid);
 		if (status == BGWH_STARTED)
 		{
-			/* Try graceful cancellation first (SIGINT via pg_cancel_backend) */
-			DirectFunctionCall1(pg_cancel_backend, Int32GetDatum(pid));
+			/* Try graceful cancellation first */
+			ts_bgw_job_cancel_worker(pid);
 
 			/* Poll for up to 3 seconds for the worker to exit */
 			for (int i = 0; i < 30; i++)
@@ -861,15 +903,14 @@ ts_bgw_scheduler_process(int32 run_for_interval_ms,
 
 	pgstat_report_activity(STATE_RUNNING, NULL);
 
-	/* If we are restoring or upgrading, don't schedule anything. Just
-	 * exit. */
-	if (ts_guc_restoring || IsBinaryUpgrade)
+	/* If we are restoring, don't schedule anything. Just exit. */
+	if (ts_guc_restoring)
 	{
 		ereport(LOG,
 				errmsg("scheduler for database %u exiting with exit status %d",
 					   MyDatabaseId,
 					   ts_debug_bgw_scheduler_exit_status),
-				errdetail("the database is restoring or upgrading"));
+				errdetail("the database is restoring"));
 		terminate_all_jobs_and_release_workers();
 		goto scheduler_exit;
 	}

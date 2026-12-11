@@ -1,0 +1,1 @@
+Fixes: #11237 Check the column types of compressed chunks before reading them in scans

@@ -53,7 +53,6 @@ typedef enum CatalogTable
 	HYPERTABLE_CAGG_SETTINGS,
 	COMPRESSION_SETTINGS,
 	COMPRESSION_CHUNK_SIZE,
-	CONTINUOUS_AGGS_BUCKET_FUNCTION,
 	CONTINUOUS_AGGS_WATERMARK,
 	CHUNK_COLUMN_STATS,
 	/* Don't forget updating catalog.c when adding new tables! */
@@ -90,7 +89,6 @@ typedef struct TableIndexDef
 
 typedef enum InternalFunction
 {
-	DDL_ADD_CHUNK_CONSTRAINT,
 	DDL_CONSTRAINT_CLONE,
 	_MAX_INTERNAL_FUNCTIONS,
 } InternalFunction;
@@ -860,38 +858,6 @@ typedef enum Anum_continuous_agg_raw_hypertable_id_idx
 #define Natts_continuous_agg_raw_hypertable_id_idx                                                 \
 	(_Anum_continuous_agg_raw_hypertable_id_idx_max - 1)
 
-/*** continuous_aggs_bucket_function table definitions ***/
-
-#define CONTINUOUS_AGGS_BUCKET_FUNCTION_TABLE_NAME "continuous_aggs_bucket_function"
-typedef enum Anum_continuous_aggs_bucket_function
-{
-	Anum_continuous_aggs_bucket_function_mat_hypertable_id = 1,
-	Anum_continuous_aggs_bucket_function_function,
-	Anum_continuous_aggs_bucket_function_bucket_width,
-	Anum_continuous_aggs_bucket_function_bucket_origin,
-	Anum_continuous_aggs_bucket_function_bucket_offset,
-	Anum_continuous_aggs_bucket_function_bucket_timezone,
-	Anum_continuous_aggs_bucket_function_bucket_fixed_width,
-	_Anum_continuous_aggs_bucket_function_max,
-} Anum_continuous_aggs_bucket_function;
-
-#define Natts_continuous_aggs_bucket_function (_Anum_continuous_aggs_bucket_function_max - 1)
-
-enum
-{
-	CONTINUOUS_AGGS_BUCKET_FUNCTION_PKEY_IDX = 0,
-	_MAX_CONTINUOUS_AGGS_BUCKET_FUNCTION_INDEX,
-};
-
-typedef enum Anum_continuous_aggs_bucket_function_pkey
-{
-	Anum_continuous_aggs_bucket_function_pkey_mat_hypertable_id = 1,
-	_Anum_continuous_aggs_bucket_function_pkey_max,
-} Anum_continuous_aggs_bucket_function_pkey;
-
-#define Natts_continuous_aggs_bucket_function_pkey                                                 \
-	(_Anum_continuous_aggs_bucket_function_pkey_max - 1)
-
 /*
  * CONTINUOUS_AGGS_HYPERTABLE_INVALIDATION_LOG_TABLE definitions
  *
@@ -1391,12 +1357,6 @@ typedef struct Catalog
 	bool initialized;
 } Catalog;
 
-typedef struct CatalogSecurityContext
-{
-	Oid saved_uid;
-	int saved_security_context;
-} CatalogSecurityContext;
-
 #define HYPERTABLE_STATUS_DEFAULT 0
 /* flag set when hypertable has an attached OSM chunk */
 #define HYPERTABLE_STATUS_OSM 1
@@ -1448,10 +1408,6 @@ extern TSDLLEXPORT int64 ts_catalog_table_next_seq_id(const Catalog *catalog, Ca
 extern Oid ts_catalog_get_cache_proxy_id(Catalog *catalog, CacheType type);
 
 /* Functions that modify the actual catalog table on disk */
-extern TSDLLEXPORT bool ts_catalog_database_info_become_owner(CatalogDatabaseInfo *database_info,
-															  CatalogSecurityContext *sec_ctx);
-extern TSDLLEXPORT void ts_catalog_restore_user(CatalogSecurityContext *sec_ctx);
-
 extern TSDLLEXPORT void ts_catalog_insert_only(Relation rel, HeapTuple tuple);
 extern TSDLLEXPORT void ts_catalog_insert(Relation rel, HeapTuple tuple);
 extern TSDLLEXPORT void ts_catalog_insert_values(Relation rel, TupleDesc tupdesc, Datum *values,
