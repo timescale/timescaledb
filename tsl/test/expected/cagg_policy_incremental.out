@@ -14,6 +14,9 @@ AS :MODULE_PATHNAME LANGUAGE C VOLATILE;
 CREATE ROLE test_cagg_refresh_policy_user WITH LOGIN;
 ALTER ROLE test_cagg_refresh_policy_user SET timezone TO 'UTC';
 ALTER ROLE test_cagg_refresh_policy_user SET timescaledb.current_timestamp_mock TO '2025-03-11 00:00:00+00';
+-- The per-batch refresh messages checked below are only logged at LOG with
+-- verbose refresh statistics, otherwise they are DEBUG1.
+ALTER ROLE test_cagg_refresh_policy_user SET timescaledb.cagg_refresh_stats_level TO 'verbose_log';
 GRANT ALL ON SCHEMA public TO test_cagg_refresh_policy_user;
 \c :TEST_DBNAME test_cagg_refresh_policy_user
 CREATE TABLE public.bgw_log(
@@ -117,6 +120,8 @@ SELECT * FROM sorted_bgw_log;
       9 |         0 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh (individual invalidation) on "conditions_by_day" in window [ Mon Nov 24 00:00:00 4714 UTC BC, Sun Feb 09 00:00:00 2025 UTC ] (batch 4 of 4)
      10 |         0 | Refresh Continuous Aggregate Policy [1000] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
      11 |         0 | Refresh Continuous Aggregate Policy [1000] | inserted 20 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
+     12 |         0 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 4 batch(es) of 4 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 145 row(s), deleted 0 row(s)
+     13 |         0 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 4 batch(es) of 4 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 145 row(s), deleted 0 row(s)
 
 SELECT * FROM _timescaledb_catalog.continuous_aggs_materialization_ranges;
  materialization_id | lowest_modified_value | greatest_modified_value 
@@ -138,6 +143,7 @@ GROUP BY
     1, 2
 WITH NO DATA;
 CALL refresh_continuous_aggregate('conditions_by_day_manual_refresh', NULL, NULL);
+NOTICE:  continuous aggregate refresh: processed 4 batch(es) of 4 in window [ Sun Nov 23 16:07:02 4714 LMT BC, infinity ], materialized 145 row(s), deleted 0 row(s)
 SELECT count(*) FROM conditions_by_day;
  count 
 -------
@@ -194,6 +200,8 @@ SELECT * FROM sorted_bgw_log;
       4 | 3600000000 | Refresh Continuous Aggregate Policy [1000] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
       5 | 3600000000 | Refresh Continuous Aggregate Policy [1000] | inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
       6 | 3600000000 | Refresh Continuous Aggregate Policy [1000] | reached maximum number of batches per execution (2), batches not processed (2)
+      7 | 3600000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 2 batch(es) of 4 in window [ Wed Feb 19 00:00:00 2025 UTC, infinity ], materialized 75 row(s), deleted 0 row(s)
+      8 | 3600000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 2 batch(es) of 4 in window [ Wed Feb 19 00:00:00 2025 UTC, infinity ], materialized 75 row(s), deleted 0 row(s)
 
 SELECT * FROM _timescaledb_catalog.continuous_aggs_materialization_ranges;
  materialization_id | lowest_modified_value | greatest_modified_value 
@@ -243,6 +251,8 @@ SELECT * FROM sorted_bgw_log;
       4 | 3600000000 | Refresh Continuous Aggregate Policy [1000] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
       5 | 3600000000 | Refresh Continuous Aggregate Policy [1000] | inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
       6 | 3600000000 | Refresh Continuous Aggregate Policy [1000] | reached maximum number of batches per execution (2), batches not processed (2)
+      7 | 3600000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 2 batch(es) of 4 in window [ Wed Feb 19 00:00:00 2025 UTC, infinity ], materialized 75 row(s), deleted 0 row(s)
+      8 | 3600000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 2 batch(es) of 4 in window [ Wed Feb 19 00:00:00 2025 UTC, infinity ], materialized 75 row(s), deleted 0 row(s)
       0 | 7200000000 | DB Scheduler                               | [TESTING] Registered new background worker
       1 | 7200000000 | DB Scheduler                               | [TESTING] Wait until (RANDOM), started at (RANDOM)
       0 | 7200000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh (individual invalidation) on "conditions_by_day" in window [ Sun Feb 09 00:00:00 2025 UTC, Wed Feb 19 00:00:00 2025 UTC ] (batch 1 of 2)
@@ -251,6 +261,8 @@ SELECT * FROM sorted_bgw_log;
       3 | 7200000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh (individual invalidation) on "conditions_by_day" in window [ Mon Nov 24 00:00:00 4714 UTC BC, Sun Feb 09 00:00:00 2025 UTC ] (batch 2 of 2)
       4 | 7200000000 | Refresh Continuous Aggregate Policy [1000] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
       5 | 7200000000 | Refresh Continuous Aggregate Policy [1000] | inserted 20 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
+      6 | 7200000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 2 batch(es) of 2 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 70 row(s), deleted 0 row(s)
+      7 | 7200000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 2 batch(es) of 2 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 70 row(s), deleted 0 row(s)
 
 SELECT * FROM _timescaledb_catalog.continuous_aggs_materialization_ranges;
  materialization_id | lowest_modified_value | greatest_modified_value 
@@ -316,6 +328,8 @@ SELECT * FROM sorted_bgw_log;
       6 | 10800000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh (individual invalidation) on "conditions_by_day" in window [ Wed Feb 05 00:00:00 2020 UTC, Sat Feb 15 00:00:00 2020 UTC ] (batch 3 of 3)
       7 | 10800000000 | Refresh Continuous Aggregate Policy [1000] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
       8 | 10800000000 | Refresh Continuous Aggregate Policy [1000] | inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
+      9 | 10800000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 3 batch(es) of 3 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 150 row(s), deleted 0 row(s)
+     10 | 10800000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 3 batch(es) of 3 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 150 row(s), deleted 0 row(s)
 
 SELECT * FROM _timescaledb_catalog.continuous_aggs_materialization_ranges;
  materialization_id | lowest_modified_value | greatest_modified_value 
@@ -332,6 +346,7 @@ SELECT count(*) FROM conditions_by_day_manual_refresh;
    145
 
 CALL refresh_continuous_aggregate('conditions_by_day_manual_refresh', NULL, NULL);
+NOTICE:  continuous aggregate refresh: processed 3 batch(es) of 3 in window [ Sun Nov 23 16:07:02 4714 LMT BC, infinity ], materialized 150 row(s), deleted 0 row(s)
 SELECT count(*) FROM conditions_by_day;
  count 
 -------
@@ -393,13 +408,15 @@ SELECT ts_bgw_db_scheduler_test_run_and_wait_for_scheduler_finish(25);
  
 
 SELECT * FROM sorted_bgw_log;
- msg_no |  mock_time  |              application_name              |                                                                            msg                                                                            
---------+-------------+--------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+ msg_no |  mock_time  |              application_name              |                                                                             msg                                                                             
+--------+-------------+--------------------------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------------
       0 | 14400000000 | DB Scheduler                               | [TESTING] Registered new background worker
       1 | 14400000000 | DB Scheduler                               | [TESTING] Wait until (RANDOM), started at (RANDOM)
       0 | 14400000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh (individual invalidation) on "conditions_by_day" in window [ Mon Nov 24 00:00:00 4714 UTC BC, Thu Mar 06 00:00:00 2025 UTC ]
       1 | 14400000000 | Refresh Continuous Aggregate Policy [1000] | deleted 295 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
       2 | 14400000000 | Refresh Continuous Aggregate Policy [1000] | inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
+      3 | 14400000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 0 row(s), deleted 295 row(s)
+      4 | 14400000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 0 row(s), deleted 295 row(s)
 
 SELECT * FROM _timescaledb_catalog.continuous_aggs_materialization_ranges;
  materialization_id | lowest_modified_value | greatest_modified_value 
@@ -435,13 +452,15 @@ SELECT ts_bgw_db_scheduler_test_run_and_wait_for_scheduler_finish(25);
  
 
 SELECT * FROM sorted_bgw_log;
- msg_no |  mock_time  |              application_name              |                                                                          msg                                                                           
---------+-------------+--------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------------------------------
+ msg_no |  mock_time  |              application_name              |                                                                            msg                                                                             
+--------+-------------+--------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------
       0 | 18000000000 | DB Scheduler                               | [TESTING] Registered new background worker
       1 | 18000000000 | DB Scheduler                               | [TESTING] Wait until (RANDOM), started at (RANDOM)
       0 | 18000000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh (individual invalidation) on "conditions_by_day" in window [ Wed Feb 05 00:00:00 2020 UTC, Fri Feb 07 00:00:00 2020 UTC ]
       1 | 18000000000 | Refresh Continuous Aggregate Policy [1000] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
       2 | 18000000000 | Refresh Continuous Aggregate Policy [1000] | inserted 10 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
+      3 | 18000000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 10 row(s), deleted 0 row(s)
+      4 | 18000000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 10 row(s), deleted 0 row(s)
 
 SELECT * FROM _timescaledb_catalog.continuous_aggs_materialization_ranges;
  materialization_id | lowest_modified_value | greatest_modified_value 
@@ -478,6 +497,8 @@ SELECT * FROM sorted_bgw_log;
       0 | 21600000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh (individual invalidation) on "conditions_by_day" in window [ Mon Nov 24 00:00:00 4714 UTC BC, Thu Mar 06 00:00:00 2025 UTC ]
       1 | 21600000000 | Refresh Continuous Aggregate Policy [1000] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
       2 | 21600000000 | Refresh Continuous Aggregate Policy [1000] | inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
+      3 | 21600000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 1 row(s), deleted 0 row(s)
+      4 | 21600000000 | Refresh Continuous Aggregate Policy [1000] | continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 1 row(s), deleted 0 row(s)
 
 SELECT * FROM _timescaledb_catalog.continuous_aggs_materialization_ranges;
  materialization_id | lowest_modified_value | greatest_modified_value 
@@ -549,9 +570,13 @@ SELECT * FROM sorted_bgw_log;
       9 |         0 | Refresh Continuous Aggregate Policy [1001] | continuous aggregate refresh (individual invalidation) on "conditions_by_day" in window [ Mon Feb 24 00:00:00 2025 UTC, Sat Mar 01 00:00:00 2025 UTC ] (batch 4 of 4)
      10 |         0 | Refresh Continuous Aggregate Policy [1001] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
      11 |         0 | Refresh Continuous Aggregate Policy [1001] | inserted 25 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
+     12 |         0 | Refresh Continuous Aggregate Policy [1001] | continuous aggregate refresh: processed 4 batch(es) of 4 in window [ Mon Feb 24 00:00:00 2025 UTC, infinity ], materialized 80 row(s), deleted 0 row(s)
+     13 |         0 | Refresh Continuous Aggregate Policy [1001] | continuous aggregate refresh: processed 4 batch(es) of 4 in window [ Mon Feb 24 00:00:00 2025 UTC, infinity ], materialized 80 row(s), deleted 0 row(s)
       0 |         0 | Refresh Continuous Aggregate Policy [1002] | continuous aggregate refresh (individual invalidation) on "conditions_by_day_manual_refresh" in window [ Mon Feb 24 00:00:00 2025 UTC, Wed Mar 12 00:00:00 2025 UTC ]
       1 |         0 | Refresh Continuous Aggregate Policy [1002] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_3"
       2 |         0 | Refresh Continuous Aggregate Policy [1002] | inserted 80 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_3"
+      3 |         0 | Refresh Continuous Aggregate Policy [1002] | continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Feb 24 00:00:00 2025 UTC, infinity ], materialized 80 row(s), deleted 0 row(s)
+      4 |         0 | Refresh Continuous Aggregate Policy [1002] | continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Feb 24 00:00:00 2025 UTC, infinity ], materialized 80 row(s), deleted 0 row(s)
 
 SELECT * FROM _timescaledb_catalog.continuous_aggs_materialization_ranges;
  materialization_id | lowest_modified_value | greatest_modified_value 
@@ -637,6 +662,8 @@ SELECT * FROM sorted_bgw_log;
       9 |         0 | Refresh Continuous Aggregate Policy [1003] | continuous aggregate refresh (individual invalidation) on "conditions_by_day" in window [ Tue Mar 11 00:00:00 2025 UTC, Wed Mar 12 00:00:00 2025 UTC ] (batch 4 of 4)
      10 |         0 | Refresh Continuous Aggregate Policy [1003] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
      11 |         0 | Refresh Continuous Aggregate Policy [1003] | inserted 5 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
+     12 |         0 | Refresh Continuous Aggregate Policy [1003] | continuous aggregate refresh: processed 4 batch(es) of 4 in window [ Mon Feb 24 00:00:00 2025 UTC, infinity ], materialized 80 row(s), deleted 0 row(s)
+     13 |         0 | Refresh Continuous Aggregate Policy [1003] | continuous aggregate refresh: processed 4 batch(es) of 4 in window [ Mon Feb 24 00:00:00 2025 UTC, infinity ], materialized 80 row(s), deleted 0 row(s)
 
 SELECT * FROM _timescaledb_catalog.continuous_aggs_materialization_ranges;
  materialization_id | lowest_modified_value | greatest_modified_value 
@@ -725,13 +752,15 @@ SELECT ts_bgw_db_scheduler_test_run_and_wait_for_scheduler_finish(25);
  
 
 SELECT * FROM sorted_bgw_log;
- msg_no | mock_time |              application_name              |                                                                           msg                                                                            
---------+-----------+--------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------
+ msg_no | mock_time |              application_name              |                                                                                     msg                                                                                     
+--------+-----------+--------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
       0 |         0 | DB Scheduler                               | [TESTING] Registered new background worker
       1 |         0 | DB Scheduler                               | [TESTING] Wait until (RANDOM), started at (RANDOM)
       0 |         0 | Refresh Continuous Aggregate Policy [1004] | continuous aggregate refresh (individual invalidation) on "conditions_by_month" in window [ Tue Aug 01 00:00:00 2023 UTC, Sat Mar 01 00:00:00 2025 UTC ]
       1 |         0 | Refresh Continuous Aggregate Policy [1004] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_4"
       2 |         0 | Refresh Continuous Aggregate Policy [1004] | inserted 10 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_4"
+      3 |         0 | Refresh Continuous Aggregate Policy [1004] | continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Thu Jul 20 00:00:00 2023 UTC, Tue Mar 04 00:00:00 2025 UTC ], materialized 10 row(s), deleted 0 row(s)
+      4 |         0 | Refresh Continuous Aggregate Policy [1004] | continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Thu Jul 20 00:00:00 2023 UTC, Tue Mar 04 00:00:00 2025 UTC ], materialized 10 row(s), deleted 0 row(s)
 
 SELECT * FROM _timescaledb_catalog.continuous_aggs_materialization_ranges;
  materialization_id | lowest_modified_value | greatest_modified_value 
@@ -853,6 +882,8 @@ SELECT * FROM sorted_bgw_log;
      39 |         0 | Refresh Continuous Aggregate Policy [1005] | continuous aggregate refresh (individual invalidation) on "batch_test_cagg" in window [ -infinity, Mon Jan 01 00:00:00 2024 UTC ] (batch 14 of 14)
      40 |         0 | Refresh Continuous Aggregate Policy [1005] | deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
      41 |         0 | Refresh Continuous Aggregate Policy [1005] | inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
+     42 |         0 | Refresh Continuous Aggregate Policy [1005] | continuous aggregate refresh: processed 14 batch(es) of 14 in window [ -infinity, Sat Feb 01 00:00:00 2025 UTC ], materialized 12 row(s), deleted 0 row(s)
+     43 |         0 | Refresh Continuous Aggregate Policy [1005] | continuous aggregate refresh: processed 14 batch(es) of 14 in window [ -infinity, Sat Feb 01 00:00:00 2025 UTC ], materialized 12 row(s), deleted 0 row(s)
 
 --now run the refresh again, should not do anything
 TRUNCATE bgw_log;
@@ -953,8 +984,10 @@ SELECT debug_waitpoint_release('cagg_policy_batch_1_after_refresh');
 
 -- Process reminaing invalidations and verify
 CALL run_job(:crash_job_id2);
+NOTICE:  continuous aggregate refresh: processed 3 batch(es) of 3 in window [ Sun Nov 23 16:07:02 4714 LMT BC, Fri Feb 28 16:00:00 2025 PST ], materialized 120 row(s), deleted 0 row(s)
 -- Verify against manual refresh
 CALL refresh_continuous_aggregate('conditions_by_day_manual_refresh', NULL, '1 hour'::interval);
+NOTICE:  continuous aggregate refresh: processed 4 batch(es) of 4 in window [ Sun Nov 23 16:07:02 4714 LMT BC, Sun Mar 09 17:00:00 2025 PDT ], materialized 145 row(s), deleted 0 row(s)
 SELECT
     count(*) > 0 AS has_diff
 FROM
@@ -1019,6 +1052,7 @@ WITH NO DATA;
 -- Consume June's invalidation so the June bucket has no pending invalidation.
 CALL refresh_continuous_aggregate('sparse_cagg',
     '2024-06-01'::timestamptz, '2024-07-01'::timestamptz);
+NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Sat Jun 01 00:00:00 2024 UTC, Mon Jul 01 00:00:00 2024 UTC ], materialized 1 row(s), deleted 0 row(s)
 -- Validate dimension slices: four chunks showing the epoch-aligned boundaries.
 SELECT
     _timescaledb_functions.to_timestamp(ds.range_start) AS range_start,
@@ -1088,6 +1122,7 @@ DEBUG:  refreshing continuous aggregate "sparse_cagg" from Tue Oct 01 00:00:00 2
 LOG:  continuous aggregate refresh (individual invalidation) on "sparse_cagg" in window [ Tue Oct 01 00:00:00 2024 UTC, Fri Nov 01 00:00:00 2024 UTC ] (batch 4 of 4)
 LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_8"
 LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_8"
+NOTICE:  continuous aggregate refresh: processed 4 batch(es) of 4 in window [ Thu Feb 01 00:00:00 2024 UTC, Fri Nov 01 00:00:00 2024 UTC ], materialized 3 row(s), deleted 0 row(s)
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 ------------------------------------------------------------------------------------------
@@ -1130,6 +1165,7 @@ WITH NO DATA;
 -- Consume [Jun 5, Jun 25) to create an invalidation gap for those two June buckets.
 CALL refresh_continuous_aggregate('sparse_cagg_fixed',
     '2024-06-05'::timestamptz, '2024-06-25'::timestamptz);
+NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Wed Jun 05 00:00:00 2024 UTC, Tue Jun 25 00:00:00 2024 UTC ], materialized 1 row(s), deleted 0 row(s)
 -- Validate invalidation log: two residuals with a gap over [Jun 5, Jun 25).
 SELECT
     _timescaledb_functions.to_timestamp(lowest_modified_value)   AS lowest,
@@ -1226,6 +1262,7 @@ DEBUG:  refreshing continuous aggregate "sparse_cagg_fixed" from Wed Oct 23 00:0
 LOG:  continuous aggregate refresh (individual invalidation) on "sparse_cagg_fixed" in window [ Wed Oct 23 00:00:00 2024 UTC, Sat Nov 02 00:00:00 2024 UTC ] (batch 11 of 11)
 LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_9"
 LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_9"
+NOTICE:  continuous aggregate refresh: processed 11 batch(es) of 11 in window [ Fri Feb 16 00:00:00 2024 UTC, Sat Nov 02 00:00:00 2024 UTC ], materialized 3 row(s), deleted 0 row(s)
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 ------------------------------------------------------------------------------------------
@@ -1267,6 +1304,7 @@ WITH NO DATA;
 -- Pre-refresh June to consume June's invalidation, creating the same inval gap.
 CALL refresh_continuous_aggregate('sparse_cagg_bp3',
     '2024-06-01'::timestamptz, '2024-07-01'::timestamptz);
+NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Sat Jun 01 00:00:00 2024 UTC, Mon Jul 01 00:00:00 2024 UTC ], materialized 1 row(s), deleted 0 row(s)
 SELECT add_continuous_aggregate_policy('sparse_cagg_bp3',
     start_offset => INTERVAL '10 years',
     end_offset => INTERVAL '1 month',
@@ -1303,6 +1341,7 @@ DEBUG:  refreshing continuous aggregate "sparse_cagg_bp3" from Tue Oct 01 00:00:
 LOG:  continuous aggregate refresh (individual invalidation) on "sparse_cagg_bp3" in window [ Tue Oct 01 00:00:00 2024 UTC, Wed Jan 01 00:00:00 2025 UTC ] (batch 3 of 3)
 LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_10"
 LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_10"
+NOTICE:  continuous aggregate refresh: processed 3 batch(es) of 3 in window [ Thu Feb 01 00:00:00 2024 UTC, Wed Jan 01 00:00:00 2025 UTC ], materialized 3 row(s), deleted 0 row(s)
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 ------------------------------------------------------------------------------------------
@@ -1360,6 +1399,7 @@ WITH NO DATA;
 -- Consume June's invalidation to create an inval gap over June.
 CALL refresh_continuous_aggregate('end_null_cagg',
     '2024-06-01'::timestamptz, '2024-07-01'::timestamptz);
+NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Sat Jun 01 00:00:00 2024 UTC, Mon Jul 01 00:00:00 2024 UTC ], materialized 1 row(s), deleted 0 row(s)
 -- Validate invalidation log: two residuals with a gap over June.
 SELECT
     _timescaledb_functions.to_timestamp(lowest_modified_value)   AS lowest,
@@ -1417,6 +1457,7 @@ DEBUG:  refreshing continuous aggregate "end_null_cagg" from Tue Oct 01 00:00:00
 LOG:  continuous aggregate refresh (individual invalidation) on "end_null_cagg" in window [ Tue Oct 01 00:00:00 2024 UTC, Fri Nov 01 00:00:00 2024 UTC ] (batch 4 of 4)
 LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_12"
 LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_12"
+NOTICE:  continuous aggregate refresh: processed 4 batch(es) of 4 in window [ -infinity, infinity ], materialized 4 row(s), deleted 0 row(s)
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 DROP TABLE end_null_data CASCADE;
@@ -1482,7 +1523,9 @@ SELECT add_continuous_aggregate_policy('threshold_inc_cagg',
     buckets_per_batch => 1   -- incremental: one 3-day batch at a time
 ) AS inc_job \gset
 CALL run_job(:sp_job);
+NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 1 row(s), deleted 0 row(s)
 CALL run_job(:inc_job);
+NOTICE:  continuous aggregate refresh: processed 6 batch(es) of 6 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 1 row(s), deleted 0 row(s)
 -- Both must equal 2024-01-06 00:00:00+00 = cagg_next_bucket_start(MAX(data) = Jan 05 12:00).
 -- Before the fix incremental_threshold was 2024-01-15 00:00:00+00 (9 days too far).
 SELECT
@@ -1519,6 +1562,7 @@ DEBUG:  hypertable 14 existing watermark >= new invalidation threshold 170449920
 LOG:  continuous aggregate refresh (individual invalidation) on "threshold_inc_cagg" in window [ Tue Nov 25 00:00:00 4714 UTC BC, Sat Jan 06 00:00:00 2024 UTC ]
 LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_16"
 LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_16"
+NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, infinity ], materialized 0 row(s), deleted 1 row(s)
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 DROP TABLE threshold_inc_data CASCADE;
@@ -1563,6 +1607,7 @@ SELECT add_continuous_aggregate_policy('pol_boundary_cagg',
 ) AS pol_boundary_job_id \gset
 -- First run materializes everything and advances the watermark to 2025-03-09
 CALL run_job(:pol_boundary_job_id);
+NOTICE:  continuous aggregate refresh: processed 11 batch(es) of 11 in window [ Thu Feb 27 00:00:00 2025 UTC, Mon Mar 10 00:00:00 2025 UTC ], materialized 8 row(s), deleted 0 row(s)
 -- device 2: three rows below the watermark whose greatest value (2025-03-04
 -- 00:00) lands exactly on a bucket start
 INSERT INTO pol_boundary VALUES
@@ -1572,6 +1617,7 @@ INSERT INTO pol_boundary VALUES
 -- Second run must refresh all three device-2 buckets, including
 -- [2025-03-04, 2025-03-05)
 CALL run_job(:pol_boundary_job_id);
+NOTICE:  continuous aggregate refresh: processed 3 batch(es) of 3 in window [ Sun Mar 02 00:00:00 2025 UTC, Wed Mar 05 00:00:00 2025 UTC ], materialized 6 row(s), deleted 3 row(s)
 SELECT * FROM pol_boundary_cagg WHERE device = 2 ORDER BY bucket;
             bucket            | device | cnt 
 ------------------------------+--------+-----

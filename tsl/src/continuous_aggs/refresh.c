@@ -45,7 +45,13 @@
 #include "ts_catalog/continuous_aggs_watermark.h"
 #include "ts_catalog/hypertable_cagg_settings.h"
 
-#define CAGG_REFRESH_LOG_LEVEL (context->options.callctx == CAGG_REFRESH_POLICY ? LOG : DEBUG1)
+/*
+ * Per-window refresh progress messages are only logged at LOG when the
+ * verbose refresh statistics are enabled, otherwise they are DEBUG1, so that
+ * policies refreshing often do not fill up the server log.
+ */
+#define CAGG_REFRESH_LOG_LEVEL                                                                     \
+	(ts_guc_cagg_refresh_stats_level == CAGG_REFRESH_STATS_VERBOSE_LOG ? LOG : DEBUG1)
 
 /* Materialization metadata for one batch, rebuilt in Txn3. */
 typedef struct ContinuousAggMaterializationState

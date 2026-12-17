@@ -784,7 +784,7 @@ execute_materialization_plan(MaterializationContext *context, MaterializationPla
 	}
 	else if (materialization->progress_message)
 	{
-		elog(LOG,
+		elog(ts_guc_cagg_refresh_stats_level == CAGG_REFRESH_STATS_VERBOSE_LOG ? LOG : DEBUG1,
 			 materialization->progress_message,
 			 SPI_processed,
 			 NameStr(*context->materialization_table.schema),

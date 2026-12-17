@@ -1401,20 +1401,20 @@ CALL refresh_continuous_aggregate('cagg_4_hours', NULL, NULL, options => '{"buck
 psql:include/cagg_query_common.sql:675: LOG:  statement: CALL refresh_continuous_aggregate('cagg_4_hours', NULL, NULL, options => '{"buckets_per_batch": 0}'::jsonb);
 psql:include/cagg_query_common.sql:675: DEBUG:  refreshing continuous aggregate "cagg_4_hours" from Mon Nov 24 00:00:00 4714 UTC BC to infinity
 psql:include/cagg_query_common.sql:675: DEBUG:  continuous aggregate refresh (individual invalidation) on "cagg_4_hours" in window [ Thu Jan 02 08:00:00 2020 UTC, Thu Jan 02 20:00:00 2020 UTC ]
-psql:include/cagg_query_common.sql:675: LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_33"
-psql:include/cagg_query_common.sql:675: LOG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_33"
+psql:include/cagg_query_common.sql:675: DEBUG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_33"
+psql:include/cagg_query_common.sql:675: DEBUG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_33"
 CALL refresh_continuous_aggregate('cagg_4_hours_offset', NULL, NULL, options => '{"buckets_per_batch": 0}'::jsonb);
 psql:include/cagg_query_common.sql:676: LOG:  statement: CALL refresh_continuous_aggregate('cagg_4_hours_offset', NULL, NULL, options => '{"buckets_per_batch": 0}'::jsonb);
 psql:include/cagg_query_common.sql:676: DEBUG:  refreshing continuous aggregate "cagg_4_hours_offset" from Mon Nov 24 00:00:00 4714 UTC BC to infinity
 psql:include/cagg_query_common.sql:676: DEBUG:  continuous aggregate refresh (individual invalidation) on "cagg_4_hours_offset" in window [ Thu Jan 02 04:30:00 2020 UTC, Thu Jan 02 20:30:00 2020 UTC ]
-psql:include/cagg_query_common.sql:676: LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_34"
-psql:include/cagg_query_common.sql:676: LOG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_34"
+psql:include/cagg_query_common.sql:676: DEBUG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_34"
+psql:include/cagg_query_common.sql:676: DEBUG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_34"
 CALL refresh_continuous_aggregate('cagg_4_hours_origin', NULL, NULL, options => '{"buckets_per_batch": 0}'::jsonb);
 psql:include/cagg_query_common.sql:677: LOG:  statement: CALL refresh_continuous_aggregate('cagg_4_hours_origin', NULL, NULL, options => '{"buckets_per_batch": 0}'::jsonb);
 psql:include/cagg_query_common.sql:677: DEBUG:  refreshing continuous aggregate "cagg_4_hours_origin" from Mon Nov 24 00:00:00 4714 UTC BC to infinity
 psql:include/cagg_query_common.sql:677: DEBUG:  continuous aggregate refresh (individual invalidation) on "cagg_4_hours_origin" in window [ Thu Jan 02 05:00:00 2020 UTC, Thu Jan 02 21:00:00 2020 UTC ]
-psql:include/cagg_query_common.sql:677: LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_35"
-psql:include/cagg_query_common.sql:677: LOG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_35"
+psql:include/cagg_query_common.sql:677: DEBUG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_35"
+psql:include/cagg_query_common.sql:677: DEBUG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_35"
 RESET client_min_messages;
 psql:include/cagg_query_common.sql:678: LOG:  statement: RESET client_min_messages;
 SET timezone TO 'America/Los_Angeles';
@@ -1618,31 +1618,31 @@ psql:include/cagg_query_common.sql:721: LOG:  statement: CALL refresh_continuous
 psql:include/cagg_query_common.sql:721: DEBUG:  refreshing continuous aggregate "cagg_4_hours" from Mon Nov 24 00:00:00 4714 UTC BC to infinity
 psql:include/cagg_query_common.sql:721: DEBUG:  hypertable 4 existing watermark >= new invalidation threshold 1577998800000000 1577952000000000
 psql:include/cagg_query_common.sql:721: DEBUG:  continuous aggregate refresh (individual invalidation) on "cagg_4_hours" in window [ Sat Jan 01 08:00:00 2000 UTC, Sun Jan 02 08:00:00 2000 UTC ]
-psql:include/cagg_query_common.sql:721: LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_33"
-psql:include/cagg_query_common.sql:721: LOG:  inserted 6 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_33"
+psql:include/cagg_query_common.sql:721: DEBUG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_33"
+psql:include/cagg_query_common.sql:721: DEBUG:  inserted 6 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_33"
 psql:include/cagg_query_common.sql:721: DEBUG:  continuous aggregate refresh (individual invalidation) on "cagg_4_hours" in window [ Wed Jan 01 08:00:00 2020 UTC, Thu Jan 02 08:00:00 2020 UTC ]
-psql:include/cagg_query_common.sql:721: LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_33"
-psql:include/cagg_query_common.sql:721: LOG:  inserted 6 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_33"
+psql:include/cagg_query_common.sql:721: DEBUG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_33"
+psql:include/cagg_query_common.sql:721: DEBUG:  inserted 6 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_33"
 CALL refresh_continuous_aggregate('cagg_4_hours_offset', NULL, NULL, options => '{"buckets_per_batch": 0}'::jsonb);
 psql:include/cagg_query_common.sql:722: LOG:  statement: CALL refresh_continuous_aggregate('cagg_4_hours_offset', NULL, NULL, options => '{"buckets_per_batch": 0}'::jsonb);
 psql:include/cagg_query_common.sql:722: DEBUG:  refreshing continuous aggregate "cagg_4_hours_offset" from Mon Nov 24 00:00:00 4714 UTC BC to infinity
 psql:include/cagg_query_common.sql:722: DEBUG:  hypertable 4 existing watermark >= new invalidation threshold 1577998800000000 1577953800000000
 psql:include/cagg_query_common.sql:722: DEBUG:  continuous aggregate refresh (individual invalidation) on "cagg_4_hours_offset" in window [ Sat Jan 01 08:30:00 2000 UTC, Sun Jan 02 08:30:00 2000 UTC ]
-psql:include/cagg_query_common.sql:722: LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_34"
-psql:include/cagg_query_common.sql:722: LOG:  inserted 6 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_34"
+psql:include/cagg_query_common.sql:722: DEBUG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_34"
+psql:include/cagg_query_common.sql:722: DEBUG:  inserted 6 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_34"
 psql:include/cagg_query_common.sql:722: DEBUG:  continuous aggregate refresh (individual invalidation) on "cagg_4_hours_offset" in window [ Wed Jan 01 04:30:00 2020 UTC, Thu Jan 02 08:30:00 2020 UTC ]
-psql:include/cagg_query_common.sql:722: LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_34"
-psql:include/cagg_query_common.sql:722: LOG:  inserted 7 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_34"
+psql:include/cagg_query_common.sql:722: DEBUG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_34"
+psql:include/cagg_query_common.sql:722: DEBUG:  inserted 7 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_34"
 CALL refresh_continuous_aggregate('cagg_4_hours_origin', NULL, NULL, options => '{"buckets_per_batch": 0}'::jsonb);
 psql:include/cagg_query_common.sql:723: LOG:  statement: CALL refresh_continuous_aggregate('cagg_4_hours_origin', NULL, NULL, options => '{"buckets_per_batch": 0}'::jsonb);
 psql:include/cagg_query_common.sql:723: DEBUG:  refreshing continuous aggregate "cagg_4_hours_origin" from Mon Nov 24 00:00:00 4714 UTC BC to infinity
 psql:include/cagg_query_common.sql:723: DEBUG:  hypertable 4 existing watermark >= new invalidation threshold 1577998800000000 1577955600000000
 psql:include/cagg_query_common.sql:723: DEBUG:  continuous aggregate refresh (individual invalidation) on "cagg_4_hours_origin" in window [ Sat Jan 01 09:00:00 2000 UTC, Sun Jan 02 09:00:00 2000 UTC ]
-psql:include/cagg_query_common.sql:723: LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_35"
-psql:include/cagg_query_common.sql:723: LOG:  inserted 6 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_35"
+psql:include/cagg_query_common.sql:723: DEBUG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_35"
+psql:include/cagg_query_common.sql:723: DEBUG:  inserted 6 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_35"
 psql:include/cagg_query_common.sql:723: DEBUG:  continuous aggregate refresh (individual invalidation) on "cagg_4_hours_origin" in window [ Wed Jan 01 05:00:00 2020 UTC, Thu Jan 02 09:00:00 2020 UTC ]
-psql:include/cagg_query_common.sql:723: LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_35"
-psql:include/cagg_query_common.sql:723: LOG:  inserted 7 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_35"
+psql:include/cagg_query_common.sql:723: DEBUG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_35"
+psql:include/cagg_query_common.sql:723: DEBUG:  inserted 7 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_35"
 RESET client_min_messages;
 psql:include/cagg_query_common.sql:724: LOG:  statement: RESET client_min_messages;
 SET timezone TO 'America/Los_Angeles';
@@ -2116,10 +2116,10 @@ CALL refresh_continuous_aggregate('cagg_int_offset', 100, 130, options => '{"buc
 psql:include/cagg_query_common.sql:842: LOG:  statement: CALL refresh_continuous_aggregate('cagg_int_offset', 100, 130, options => '{"buckets_per_batch": 0}'::jsonb);
 psql:include/cagg_query_common.sql:842: DEBUG:  refreshing continuous aggregate "cagg_int_offset" from 100 to 130
 psql:include/cagg_query_common.sql:842: DEBUG:  continuous aggregate refresh (individual invalidation) on "cagg_int_offset" in window [ 105, 125 ]
-psql:include/cagg_query_common.sql:842: LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_38"
+psql:include/cagg_query_common.sql:842: DEBUG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_38"
 psql:include/cagg_query_common.sql:842: DEBUG:  building index "_hyper_38_68_chunk__materialized_hypertable_38_time_bucket_idx" on table "_hyper_38_68_chunk" serially
 psql:include/cagg_query_common.sql:842: DEBUG:  index "_hyper_38_68_chunk__materialized_hypertable_38_time_bucket_idx" can safely use deduplication
-psql:include/cagg_query_common.sql:842: LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_38"
+psql:include/cagg_query_common.sql:842: DEBUG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_38"
 RESET client_min_messages;
 psql:include/cagg_query_common.sql:843: LOG:  statement: RESET client_min_messages;
 SELECT * FROM cagg_int_offset;

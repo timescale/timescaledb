@@ -185,6 +185,7 @@ setup
     SET SESSION lock_timeout = '2s';
     SET SESSION deadlock_timeout = '500ms';
     SET SESSION client_min_messages = 'LOG';
+    SET SESSION timescaledb.cagg_refresh_stats_level = 'verbose_log';
 }
 step "r1_run"
 {
@@ -207,6 +208,7 @@ setup
     SET SESSION lock_timeout = '2s';
     SET SESSION deadlock_timeout = '500ms';
     SET SESSION client_min_messages = 'LOG';
+    SET SESSION timescaledb.cagg_refresh_stats_level = 'verbose_log';
 }
 step "r2_refresh"
 {
@@ -261,6 +263,7 @@ setup
     SET SESSION lock_timeout = '2s';
     SET SESSION deadlock_timeout = '500ms';
     SET SESSION client_min_messages = 'LOG';
+    SET SESSION timescaledb.cagg_refresh_stats_level = 'verbose_log';
     SET timescaledb.current_timestamp_mock TO '2026-04-01 00:30:00+00';
 }
 step "r3_run"
@@ -304,6 +307,7 @@ setup
     SET SESSION lock_timeout = '2s';
     SET SESSION deadlock_timeout = '500ms';
     SET SESSION client_min_messages = 'LOG';
+    SET SESSION timescaledb.cagg_refresh_stats_level = 'verbose_log';
 }
 step "r4_run"
 {

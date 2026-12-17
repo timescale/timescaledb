@@ -455,8 +455,6 @@ ORDER BY hypertable_id, tenant_id, seqnum;
 SET client_min_messages TO LOG;
 CALL refresh_continuous_aggregate('cond_daily', '2020-01-01 00:00+00', '2020-01-30 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('cond_daily', '2020-01-01 00:00+00', '2020-01-30 00:00+00');
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_12"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_12"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Wed Jan 01 00:00:00 2020 UTC, Thu Jan 30 00:00:00 2020 UTC ], materialized 1 row(s), deleted 0 row(s), fully granular
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -1484,15 +1482,9 @@ SELECT * FROM mat_invlog_view;
 SET client_min_messages TO LOG;
 CALL refresh_continuous_aggregate('m_gran', '2020-08-01 00:00+00', '2020-08-03 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('m_gran', '2020-08-01 00:00+00', '2020-08-03 00:00+00');
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_34"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_34"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_34"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_34"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Sat Aug 01 00:00:00 2020 UTC, Mon Aug 03 00:00:00 2020 UTC ], materialized 2 row(s), deleted 0 row(s), fully granular
 CALL refresh_continuous_aggregate('m_ng1',  '2020-08-01 00:00+00', '2020-08-03 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('m_ng1',  '2020-08-01 00:00+00', '2020-08-03 00:00+00');
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_35"
-LOG:  inserted 2 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_35"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Sat Aug 01 00:00:00 2020 UTC, Mon Aug 03 00:00:00 2020 UTC ], materialized 2 row(s), deleted 0 row(s)
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -1523,14 +1515,10 @@ SET client_min_messages TO LOG;
 -- Granular: only tenant A's touched bucket is rewritten (1 delete+insert).
 CALL refresh_continuous_aggregate('m_gran', '2020-12-01 00:00+00', '2020-12-04 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('m_gran', '2020-12-01 00:00+00', '2020-12-04 00:00+00');
-LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_34"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_34"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Tue Dec 01 00:00:00 2020 UTC, Fri Dec 04 00:00:00 2020 UTC ], materialized 1 row(s), deleted 1 row(s), fully granular
 -- Non-granular: the invalidated bucket is rewritten for every tenant (3 delete+insert).
 CALL refresh_continuous_aggregate('m_ng1', '2020-12-01 00:00+00', '2020-12-04 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('m_ng1', '2020-12-01 00:00+00', '2020-12-04 00:00+00');
-LOG:  deleted 3 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_35"
-LOG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_35"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Tue Dec 01 00:00:00 2020 UTC, Fri Dec 04 00:00:00 2020 UTC ], materialized 3 row(s), deleted 3 row(s)
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -1680,6 +1668,7 @@ INSERT INTO stats VALUES (200, 't1', 1);
 LOG:  statement: INSERT INTO stats VALUES (200, 't1', 1);
 CALL refresh_continuous_aggregate('stats_agg', 200, 300);
 LOG:  statement: CALL refresh_continuous_aggregate('stats_agg', 200, 300);
+LOG:  continuous aggregate refresh (individual invalidation) on "stats_agg" in window [ 200, 300 ]
 LOG:  Continuous aggregate "stats_agg": granular tenant-scoped refresh on [200, 300] (seqnum 2)
 LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_40"
 LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_40"
@@ -1701,9 +1690,6 @@ INSERT INTO stats VALUES (300, 't2', 1);
 LOG:  statement: INSERT INTO stats VALUES (300, 't2', 1);
 CALL run_job(:job_id);
 LOG:  statement: CALL run_job(1000);
-LOG:  continuous aggregate refresh (individual invalidation) on "stats_agg" in window [ 300, 400 ]
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_40"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_40"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ 100, 900 ], materialized 1 row(s), deleted 0 row(s), fully granular
 -- verbose_log: the per-range line as well.
 SET timescaledb.cagg_refresh_stats_level TO verbose_log;
