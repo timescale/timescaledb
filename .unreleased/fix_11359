@@ -1,0 +1,2 @@
+Fixes: #11359 Log continuous aggregate refresh progress messages at DEBUG1 unless verbose refresh statistics are enabled
+Thanks: @dhelml for reporting that continuous aggregate policies fill up the server log

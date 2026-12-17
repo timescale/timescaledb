@@ -813,8 +813,6 @@ WITH NO DATA;
 SET client_min_messages TO LOG;
 CALL refresh_continuous_aggregate('conditions_daily', NULL, '2018-11-01 23:59:59-08');
 LOG:  statement: CALL refresh_continuous_aggregate('conditions_daily', NULL, '2018-11-01 23:59:59-08');
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"
-LOG:  inserted 4 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"
 SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
 LOG:  statement: SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
             bucket            | location | avg | max | min 
@@ -828,7 +826,6 @@ LOG:  statement: SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 N
 -- Second refresh using MERGE should also fall back to INSERT since there's no data in the materialization hypertable
 CALL refresh_continuous_aggregate('conditions_daily', '2018-11-01', NULL);
 LOG:  statement: CALL refresh_continuous_aggregate('conditions_daily', '2018-11-01', NULL);
-LOG:  inserted 2 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"
 SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
 LOG:  statement: SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
             bucket            | location | avg | max | min 
@@ -844,7 +841,6 @@ LOG:  statement: SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 N
 -- All data should be in the materialization hypertable
 CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
 LOG:  statement: CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
-LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"
 SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
 LOG:  statement: SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
             bucket            | location | avg | max | min 
@@ -863,8 +859,6 @@ LOG:  statement: UPDATE conditions SET humidity = humidity + 100 WHERE time = '2
 -- Shoudn't affect the materialization hypertable (merged=0 and deleted=0)
 CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
 LOG:  statement: CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
-LOG:  merged 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_20"
 SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
 LOG:  statement: SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
             bucket            | location | avg | max | min 
@@ -891,7 +885,6 @@ VALUES
 -- There's no data in the affected range so the refresh should fall back to INSERT
 CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
 LOG:  statement: CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
-LOG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"
 SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
 LOG:  statement: SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
             bucket            | location | avg | max | min 
@@ -913,8 +906,6 @@ LOG:  statement: UPDATE conditions SET temperature = temperature + 100 WHERE tim
 -- Should merge 1 bucket (merged=1 and deleted=0)
 CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
 LOG:  statement: CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
-LOG:  merged 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_20"
 SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
 LOG:  statement: SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
             bucket            | location | avg | max | min 
@@ -936,8 +927,6 @@ LOG:  statement: DELETE FROM conditions WHERE time >= '2018-11-02' AND time < '2
 -- Should not merge any bucket but delete one bucket (merged=0 and deleted=1)
 CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
 LOG:  statement: CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
-LOG:  merged 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"
-LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_20"
 SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
 LOG:  statement: SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 NULLS LAST, 5 NULLS LAST;
             bucket            | location | avg | max | min 
@@ -1016,7 +1005,6 @@ SET client_min_messages TO LOG;
 LOG:  statement: SET client_min_messages TO LOG;
 CALL refresh_continuous_aggregate('conditions_nullable_daily', NULL, '2018-11-01 23:59:59-08');
 LOG:  statement: CALL refresh_continuous_aggregate('conditions_nullable_daily', NULL, '2018-11-01 23:59:59-08');
-LOG:  inserted 2 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_22"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 SELECT * FROM conditions_nullable_daily ORDER BY 1, 2 NULLS LAST, 3 NULLS LAST;
@@ -1034,8 +1022,6 @@ VALUES
 SET client_min_messages TO LOG;
 CALL refresh_continuous_aggregate('conditions_nullable_daily', NULL, '2018-11-01 23:59:59-08');
 LOG:  statement: CALL refresh_continuous_aggregate('conditions_nullable_daily', NULL, '2018-11-01 23:59:59-08');
-LOG:  merged 2 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_22"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_22"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 SELECT * FROM conditions_nullable_daily ORDER BY 1, 2 NULLS LAST, 3 NULLS LAST;

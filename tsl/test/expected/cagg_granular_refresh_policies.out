@@ -220,6 +220,7 @@ CALL refresh_continuous_aggregate('policy_minutes', '2025-01-10 10:40+00', '2025
     options => '{"buckets_per_batch":0}');
 LOG:  statement: CALL refresh_continuous_aggregate('policy_minutes', '2025-01-10 10:40+00', '2025-01-10 10:43+00',
     options => '{"buckets_per_batch":0}');
+LOG:  continuous aggregate refresh (individual invalidation) on "policy_minutes" in window [ Fri Jan 10 10:40:00 2025 UTC, Fri Jan 10 10:43:00 2025 UTC ]
 LOG:  Continuous aggregate "policy_minutes": granular tenant-scoped refresh on [Fri Jan 10 10:40:00 2025 UTC, Fri Jan 10 10:43:00 2025 UTC] (seqnum 3)
 LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
 LOG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"

@@ -137,8 +137,6 @@ SET client_min_messages TO LOG;
 -- All 3 tracked -> inserts 3 rows.
 CALL refresh_continuous_aggregate('s_daily', NULL, '2025-05-01 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('s_daily', NULL, '2025-05-01 00:00+00');
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, Thu May 01 00:00:00 2025 UTC ], materialized 3 row(s), deleted 0 row(s), fully granular
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -149,8 +147,6 @@ SET client_min_messages TO LOG;
 -- tenants exist in the window.
 CALL refresh_continuous_aggregate('s_daily', NULL, '2025-05-01 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('s_daily', NULL, '2025-05-01 00:00+00');
-LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, Thu May 01 00:00:00 2025 UTC ], materialized 1 row(s), deleted 1 row(s), fully granular
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -158,8 +154,6 @@ SET client_min_messages TO LOG;
 -- Forced full refresh over the same window rewrites all 3, for contrast.
 CALL refresh_continuous_aggregate('s_daily', '2020-01-01 00:00+00', '2020-01-02 00:00+00', force => true);
 LOG:  statement: CALL refresh_continuous_aggregate('s_daily', '2020-01-01 00:00+00', '2020-01-02 00:00+00', force => true);
-LOG:  deleted 3 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Wed Jan 01 00:00:00 2020 UTC, Thu Jan 02 00:00:00 2020 UTC ], materialized 3 row(s), deleted 3 row(s), no granular refresh
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -210,8 +204,6 @@ SET client_min_messages TO LOG;
 -- All 3 tracked -> inserts 3 rows.
 CALL refresh_continuous_aggregate('su_daily', NULL, '2025-05-01 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('su_daily', NULL, '2025-05-01 00:00+00');
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_4"
-LOG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_4"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, Thu May 01 00:00:00 2025 UTC ], materialized 3 row(s), deleted 0 row(s), fully granular
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -222,8 +214,6 @@ SET client_min_messages TO LOG;
 -- though 3 tenants exist in the window.
 CALL refresh_continuous_aggregate('su_daily', NULL, '2025-05-01 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('su_daily', NULL, '2025-05-01 00:00+00');
-LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_4"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_4"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, Thu May 01 00:00:00 2025 UTC ], materialized 1 row(s), deleted 1 row(s), fully granular
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -231,8 +221,6 @@ SET client_min_messages TO LOG;
 -- Forced full refresh over the same window rewrites all 3, for contrast.
 CALL refresh_continuous_aggregate('su_daily', '2020-01-01 00:00+00', '2020-01-02 00:00+00', force => true);
 LOG:  statement: CALL refresh_continuous_aggregate('su_daily', '2020-01-01 00:00+00', '2020-01-02 00:00+00', force => true);
-LOG:  deleted 3 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_4"
-LOG:  inserted 3 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_4"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Wed Jan 01 00:00:00 2020 UTC, Thu Jan 02 00:00:00 2020 UTC ], materialized 3 row(s), deleted 3 row(s), no granular refresh
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -290,8 +278,6 @@ SET datestyle = 'SQL, DMY';
 SET client_min_messages TO LOG;
 CALL refresh_continuous_aggregate('gm_daily', NULL, '2025-05-01 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('gm_daily', NULL, '2025-05-01 00:00+00');
-LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ 24/11/4714 00:00:00 UTC BC, 01/05/2025 00:00:00 UTC ], materialized 1 row(s), deleted 1 row(s), fully granular
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -343,8 +329,6 @@ INSERT INTO dm VALUES ('2020-01-01 00:00+00', 1, 50);
 SET client_min_messages TO LOG;
 CALL refresh_continuous_aggregate('dm_daily', NULL, '2025-05-01 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('dm_daily', NULL, '2025-05-01 00:00+00');
-LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_8"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_8"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, Thu May 01 00:00:00 2025 UTC ], materialized 1 row(s), deleted 1 row(s), fully granular
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -407,8 +391,6 @@ SET client_min_messages TO LOG;
 -- truncating decode would report 0 and 0 here.
 CALL refresh_continuous_aggregate('bp_daily', NULL, '2025-05-01 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('bp_daily', NULL, '2025-05-01 00:00+00');
-LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_10"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_10"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, Thu May 01 00:00:00 2025 UTC ], materialized 1 row(s), deleted 1 row(s), fully granular
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -458,8 +440,6 @@ INSERT INTO vc VALUES ('2020-01-01 00:00+00', 'aaa', 50);
 SET client_min_messages TO LOG;
 CALL refresh_continuous_aggregate('vc_daily', NULL, '2025-05-01 00:00+00');
 LOG:  statement: CALL refresh_continuous_aggregate('vc_daily', NULL, '2025-05-01 00:00+00');
-LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_12"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_12"
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Mon Nov 24 00:00:00 4714 UTC BC, Thu May 01 00:00:00 2025 UTC ], materialized 1 row(s), deleted 1 row(s), fully granular
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;

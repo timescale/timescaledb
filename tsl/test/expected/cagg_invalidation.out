@@ -1893,10 +1893,10 @@ LOG:  statement: CALL refresh_continuous_aggregate('cagg_4hrs', NULL, NULL, opti
 DEBUG:  refreshing continuous aggregate "cagg_4hrs" from 4714-11-24 00:00:00+00 BC to infinity
 DEBUG:  hypertable 28 existing watermark >= new invalidation threshold 1577858400000000 1577851200000000
 DEBUG:  continuous aggregate refresh (individual invalidation) on "cagg_4hrs" in window [ 4714-11-24 00:00:00+00 BC, 2020-01-01 04:00:00+00 ]
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_29"
+DEBUG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_29"
 DEBUG:  building index "_hyper_29_91_chunk__materialized_hypertable_29_bucket_idx" on table "_hyper_29_91_chunk" serially
 DEBUG:  index "_hyper_29_91_chunk__materialized_hypertable_29_bucket_idx" can safely use deduplication
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_29"
+DEBUG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_29"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 -- Show invalidations left in cagg_4hrs's invalidation log,

@@ -17,6 +17,9 @@ AS :MODULE_PATHNAME LANGUAGE C VOLATILE;
 CREATE ROLE test_cagg_refresh_policy_user WITH LOGIN;
 ALTER ROLE test_cagg_refresh_policy_user SET timezone TO 'UTC';
 ALTER ROLE test_cagg_refresh_policy_user SET timescaledb.current_timestamp_mock TO '2025-03-11 00:00:00+00';
+-- The per-batch refresh messages checked below are only logged at LOG with
+-- verbose refresh statistics, otherwise they are DEBUG1.
+ALTER ROLE test_cagg_refresh_policy_user SET timescaledb.cagg_refresh_stats_level TO 'verbose_log';
 GRANT ALL ON SCHEMA public TO test_cagg_refresh_policy_user;
 
 \c :TEST_DBNAME test_cagg_refresh_policy_user

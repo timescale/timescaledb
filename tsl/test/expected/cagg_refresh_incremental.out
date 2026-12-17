@@ -50,14 +50,6 @@ CALL refresh_continuous_aggregate(
 LOG:  statement: CALL refresh_continuous_aggregate(
     'conditions_by_day', NULL, NULL,
     options => '{"buckets_per_batch": 10}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 25 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 20 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 SELECT count(*) FROM conditions_by_day;
@@ -114,8 +106,6 @@ CALL refresh_continuous_aggregate(
 LOG:  statement: CALL refresh_continuous_aggregate(
     'conditions_by_day', NULL, NULL,
     options => '{"buckets_per_batch": 0}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 145 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 SELECT count(*) FROM conditions_by_day;
@@ -155,14 +145,6 @@ WHERE cagg.user_view_name = 'conditions_by_day';
 SET client_min_messages TO LOG;
 CALL refresh_continuous_aggregate('conditions_by_day', NULL, NULL, force => true);
 LOG:  statement: CALL refresh_continuous_aggregate('conditions_by_day', NULL, NULL, force => true);
-LOG:  deleted 25 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 25 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 50 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 50 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 20 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 20 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 SELECT count(*) FROM conditions_by_day;
@@ -180,10 +162,6 @@ CALL refresh_continuous_aggregate(
 LOG:  statement: CALL refresh_continuous_aggregate(
     'conditions_by_day', NULL, NULL,
     options => '{"buckets_per_batch": 10, "max_batches_per_execution": 2}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 25 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 LOG:  reached maximum number of batches per execution (2), batches not processed (2)
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
@@ -216,10 +194,6 @@ CALL refresh_continuous_aggregate(
 LOG:  statement: CALL refresh_continuous_aggregate(
     'conditions_by_day', NULL, NULL,
     options => '{"buckets_per_batch": 10, "max_batches_per_execution": 2}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 20 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 SELECT count(*) FROM conditions_by_day;
@@ -261,12 +235,6 @@ CALL refresh_continuous_aggregate(
 LOG:  statement: CALL refresh_continuous_aggregate(
     'conditions_by_day', NULL, NULL,
     options => '{"buckets_per_batch": 10, "max_batches_per_execution": 10}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 50 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 SELECT count(*) FROM conditions_by_day;
@@ -329,8 +297,6 @@ CALL refresh_continuous_aggregate(
 LOG:  statement: CALL refresh_continuous_aggregate(
     'conditions_by_day', NULL, NULL,
     options => '{"buckets_per_batch": 10}'::jsonb);
-LOG:  deleted 295 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 -- Should return zero rows
@@ -358,8 +324,6 @@ CALL refresh_continuous_aggregate(
 LOG:  statement: CALL refresh_continuous_aggregate(
     'conditions_by_day', NULL, NULL,
     options => '{"buckets_per_batch": 10}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 10 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 -- Should return 10 rows because the bucket width is `1 day` and we
@@ -382,8 +346,6 @@ CALL refresh_continuous_aggregate(
 LOG:  statement: CALL refresh_continuous_aggregate(
     'conditions_by_day', NULL, NULL,
     options => '{"buckets_per_batch": 10}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 -- Should return 1 row
@@ -414,14 +376,6 @@ LOG:  statement: CALL refresh_continuous_aggregate(
     '2025-03-11 00:00:00+00'::timestamptz - INTERVAL '15 days',
     NULL,
     options => '{"buckets_per_batch": 5, "refresh_newest_first": true}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 5 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 25 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 25 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 25 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 CALL refresh_continuous_aggregate(
@@ -463,14 +417,6 @@ LOG:  statement: CALL refresh_continuous_aggregate(
     '2025-03-11 00:00:00+00'::timestamptz - INTERVAL '15 days',
     NULL,
     options => '{"buckets_per_batch": 5, "refresh_newest_first": false}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 25 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 25 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 25 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 5 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 -- Both continuous aggregates should have the same data
@@ -532,8 +478,6 @@ LOG:  statement: CALL refresh_continuous_aggregate(
     '2025-03-11 00:00:00+00'::timestamptz - INTERVAL '600 days',
     '2025-03-11 00:00:00+00'::timestamptz - INTERVAL '7 days',
     options => '{"refresh_newest_first": false}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_4"
-LOG:  inserted 10 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_4"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 SELECT count(*) FROM conditions_by_month;
@@ -578,30 +522,6 @@ CALL refresh_continuous_aggregate(
 LOG:  statement: CALL refresh_continuous_aggregate(
     'batch_test_cagg', NULL, '2024-12-01'::timestamptz,
     options => '{"buckets_per_batch": 1}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_6"
-LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_6"
 RESET client_min_messages;
 LOG:  statement: RESET client_min_messages;
 -- Verify that the materialization invalidation log has no entries other than
@@ -672,8 +592,6 @@ CALL refresh_continuous_aggregate(
 LOG:  statement: CALL refresh_continuous_aggregate(
     'conditions_by_day', NULL, '1 hour'::interval,
     options => '{"buckets_per_batch": 10}'::jsonb);
-LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_2"
-LOG:  inserted 25 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_2"
 ERROR:  error injected at debug point 'cagg_policy_batch_1_after_refresh'
 \set ON_ERROR_STOP 1
 RESET client_min_messages;
