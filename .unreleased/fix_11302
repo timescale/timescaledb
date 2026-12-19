@@ -1,0 +1,2 @@
+Fixes: #11302 Fix crash when an extension prints the plan of INSERT or MERGE on a hypertable before execution
+Thanks: @GetsuDer for reporting a crash when using pg_show_plans with hypertables

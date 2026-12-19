@@ -481,10 +481,11 @@ modify_hypertable_explain(CustomScanState *node, List *ancestors, ExplainState *
 
 	/*
 	 * For INSERT we have to read the number of decompressed batches and
-	 * tuples from the ChunkTupleRouting state below the ModifyTable.
+	 * tuples from the ChunkTupleRouting state below the ModifyTable. It is
+	 * only created on the first execution of the node, so it does not exist yet
+	 * when an extension prints the plan right after ExecutorStart.
 	 */
-	if ((mtstate->operation == CMD_INSERT || mtstate->operation == CMD_MERGE) &&
-		outerPlanState(mtstate))
+	if (state->ctr != NULL)
 	{
 		SharedCounters *counters = state->ctr->counters;
 

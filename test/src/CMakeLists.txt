@@ -3,6 +3,7 @@ set(SOURCES
     metadata.c
     symbol_conflict.c
     test_compression_settings.c
+    test_explain.c
     test_bmslist_utils.c
     test_jsonb_utils.c
     test_stats.c

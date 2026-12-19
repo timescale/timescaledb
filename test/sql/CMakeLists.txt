@@ -110,6 +110,7 @@ if(CMAKE_BUILD_TYPE MATCHES Debug)
     c_unit_tests.sql
     cache_invalidate_uaf.sql
     copy_memory_usage.sql
+    explain_executor_start.sql
     metadata.sql
     multi_transaction_index.sql
     net.sql
