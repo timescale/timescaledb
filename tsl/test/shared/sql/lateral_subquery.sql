@@ -7,6 +7,20 @@
 SET parallel_leader_participation TO off;
 SET min_parallel_table_scan_size TO '0';
 SET enable_incremental_sort TO off;
+-- Test EXPLAIN of lateral query with a Sort child of ChunkAppend #11368
+CREATE TABLE lateral_sort(time timestamptz NOT NULL, tag_id int, value float8) WITH (tsdb.hypertable, tsdb.partition_column = 'time', tsdb.segmentby = 'tag_id');
+INSERT INTO lateral_sort
+SELECT '2025-01-06'::timestamptz + i * interval '7 days', tag_id, tag_id + 100 * i
+FROM generate_series(0, 2) i, generate_series(1, 50) tag_id;
+SELECT count(compress_chunk(c)) FROM show_chunks('lateral_sort') c;
+ANALYZE lateral_sort;
+EXPLAIN (costs off)
+SELECT * FROM generate_series('2025-01-06'::timestamptz, '2025-01-20', '7 days') g(t0),
+    LATERAL (SELECT value FROM lateral_sort WHERE time = g.t0 ORDER BY value + 1 LIMIT 1) o;
+SELECT * FROM generate_series('2025-01-06'::timestamptz, '2025-01-20', '7 days') g(t0),
+    LATERAL (SELECT value FROM lateral_sort WHERE time = g.t0 ORDER BY value + 1 LIMIT 1) o;
+DROP TABLE lateral_sort;
+
 -- Test lateral query for partial chunk #8848
 
 :PREFIX

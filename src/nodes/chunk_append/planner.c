@@ -203,6 +203,16 @@ ts_chunk_append_plan_create(PlannerInfo *root, RelOptInfo *rel, CustomPath *path
 		Plan *child_plan = lfirst(lc_plan);
 		Path *child_path = lfirst(lc_path);
 
+		/*
+		 * A Sort cannot project, and its targetlist can hold resjunk sort
+		 * columns that sortColIdx refers to. Leave it as is: its input already
+		 * returns ChunkAppend's columns first, and ChunkAppend reads by position.
+		 */
+		if (IsA(child_plan, Sort))
+		{
+			continue;
+		}
+
 		/* push down targetlist to children */
 		if (child_path->parent->reloptkind == RELOPT_OTHER_MEMBER_REL)
 		{
