@@ -6,6 +6,54 @@
 SET parallel_leader_participation TO off;
 SET min_parallel_table_scan_size TO '0';
 SET enable_incremental_sort TO off;
+-- Test EXPLAIN of lateral query with a Sort child of ChunkAppend #11368
+CREATE TABLE lateral_sort(time timestamptz NOT NULL, tag_id int, value float8) WITH (tsdb.hypertable, tsdb.partition_column = 'time', tsdb.segmentby = 'tag_id');
+INSERT INTO lateral_sort
+SELECT '2025-01-06'::timestamptz + i * interval '7 days', tag_id, tag_id + 100 * i
+FROM generate_series(0, 2) i, generate_series(1, 50) tag_id;
+SELECT count(compress_chunk(c)) FROM show_chunks('lateral_sort') c;
+ count 
+-------
+     3
+
+ANALYZE lateral_sort;
+EXPLAIN (costs off)
+SELECT * FROM generate_series('2025-01-06'::timestamptz, '2025-01-20', '7 days') g(t0),
+    LATERAL (SELECT value FROM lateral_sort WHERE time = g.t0 ORDER BY value + 1 LIMIT 1) o;
+--- QUERY PLAN ---
+ Nested Loop
+   ->  Function Scan on generate_series g
+   ->  Limit
+         ->  Sort
+               Sort Key: ((lateral_sort.value + '1'::double precision))
+               ->  Result
+                     ->  Custom Scan (ChunkAppend) on lateral_sort
+                           ->  Sort
+                                 Sort Key: ((_hyper_X_X_chunk.value + '1'::double precision))
+                                 ->  Custom Scan (ColumnarScan) on _hyper_X_X_chunk
+                                       Filter: ("time" = g.t0)
+                                       ->  Seq Scan on _hyper_X_X_chunk_compressed
+                                             Filter: ((_ts_meta_v2_last_time <= g.t0) AND (_ts_meta_v2_first_time >= g.t0))
+                           ->  Sort
+                                 Sort Key: ((_hyper_X_X_chunk.value + '1'::double precision))
+                                 ->  Custom Scan (ColumnarScan) on _hyper_X_X_chunk
+                                       Filter: ("time" = g.t0)
+                                       ->  Seq Scan on _hyper_X_X_chunk_compressed
+                                             Filter: ((_ts_meta_v2_last_time <= g.t0) AND (_ts_meta_v2_first_time >= g.t0))
+                           ->  Custom Scan (ColumnarScan) on _hyper_X_X_chunk
+                                 Filter: ("time" = g.t0)
+                                 ->  Seq Scan on _hyper_X_X_chunk_compressed
+                                       Filter: ((_ts_meta_v2_last_time <= g.t0) AND (_ts_meta_v2_first_time >= g.t0))
+
+SELECT * FROM generate_series('2025-01-06'::timestamptz, '2025-01-20', '7 days') g(t0),
+    LATERAL (SELECT value FROM lateral_sort WHERE time = g.t0 ORDER BY value + 1 LIMIT 1) o;
+              t0              | value 
+------------------------------+-------
+ Mon Jan 06 00:00:00 2025 PST |     1
+ Mon Jan 13 00:00:00 2025 PST |   101
+ Mon Jan 20 00:00:00 2025 PST |   201
+
+DROP TABLE lateral_sort;
 -- Test lateral query for partial chunk #8848
 :PREFIX
 SELECT *
