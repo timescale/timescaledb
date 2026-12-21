@@ -911,3 +911,62 @@ ERROR:  insert or update on table "_hyper_18_39_chunk" violates foreign key cons
 \set ON_ERROR_STOP 1
 DROP TABLE fk_ht;
 DROP TABLE fk_ref;
+-- Changing a column type recreates the extended statistics and constraint
+-- comments that depend on the column. Github issue #11212
+CREATE TABLE i11212(time int NOT NULL, a int, b int, c int,
+    CONSTRAINT i11212_check CHECK (b > 0),
+    CONSTRAINT i11212_unique UNIQUE (time, c)
+) WITH (tsdb.hypertable, tsdb.partition_column = 'time', tsdb.chunk_interval = 10);
+COMMENT ON CONSTRAINT i11212_check ON i11212 IS 'check comment';
+COMMENT ON CONSTRAINT i11212_unique ON i11212 IS 'unique comment';
+-- without chunks
+ALTER TABLE i11212 ALTER COLUMN b TYPE bigint;
+INSERT INTO i11212 VALUES (1, 1, 1, 1), (11, 2, 2, 2);
+SELECT show_chunks('i11212') AS "CHUNK" ORDER BY 1 LIMIT 1 \gset
+CREATE STATISTICS i11212_stat ON time, a FROM i11212;
+CREATE STATISTICS i11212_expr_stat ON (a + b) FROM i11212;
+CREATE STATISTICS i11212_chunk_stat ON a, c FROM :CHUNK;
+COMMENT ON STATISTICS i11212_stat IS 'statistics comment';
+ALTER TABLE i11212 ALTER COLUMN a TYPE bigint;
+ALTER TABLE i11212 ALTER COLUMN b TYPE numeric;
+ALTER TABLE i11212 ALTER COLUMN c TYPE bigint;
+ALTER TABLE i11212 ALTER COLUMN time TYPE bigint;
+-- the new types are used on the hypertable and the chunks
+SELECT attname, atttypid::regtype, count(*)
+FROM pg_attribute
+WHERE attnum > 0 AND (attrelid = 'i11212'::regclass OR attrelid IN (SELECT show_chunks('i11212')))
+GROUP BY attname, atttypid ORDER BY attname, atttypid;
+ attname | atttypid | count 
+---------+----------+-------
+ a       | bigint   |     3
+ b       | numeric  |     3
+ c       | bigint   |     3
+ time    | bigint   |     3
+
+-- statistics and comments are kept
+SELECT stxname, stxrelid = 'i11212'::regclass AS on_hypertable,
+    pg_get_statisticsobjdef_columns(oid) AS columns, obj_description(oid, 'pg_statistic_ext') AS comment
+FROM pg_statistic_ext WHERE stxname LIKE 'i11212%' ORDER BY stxname;
+      stxname      | on_hypertable |     columns      |      comment       
+-------------------+---------------+------------------+--------------------
+ i11212_chunk_stat | f             | a, c             | 
+ i11212_expr_stat  | t             | (a::numeric + b) | 
+ i11212_stat       | t             | "time", a        | statistics comment
+
+SELECT conname, obj_description(oid, 'pg_constraint') AS comment
+FROM pg_constraint WHERE conrelid = 'i11212'::regclass AND contype IN ('c', 'u') ORDER BY conname;
+    conname    |    comment     
+---------------+----------------
+ i11212_check  | check comment
+ i11212_unique | unique comment
+
+-- constraints are still enforced on the chunks
+\set ON_ERROR_STOP 0
+\set VERBOSITY terse
+INSERT INTO i11212 VALUES (2, 1, 0, 2);
+ERROR:  new row for relation "_hyper_19_40_chunk" violates check constraint "i11212_check"
+INSERT INTO i11212 VALUES (1, 1, 1, 1);
+ERROR:  duplicate key value violates unique constraint "40_i11212_unique"
+\set VERBOSITY default
+\set ON_ERROR_STOP 1
+DROP TABLE i11212;
