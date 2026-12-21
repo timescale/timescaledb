@@ -352,3 +352,76 @@ DROP MATERIALIZED VIEW skip_inv_hier_1d;
 NOTICE:  drop cascades to table _timescaledb_internal._hyper_9_20_chunk
 DROP MATERIALIZED VIEW skip_inv_hier_1h;
 DROP TABLE skip_inv_hier;
+-- Case 8: DELETE that removes whole compressed batches without decompressing
+-- them (direct batch delete).
+CREATE TABLE skip_inv_batch (ts timestamptz NOT NULL, device int, v int);
+SELECT create_hypertable('skip_inv_batch', 'ts', chunk_time_interval => '1 day'::interval);
+      create_hypertable       
+------------------------------
+ (10,public,skip_inv_batch,t)
+
+ALTER TABLE skip_inv_batch SET (timescaledb.compress, timescaledb.compress_segmentby = 'device');
+INSERT INTO skip_inv_batch
+SELECT '2030-05-01'::timestamptz + (i || ' minutes')::interval, d, i
+FROM generate_series(0, 119) i, generate_series(1, 2) d;
+CREATE MATERIALIZED VIEW skip_inv_batch_1h
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', ts) AS bucket, device, count(*) AS n
+FROM skip_inv_batch
+GROUP BY 1, 2
+WITH NO DATA;
+CALL refresh_continuous_aggregate('skip_inv_batch_1h', NULL, '2030-05-02');
+SELECT compress_chunk(c) IS NOT NULL AS compressed
+  FROM show_chunks('skip_inv_batch') c;
+ compressed 
+------------
+ t
+
+\c :TEST_DBNAME :ROLE_SUPERUSER
+SET timezone TO 'UTC';
+SET datestyle TO 'ISO, YMD';
+TRUNCATE _timescaledb_catalog.continuous_aggs_hypertable_invalidation_log;
+SET ROLE :ROLE_DEFAULT_PERM_USER;
+-- 8a) UNDER the GUC: the batch is deleted directly, no invalidations recorded.
+BEGIN;
+SET LOCAL timescaledb.skip_cagg_invalidation = on;
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM skip_inv_batch WHERE device = 1;
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 1
+   Batches deleted: 1
+   ->  Delete on skip_inv_batch (actual rows=0.00 loops=1)
+         Delete on _hyper_10_21_chunk skip_inv_batch_1
+         ->  Seq Scan on _hyper_10_21_chunk skip_inv_batch_1 (actual rows=0.00 loops=1)
+               Filter: (device = 1)
+
+COMMIT;
+SELECT count(*) AS after_skipped_batch_delete
+  FROM _timescaledb_catalog.continuous_aggs_hypertable_invalidation_log;
+ after_skipped_batch_delete 
+----------------------------
+                          0
+
+-- A refresh keeps the aggregated rows of the deleted device.
+CALL refresh_continuous_aggregate('skip_inv_batch_1h', NULL, '2030-05-02');
+NOTICE:  continuous aggregate "skip_inv_batch_1h" is already up-to-date
+SELECT * FROM skip_inv_batch_1h ORDER BY device, bucket;
+         bucket         | device | n  
+------------------------+--------+----
+ 2030-05-01 00:00:00+00 |      1 | 60
+ 2030-05-01 01:00:00+00 |      1 | 60
+ 2030-05-01 00:00:00+00 |      2 | 60
+ 2030-05-01 01:00:00+00 |      2 | 60
+
+-- 8b) Baseline: the same DELETE WITHOUT the GUC records an invalidation.
+DELETE FROM skip_inv_batch WHERE device = 2;
+SELECT count(*) AS after_batch_delete
+  FROM _timescaledb_catalog.continuous_aggs_hypertable_invalidation_log;
+ after_batch_delete 
+--------------------
+                  1
+
+DROP MATERIALIZED VIEW skip_inv_batch_1h;
+NOTICE:  drop cascades to table _timescaledb_internal._hyper_11_22_chunk
+DROP TABLE skip_inv_batch;

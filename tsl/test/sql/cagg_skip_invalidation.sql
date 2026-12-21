@@ -286,3 +286,49 @@ SELECT count(*) AS after_skipped_truncate_hier_mat
 DROP MATERIALIZED VIEW skip_inv_hier_1d;
 DROP MATERIALIZED VIEW skip_inv_hier_1h;
 DROP TABLE skip_inv_hier;
+
+-- Case 8: DELETE that removes whole compressed batches without decompressing
+-- them (direct batch delete).
+CREATE TABLE skip_inv_batch (ts timestamptz NOT NULL, device int, v int);
+SELECT create_hypertable('skip_inv_batch', 'ts', chunk_time_interval => '1 day'::interval);
+ALTER TABLE skip_inv_batch SET (timescaledb.compress, timescaledb.compress_segmentby = 'device');
+INSERT INTO skip_inv_batch
+SELECT '2030-05-01'::timestamptz + (i || ' minutes')::interval, d, i
+FROM generate_series(0, 119) i, generate_series(1, 2) d;
+
+CREATE MATERIALIZED VIEW skip_inv_batch_1h
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', ts) AS bucket, device, count(*) AS n
+FROM skip_inv_batch
+GROUP BY 1, 2
+WITH NO DATA;
+CALL refresh_continuous_aggregate('skip_inv_batch_1h', NULL, '2030-05-02');
+SELECT compress_chunk(c) IS NOT NULL AS compressed
+  FROM show_chunks('skip_inv_batch') c;
+
+\c :TEST_DBNAME :ROLE_SUPERUSER
+SET timezone TO 'UTC';
+SET datestyle TO 'ISO, YMD';
+TRUNCATE _timescaledb_catalog.continuous_aggs_hypertable_invalidation_log;
+SET ROLE :ROLE_DEFAULT_PERM_USER;
+
+-- 8a) UNDER the GUC: the batch is deleted directly, no invalidations recorded.
+BEGIN;
+SET LOCAL timescaledb.skip_cagg_invalidation = on;
+EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF)
+DELETE FROM skip_inv_batch WHERE device = 1;
+COMMIT;
+SELECT count(*) AS after_skipped_batch_delete
+  FROM _timescaledb_catalog.continuous_aggs_hypertable_invalidation_log;
+
+-- A refresh keeps the aggregated rows of the deleted device.
+CALL refresh_continuous_aggregate('skip_inv_batch_1h', NULL, '2030-05-02');
+SELECT * FROM skip_inv_batch_1h ORDER BY device, bucket;
+
+-- 8b) Baseline: the same DELETE WITHOUT the GUC records an invalidation.
+DELETE FROM skip_inv_batch WHERE device = 2;
+SELECT count(*) AS after_batch_delete
+  FROM _timescaledb_catalog.continuous_aggs_hypertable_invalidation_log;
+
+DROP MATERIALIZED VIEW skip_inv_batch_1h;
+DROP TABLE skip_inv_batch;

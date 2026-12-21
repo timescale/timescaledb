@@ -935,9 +935,12 @@ decompress_batches_for_update_delete(ModifyHypertableState *ht_state, Chunk *chu
 
 	/*
 	 * Set up CAgg invalidation context if we're doing direct batch delete
-	 * on a hypertable with continuous aggregates.
+	 * on a hypertable with continuous aggregates, unless the user asked to
+	 * skip invalidation tracking.
 	 */
-	if (delete_only && ht_state->has_continuous_aggregate)
+	const bool track_invalidation =
+		ht_state->has_continuous_aggregate && !ts_guc_skip_cagg_invalidation;
+	if (delete_only && track_invalidation)
 	{
 		const Dimension *time_dim = hyperspace_get_open_dimension(ht_state->ht->space, 0);
 		const char *time_col_name = NameStr(time_dim->fd.column_name);
@@ -1033,7 +1036,7 @@ decompress_batches_for_update_delete(ModifyHypertableState *ht_state, Chunk *chu
 									NULL,
 									delete_only,
 									is_null,
-									ht_state->has_continuous_aggregate ? &invalidation_ctx : NULL,
+									track_invalidation ? &invalidation_ctx : NULL,
 									&temp_cdst,
 									NULL,
 									ht_state->mt->operation);
