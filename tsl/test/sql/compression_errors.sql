@@ -610,3 +610,26 @@ ROLLBACK;
 SELECT count(decompress_chunk(ch)) FROM show_chunks('decomp_nn') ch;
 SELECT * FROM decomp_nn ORDER BY ts;
 DROP TABLE decomp_nn;
+
+-- functions, operators and types in CHECK constraints that are only found
+-- through the search_path of the user, see #10981
+CREATE FUNCTION check_fn(int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT pg_catalog.abs($1) $$;
+CREATE OPERATOR @@@ (PROCEDURE = check_fn, RIGHTARG = int);
+CREATE DOMAIN check_domain AS int;
+CREATE TABLE path_check(time timestamptz NOT NULL, a int, b int) WITH (tsdb.hypertable, tsdb.compress, tsdb.segmentby='');
+INSERT INTO path_check VALUES ('2025-01-02', -1, 0), ('2025-01-02', 2, 1);
+SELECT count(compress_chunk(ch)) FROM show_chunks('path_check') ch;
+ALTER TABLE path_check ADD CONSTRAINT path_check_fn CHECK (check_fn(a) > 0);
+ALTER TABLE path_check ADD CONSTRAINT path_check_op CHECK ((@@@ a) > 0);
+ALTER TABLE path_check ADD CONSTRAINT path_check_type CHECK (a::check_domain <> 0);
+\set ON_ERROR_STOP 0
+-- fail, violated by a compressed row
+ALTER TABLE path_check ADD CONSTRAINT path_check_fail CHECK (check_fn(b) > 0);
+-- fail, violates the new constraint
+INSERT INTO path_check VALUES ('2025-01-02', 0, 1);
+\set ON_ERROR_STOP 1
+SELECT conname, count(*) FROM pg_constraint WHERE conname LIKE 'path_check_%' AND contype = 'c' GROUP BY conname ORDER BY conname;
+DROP TABLE path_check;
+DROP DOMAIN check_domain;
+DROP OPERATOR @@@ (NONE, int);
+DROP FUNCTION check_fn(int);

@@ -952,3 +952,38 @@ SELECT * FROM decomp_nn ORDER BY ts;
  Wed Dec 31 16:01:00 2025 PST |      1 | 2 |  
 
 DROP TABLE decomp_nn;
+-- functions, operators and types in CHECK constraints that are only found
+-- through the search_path of the user, see #10981
+CREATE FUNCTION check_fn(int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT pg_catalog.abs($1) $$;
+CREATE OPERATOR @@@ (PROCEDURE = check_fn, RIGHTARG = int);
+CREATE DOMAIN check_domain AS int;
+CREATE TABLE path_check(time timestamptz NOT NULL, a int, b int) WITH (tsdb.hypertable, tsdb.compress, tsdb.segmentby='');
+NOTICE:  using column "time" as partitioning column
+INSERT INTO path_check VALUES ('2025-01-02', -1, 0), ('2025-01-02', 2, 1);
+SELECT count(compress_chunk(ch)) FROM show_chunks('path_check') ch;
+ count 
+-------
+     1
+
+ALTER TABLE path_check ADD CONSTRAINT path_check_fn CHECK (check_fn(a) > 0);
+ALTER TABLE path_check ADD CONSTRAINT path_check_op CHECK ((@@@ a) > 0);
+ALTER TABLE path_check ADD CONSTRAINT path_check_type CHECK (a::check_domain <> 0);
+\set ON_ERROR_STOP 0
+-- fail, violated by a compressed row
+ALTER TABLE path_check ADD CONSTRAINT path_check_fail CHECK (check_fn(b) > 0);
+ERROR:  check constraint "path_check_fail" of relation "_hyper_23_24_chunk" is violated by some row
+-- fail, violates the new constraint
+INSERT INTO path_check VALUES ('2025-01-02', 0, 1);
+ERROR:  new row for relation "_hyper_23_24_chunk" violates check constraint "path_check_fn"
+\set ON_ERROR_STOP 1
+SELECT conname, count(*) FROM pg_constraint WHERE conname LIKE 'path_check_%' AND contype = 'c' GROUP BY conname ORDER BY conname;
+     conname     | count 
+-----------------+-------
+ path_check_fn   |     2
+ path_check_op   |     2
+ path_check_type |     2
+
+DROP TABLE path_check;
+DROP DOMAIN check_domain;
+DROP OPERATOR @@@ (NONE, int);
+DROP FUNCTION check_fn(int);

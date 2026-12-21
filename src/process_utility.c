@@ -3439,7 +3439,17 @@ deparse_check_constraint_expr(Oid relid, const AlterTableCmd *cmd)
 	addNSItemToQuery(pstate, nsitem, true, true, true);
 	List *context = deparse_context_for(get_rel_name(relid), relid);
 	Node *tf = transformExpr(pstate, con->raw_expr, EXPR_KIND_CHECK_CONSTRAINT);
+
+	/*
+	 * The expression is run with a restricted search_path. Use the same
+	 * search_path here because names are only schema-qualified if they are not
+	 * visible in the search_path.
+	 */
+	const int save_nestlevel = NewGUCNestLevel();
+	RestrictSearchPath();
 	const char *deparsed = deparse_expression(tf, context, false, false);
+	AtEOXact_GUC(false, save_nestlevel);
+
 	table_close(rel, NoLock);
 	free_parsestate(pstate);
 	return deparsed;
