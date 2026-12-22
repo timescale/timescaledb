@@ -5701,7 +5701,6 @@ process_altertable_end_subcmd(Hypertable *ht, Node *parsetree, ObjectAddress *ob
 		case AT_DropOids:
 		case AT_SetOptions:
 		case AT_ResetOptions:
-		case AT_ReAddStatistics:
 		case AT_SetCompression:
 			foreach_chunk(ht, process_altertable_chunk, cmd, false);
 			break;
@@ -5732,10 +5731,14 @@ process_altertable_end_subcmd(Hypertable *ht, Node *parsetree, ObjectAddress *ob
 			break;
 		case AT_ReAddConstraint:
 		case AT_ReAddIndex:
+		case AT_ReAddStatistics:
+		case AT_ReAddComment:
 
 			/*
-			 * all of the above are internal commands that are hit in tests
-			 * and correctly handled
+			 * all of the above are internal commands that PostgreSQL generates
+			 * to recreate dependent objects, e.g. when a column type changes.
+			 * They have already been run, including for the objects on the
+			 * chunks, and can't be run as a separate ALTER TABLE.
 			 */
 			break;
 		case AT_AddColumn:
@@ -5752,8 +5755,6 @@ process_altertable_end_subcmd(Hypertable *ht, Node *parsetree, ObjectAddress *ob
 		case AT_DropConstraint:
 			/* drop constraints handled by process_ddl_sql_drop */
 			break;
-		case AT_ReAddComment:			   /* internal command never hit in our test
-											* code, so don't know how to handle */
 		case AT_AddColumnToView:		   /* only used with views */
 		case AT_AlterColumnGenericOptions: /* only used with foreign tables */
 		case AT_GenericOptions:			   /* only used with foreign tables */
