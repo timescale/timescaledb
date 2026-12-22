@@ -6100,15 +6100,21 @@ process_altertable_set_options(AlterTableCmd *cmd, Hypertable *ht)
 	{
 		Dimension *dim = ts_hyperspace_get_mutable_dimension(ht->space, DIMENSION_TYPE_OPEN, 0);
 		Ensure(dim, "hypertable without open dimension");
-		Oid time_type = get_atttype(dim->main_table_relid, dim->column_attno);
+		Oid time_type = ts_dimension_get_partition_type(dim);
 		Oid interval_type = InvalidOid;
 		Datum interval =
 			ts_create_table_parse_interval_value(parse_results[AlterTableFlagChunkTimeInterval],
 												 time_type,
 												 &interval_type);
 
-		int64 chunk_interval = ts_interval_value_to_internal(interval, interval_type);
-		ts_dimension_set_chunk_interval(dim, chunk_interval);
+		/* Validate the interval the same way as set_chunk_time_interval() */
+		ts_dimension_update(ht,
+							&dim->fd.column_name,
+							DIMENSION_TYPE_OPEN,
+							&interval,
+							&interval_type,
+							NULL,
+							NULL);
 	}
 
 	if (!parse_results[AlterTableFlagColumnstore].is_default ||
