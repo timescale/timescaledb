@@ -1046,3 +1046,90 @@ SELECT name, device FROM limit_one_varchar ORDER BY name DESC LIMIT 1;
  name2999 |      2
 
 DROP TABLE limit_one_varchar;
+-- a Sort above a plain Append reads every chunk scan to the end, with two matching batches in each chunk
+CREATE TABLE limit_one_append(time timestamptz NOT NULL, device int NOT NULL)
+ WITH (tsdb.hypertable,tsdb.orderby='time',tsdb.segmentby='device',tsdb.chunk_interval='1 day');
+NOTICE:  using column "time" as partitioning column
+INSERT INTO limit_one_append SELECT '2000-01-01 UTC'::timestamptz + i * interval '1 minute', d
+FROM generate_series(0, 8 * 1440 - 1) i, generate_series(1, 2) d;
+SELECT count(compress_chunk(ch)) FROM show_chunks('limit_one_append') ch;
+ count 
+-------
+     8
+
+ANALYZE limit_one_append;
+-- comparisons are expensive, so sorting the few batches once is cheaper than a Merge Append
+SET cpu_operator_cost = 1;
+SET enable_indexscan = off;
+SET enable_indexonlyscan = off;
+SET enable_bitmapscan = off;
+EXPLAIN (costs off) SELECT device FROM limit_one_append WHERE device <> 1 ORDER BY device LIMIT 1;
+--- QUERY PLAN ---
+ Limit
+   ->  Sort
+         Sort Key: limit_one_append.device
+         ->  Append
+               ->  Custom Scan (ColumnarScan) on _hyper_13_17_chunk
+                     ->  Sort
+                           Sort Key: _hyper_13_17_chunk_compressed.device
+                           ->  Seq Scan on _hyper_13_17_chunk_compressed
+                                 Filter: (device <> 1)
+               ->  Custom Scan (ColumnarScan) on _hyper_13_18_chunk
+                     ->  Sort
+                           Sort Key: _hyper_13_18_chunk_compressed.device
+                           ->  Seq Scan on _hyper_13_18_chunk_compressed
+                                 Filter: (device <> 1)
+               ->  Custom Scan (ColumnarScan) on _hyper_13_19_chunk
+                     ->  Sort
+                           Sort Key: _hyper_13_19_chunk_compressed.device
+                           ->  Seq Scan on _hyper_13_19_chunk_compressed
+                                 Filter: (device <> 1)
+               ->  Custom Scan (ColumnarScan) on _hyper_13_20_chunk
+                     ->  Sort
+                           Sort Key: _hyper_13_20_chunk_compressed.device
+                           ->  Seq Scan on _hyper_13_20_chunk_compressed
+                                 Filter: (device <> 1)
+               ->  Custom Scan (ColumnarScan) on _hyper_13_21_chunk
+                     ->  Sort
+                           Sort Key: _hyper_13_21_chunk_compressed.device
+                           ->  Seq Scan on _hyper_13_21_chunk_compressed
+                                 Filter: (device <> 1)
+               ->  Custom Scan (ColumnarScan) on _hyper_13_22_chunk
+                     ->  Sort
+                           Sort Key: _hyper_13_22_chunk_compressed.device
+                           ->  Seq Scan on _hyper_13_22_chunk_compressed
+                                 Filter: (device <> 1)
+               ->  Custom Scan (ColumnarScan) on _hyper_13_23_chunk
+                     ->  Sort
+                           Sort Key: _hyper_13_23_chunk_compressed.device
+                           ->  Seq Scan on _hyper_13_23_chunk_compressed
+                                 Filter: (device <> 1)
+               ->  Custom Scan (ColumnarScan) on _hyper_13_24_chunk
+                     ->  Sort
+                           Sort Key: _hyper_13_24_chunk_compressed.device
+                           ->  Seq Scan on _hyper_13_24_chunk_compressed
+                                 Filter: (device <> 1)
+
+SELECT device FROM limit_one_append WHERE device <> 1 ORDER BY device LIMIT 1;
+ device 
+--------
+      2
+
+SELECT device FROM limit_one_append WHERE device <> 1 ORDER BY device DESC LIMIT 1;
+ device 
+--------
+      2
+
+-- each rescan returns the first row again
+SELECT x, (SELECT device FROM limit_one_append WHERE device <> x ORDER BY device LIMIT 1) FROM generate_series(1, 3) x;
+ x | device 
+---+--------
+ 1 |      2
+ 2 |      1
+ 3 |      1
+
+RESET enable_indexscan;
+RESET enable_indexonlyscan;
+RESET enable_bitmapscan;
+RESET cpu_operator_cost;
+DROP TABLE limit_one_append;
