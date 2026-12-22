@@ -517,6 +517,16 @@ columnar_scan_exec_impl(ColumnarScanState *chunk_state, const BatchQueueFunction
 				 errmsg("locking compressed tuples is not supported")));
 	}
 
+	/*
+	 * The first row is enough for a metadata only scan. The parent node can
+	 * still ask for more, e.g. an Append below a Sort, but the sort below us
+	 * is bounded to one tuple and must not be asked for another one.
+	 */
+	if (dcontext->metadata_only)
+	{
+		chunk_state->done_fetching_batches = true;
+	}
+
 	if (chunk_state->csstate.ss.ps.ps_ProjInfo)
 	{
 		ExprContext *econtext = chunk_state->csstate.ss.ps.ps_ExprContext;
