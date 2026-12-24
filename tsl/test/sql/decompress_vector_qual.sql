@@ -882,3 +882,50 @@ reset timescaledb.debug_enable_columnarscan;
 reset timescaledb.debug_require_vector_qual;
 reset timescaledb.enable_bool_compression;
 
+-- Test the same column repeated in an arm of UNION ALL. The scan of the compressed
+-- chunk has to output it several times, and filters above the UNION ALL refer to
+-- the repeated column.
+create table dup_column(ts int not null, device int, value float8, note text);
+select count(*) from create_hypertable('dup_column', 'ts');
+alter table dup_column set (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'ts');
+insert into dup_column values (1, 1, 10, 'a'), (2, 2, null, 'b'), (3, 1, 30, null);
+select count(compress_chunk(x, true)) from show_chunks('dup_column') x;
+create table dup_column_plain(ts int not null, value float8, note text);
+insert into dup_column_plain values (4, 40, 'd');
+
+-- compressed columns
+select ts, value x, value y from dup_column
+union all select ts, value, value from dup_column_plain order by 1;
+select ts x, ts y, note z, note w from dup_column
+union all select ts, ts, note, note from dup_column_plain order by 1;
+-- segmentby column
+select ts, device x, device y from dup_column
+union all select ts, 0, 0 from dup_column_plain order by 1;
+
+-- filters on the repeated column, vectorized and not
+set timescaledb.debug_require_vector_qual to 'require';
+select * from (
+    select ts, value x, value y from dup_column
+    union all select ts, value, value from dup_column_plain) t
+where x > 10 order by 1;
+set timescaledb.debug_require_vector_qual to 'forbid';
+select * from (
+    select ts, value x, value y from dup_column
+    union all select ts, value, value from dup_column_plain) t
+where x::text > '10' order by 1;
+reset timescaledb.debug_require_vector_qual;
+
+-- aggregation
+select count(*), count(x), count(y), sum(x), sum(y) from (
+    select value x, value y from dup_column
+    union all select value, value from dup_column_plain) t;
+
+-- batch sorted merge on the repeated column
+set timescaledb.debug_require_batch_sorted_merge to 'force';
+select ts x, ts y, device from dup_column
+union all select ts, ts, 0 from dup_column_plain order by 1;
+reset timescaledb.debug_require_batch_sorted_merge;
+
+drop table dup_column;
+drop table dup_column_plain;
