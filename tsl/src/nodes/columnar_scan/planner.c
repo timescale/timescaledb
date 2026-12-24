@@ -212,6 +212,17 @@ follow_uncompressed_output_tlist(const DecompressionMapContext *context)
 			return NIL;
 		}
 
+		if (bms_is_member(uncompressed_chunk_attno - FirstLowInvalidHeapAttributeNumber,
+						  uncompressed_attrs_found))
+		{
+			/*
+			 * The pathtarget has the same column several times, e.g. in an arm
+			 * of UNION ALL. We decompress each column only once, so we need a
+			 * projection to produce the copies.
+			 */
+			return NIL;
+		}
+
 		char *attname = get_attname(info->chunk_rte->relid,
 									uncompressed_chunk_attno,
 									/* missing_ok = */ false);
