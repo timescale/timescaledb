@@ -495,14 +495,14 @@ FROM generate_series('2000-01-01 0:00:00+0'::timestamptz, '2000-01-05 23:55:00+0
 CREATE table target_pg as SELECT * FROM target;
 CREATE table source_pg as SELECT * FROM source;
 
--- Merge UDPATE matched rows for normal PG tables
+-- Merge UPDATE matched rows for normal PG tables
 MERGE INTO target_pg t
 USING source_pg s
 ON t.time = s.time AND t.device_id = s.device_id
 WHEN MATCHED THEN
 UPDATE SET filler_2 = s.filler_1 + 100;
 
--- Merge UDPATE matched rows for space partitioned hypertables
+-- Merge UPDATE matched rows for space partitioned hypertables
 MERGE INTO target t
 USING source s
 ON t.time = s.time AND t.device_id = s.device_id
@@ -593,7 +593,7 @@ DROP TABLE target CASCADE;
 DROP TABLE source_pg CASCADE;
 DROP TABLE source CASCADE;
 
--- TEST with parition column place after similar data type column
+-- TEST with partition column place after similar data type column
 CREATE TABLE target (
      filler_1 int,
      filler_2 int,

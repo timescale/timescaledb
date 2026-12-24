@@ -243,7 +243,7 @@ select * from vectorqual where ts > '2021-01-01 00:00:00' and metric3 > 40 order
  Sun Jan 01 00:00:00 2023 |      42 |      4 |      43 |      44 | 
  Wed Jan 01 00:00:00 2025 |      52 |      5 |      53 |      54 | tag5
 
--- ORed constrainst on multiple columns.
+-- ORed constraints on multiple columns.
 set timescaledb.debug_require_vector_qual to 'require';
 -- set timescaledb.debug_require_vector_qual to 'forbid';
 -- set timescaledb.enable_bulk_decompression to off;

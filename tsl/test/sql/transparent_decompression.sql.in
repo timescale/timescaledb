@@ -273,7 +273,7 @@ CREATE INDEX motion_table_t2_vessel_id_idx on motion_table(vessel_id);
 
 SELECT create_hypertable( 'motion_table', 'dataloggertime', chunk_time_interval=> '7 days'::interval);
 
---- do not modify the data. We need atleast this volume to reproduce issues with pages/tuple counts etc. ---
+--- do not modify the data. We need at least this volume to reproduce issues with pages/tuple counts etc. ---
 INSERT into motion_table(datalogger_id, vessel_id, bus_id, src_id,
    dataloggertime, interval_s)
 SELECT 1, random(), random() , random() ,

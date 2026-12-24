@@ -445,7 +445,7 @@ group by  time_bucket('1week', timec)
 having min(location) >= 'NYC' and avg(temperature) > 20 and avg(lowp) > 10
 order by time_bucket('1week', timec), min(location);
 
---check view defintion in information views
+--check view definition in information views
 select view_name, view_definition from timescaledb_information.continuous_aggregates
 where view_name::text like 'mat_m1';
 
@@ -932,7 +932,7 @@ CALL refresh_continuous_aggregate('mat_types',NULL,NULL);
 SELECT * FROM mat_types;
 
 -------------------------------------------------------------------------------------
--- Test issue #2616 where cagg view contains an experssion with several aggregates in
+-- Test issue #2616 where cagg view contains an expression with several aggregates in
 
 CREATE TABLE water_consumption
 (

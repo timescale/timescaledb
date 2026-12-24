@@ -554,7 +554,7 @@ SELECT location,
 FROM conditions
 GROUP BY location, bucket
 WITH NO DATA;
--- Refresh Continous Aggregate by Job
+-- Refresh Continuous Aggregate by Job
 SELECT add_job('custom_proc5', '1h', config := '{"type":"procedure"}'::jsonb, initial_start := now()) AS job_id_5 \gset
 SELECT pg_reload_conf();
  pg_reload_conf 

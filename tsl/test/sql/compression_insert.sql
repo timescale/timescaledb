@@ -696,7 +696,7 @@ reset timescaledb.max_open_chunks_per_insert;
 
 DROP TABLE test_copy;
 
--- Text limitting decompressed tuple during an insert
+-- Text limiting decompressed tuple during an insert
 CREATE TABLE test_limit (
     timestamp int not null,
     id bigint

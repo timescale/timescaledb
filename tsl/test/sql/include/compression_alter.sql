@@ -166,7 +166,7 @@ INSERT INTO test_drop SELECT NULL,NULL,'2000-01-01',1,'o1','o2';
 SELECT count(compress_chunk(chunk,true)) FROM show_chunks('test_drop') chunk;
 
 ALTER TABLE test_drop DROP COLUMN f2;
--- test non-existant column
+-- test non-existent column
 \set ON_ERROR_STOP 0
 ALTER TABLE test_drop DROP COLUMN f10;
 \set ON_ERROR_STOP 1

@@ -499,7 +499,7 @@ SELECT
 \set DECOMPRESS_FORWARD_CMD _timescaledb_internal.decompress_forward(c::_timescaledb_internal.compressed_data, NULL::boolean)
 \set DECOMPRESS_REVERSE_CMD _timescaledb_internal.decompress_reverse(c::_timescaledb_internal.compressed_data, NULL::boolean)
 
--- bool test, flipping values betweem true and false, no nulls
+-- bool test, flipping values between true and false, no nulls
 CREATE TABLE base_bools AS SELECT row_number() OVER() as rn, (item%2=0)::boolean as item FROM (SELECT generate_series(1, 1000) item) sub;
 \ir include/compression_test.sql
 DROP TABLE base_bools;

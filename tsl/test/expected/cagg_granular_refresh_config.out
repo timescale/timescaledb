@@ -237,9 +237,9 @@ DROP TABLE conditions;
 -- TEST 5: A DML transaction touching multiple tenant_ids can end up producing
 -- an invalidation that spans across the granular refresh window, while
 -- the trackings of a subset of the tenant_ids can fall completely outside
--- and the rest inside the window. As such, the invalidation should be splitted
+-- and the rest inside the window. As such, the invalidation should be split
 -- into 2: one invalidation outside the window with seqnum = 0,
--- and one insidde with the current seqnum.
+-- and one inside with the current seqnum.
 -- When refresh happens later, the data outside the window is refresh fully,
 -- while those inside gets a granular refresh. There should be no missing
 -- or stale data in the cagg after the refresh.
@@ -344,7 +344,7 @@ SELECT tenant, bucket, avg FROM metrics_hourly ORDER BY tenant, bucket;
 -- In the test below, 'z' writes on both sides of the late arriving window in
 -- one transaction, so it overlaps the window and is tracked as a single
 -- tracking of [09:00,16:00].
--- Its invalidation is splitted into 2: one outside the window with segnum null,
+-- Its invalidation is split into 2: one outside the window with segnum null,
 -- one inside with nonzero seqnum. As such, the data outside the window will
 -- be refresh with a full refresh, while the one inside the window has granular
 -- refresh.
@@ -367,7 +367,7 @@ ORDER BY lowest_modified_value;
 
 CALL refresh_continuous_aggregate('metrics_hourly', '2020-01-01', '2025-01-10 12:00:00+00');
 NOTICE:  continuous aggregate refresh: processed 1 batch(es) of 1 in window [ Wed Jan 01 00:00:00 2020 UTC, Fri Jan 10 12:00:00 2025 UTC ], materialized 3 row(s), deleted 1 row(s), partly granular
--- The tracking row spans the window's left boundary, not splitted like the invalidation
+-- The tracking row spans the window's left boundary, not split like the invalidation
 SELECT tenant_id, seqnum,
        _timescaledb_functions.to_timestamp(min_timestamp) AS min_ts,
        _timescaledb_functions.to_timestamp(max_timestamp) AS max_ts
@@ -553,7 +553,7 @@ ORDER BY 1;
 -- One transaction reaching past both edges at once: rows before the window
 -- start, inside it, and at or after the window end. They share a chunk, so the
 -- whole thing is one invalidation spanning the window. The invalidation is
--- splitted at both boundary, and three log rows come out.
+-- split at both boundary, and three log rows come out.
 -- With W = 2025-01-07 12:30 and WE = 2025-01-10 11:30:
 --
 --   'before' 01-07 11:00   W    'inside' 01-08 12:00    WE   'after' 01-10 11:45

@@ -307,7 +307,7 @@ BEGIN; :ANALYZE UPDATE lazy_decompress SET value = 3.14 WHERE value BETWEEN 3100
                      Filter: ((value >= '3100'::double precision) AND (value <= '3200'::double precision))
                      Rows Removed by Filter: 899
 
--- check GUC is working, should be 6 batches and 6000 tuples decompresed
+-- check GUC is working, should be 6 batches and 6000 tuples decompressed
 SET timescaledb.enable_dml_decompression_tuple_filtering TO off;
 BEGIN; :ANALYZE UPDATE lazy_decompress SET value = 3.14 WHERE value = 0 AND device='d1'; ROLLBACK;
 --- QUERY PLAN ---
@@ -400,7 +400,7 @@ BEGIN; :ANALYZE DELETE FROM lazy_decompress WHERE value BETWEEN 3100 AND 3200; R
                Filter: ((value >= '3100'::double precision) AND (value <= '3200'::double precision))
                Rows Removed by Filter: 899
 
--- check GUC is working, should be 6 batches and 6000 tuples decompresed
+-- check GUC is working, should be 6 batches and 6000 tuples decompressed
 SET timescaledb.enable_dml_decompression_tuple_filtering TO off;
 BEGIN; :ANALYZE DELETE FROM lazy_decompress WHERE value = 0 AND device='d1'; ROLLBACK;
 --- QUERY PLAN ---

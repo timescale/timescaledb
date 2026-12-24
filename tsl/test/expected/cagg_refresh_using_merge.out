@@ -860,7 +860,7 @@ LOG:  statement: SELECT * FROM conditions_daily ORDER BY 1, 2, 3 NULLS LAST, 4 N
 -- Changing past data that is not part of the cagg
 UPDATE conditions SET humidity = humidity + 100 WHERE time = '2018-01-02 09:20:00-08' AND location = 'SFO';
 LOG:  statement: UPDATE conditions SET humidity = humidity + 100 WHERE time = '2018-01-02 09:20:00-08' AND location = 'SFO';
--- Shoudn't affect the materialization hypertable (merged=0 and deleted=0)
+-- Shouldn't affect the materialization hypertable (merged=0 and deleted=0)
 CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
 LOG:  statement: CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL);
 LOG:  merged 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"

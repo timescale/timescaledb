@@ -10,7 +10,7 @@ CREATE TABLE PUBLIC."Hypertable_1" (
 CREATE INDEX ON PUBLIC."Hypertable_1" (time, "Device_id");
 
 -- Default integer interval is supported as part of
--- hypertable generalization, verify additional secnarios
+-- hypertable generalization, verify additional scenarios
 
 \set ON_ERROR_STOP 0
 SELECT * FROM create_hypertable(NULL, NULL);

@@ -9,7 +9,7 @@ SELECT current_setting('timescaledb.enable_multikey_skipscan') AS enable_multike
 :PREFIX SELECT DISTINCT ON(status, region, dev, dev_name) * FROM :TABLE ORDER BY status, region, dev, dev_name;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region DESC, dev DESC;
 
--- index with reverse column orders (applied to non-columnstore ony)
+-- index with reverse column orders (applied to non-columnstore only)
 :PREFIX SELECT DISTINCT ON (status, region, dev) * FROM :TABLE ORDER BY status, region DESC, dev;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region, dev DESC;
 

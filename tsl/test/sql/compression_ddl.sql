@@ -954,7 +954,7 @@ SELECT * FROM test_partials ORDER BY time;
 -- Chunks must be different size for plan stability
 select count(*) from test_partials group by tableoid order by count(*) desc;
 
--- add test for space partioning with partial chunks
+-- add test for space partitioning with partial chunks
 CREATE TABLE space_part (time timestamptz, a int, b int, c int);
 SELECT create_hypertable('space_part', 'time', chunk_time_interval => INTERVAL '1 day');
 

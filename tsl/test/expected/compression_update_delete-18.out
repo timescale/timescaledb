@@ -163,7 +163,7 @@ WHERE hypertable_name = 'sample_table' ORDER BY chunk_name;
             1 | _timescaledb_internal._hyper_1_1_chunk
             9 | _timescaledb_internal._hyper_1_2_chunk
 
--- recompress the paritial chunks
+-- recompress the partial chunks
 SELECT compress_chunk('_timescaledb_internal._hyper_1_1_chunk');
 NOTICE:  chunk "_hyper_1_1_chunk" is already converted to columnstore
              compress_chunk             
@@ -201,7 +201,7 @@ WHERE hypertable_name = 'sample_table' ORDER BY chunk_name;
             9 | _timescaledb_internal._hyper_1_1_chunk
             9 | _timescaledb_internal._hyper_1_2_chunk
 
--- recompress the paritial chunks
+-- recompress the partial chunks
 SELECT compress_chunk('_timescaledb_internal._hyper_1_1_chunk');
              compress_chunk             
 ----------------------------------------
@@ -228,7 +228,7 @@ SELECT COUNT(*) FROM sample_table WHERE name = 'updated row based on < OR > comp
 -------
      0
 
--- get total count of rows which satifies the condition
+-- get total count of rows which satisfies the condition
 SELECT COUNT(*) as "total_affected_rows" FROM sample_table WHERE
   time > '2022-01-20 19:10:00.101514+05:30' and
   time < '2022-01-20 21:10:43.855297+05:30' \gset
@@ -2099,7 +2099,7 @@ ERROR:  UPDATE/DELETE is disabled on compressed chunks
 DELETE FROM sample_table WHERE c4 = 5;
 ERROR:  UPDATE/DELETE is disabled on compressed chunks
 \set ON_ERROR_STOP 1
--- make sure reseting the GUC we will be able to UPDATE/DELETE compressed chunks
+-- make sure resetting the GUC we will be able to UPDATE/DELETE compressed chunks
 RESET timescaledb.enable_dml_decompression;
 SHOW timescaledb.enable_dml_decompression;
  timescaledb.enable_dml_decompression 
@@ -2258,7 +2258,7 @@ UPDATE tab1 SET v0 = v1 + v2 WHERE filler_1 < 5 AND filler_2 = 4;
 INFO:  Index "filler_1_filler_2" is used for scan. 
 INFO:  Number of compressed rows fetched from index: 4. Number of compressed rows filtered by heap filters: 0.
 ROLLBACK;
--- idealy filler_1 index should be selected,
+-- ideally filler_1 index should be selected,
 -- instead first matching index is selected
 BEGIN;
 SELECT COUNT(*) FROM tab1 WHERE filler_1 < 5;
@@ -2489,7 +2489,7 @@ RESET timescaledb.debug_compression_path_info;
 DROP TABLE t6367;
 \c :TEST_DBNAME :ROLE_SUPERUSER
 DROP DATABASE test6367 WITH (FORCE);
--- Text limitting decompressed tuple during an UPDATE or DELETE
+-- Text limiting decompressed tuple during an UPDATE or DELETE
 CREATE TABLE test_limit (
     timestamp int not null,
     id bigint

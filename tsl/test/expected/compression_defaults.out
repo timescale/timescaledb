@@ -5,7 +5,7 @@
 CREATE VIEW chunk_settings AS
 SELECT hypertable, count(*) as chunks, segmentby, orderby, index
 FROM timescaledb_information.chunk_compression_settings cs group by hypertable,segmentby,orderby, index ORDER BY 1,2,3,4,5;
--- statitics on
+-- statistics on
 CREATE TABLE "public"."metrics" (
     "time" timestamp with time zone NOT NULL,
     "device_id" "text",
@@ -545,7 +545,7 @@ ALTER TABLE schema2.page_events2 SET (
  timescaledb.compress,
  timescaledb.compress_orderby = 'time desc'
 );
--- test default segmentby diabled when orderby is specified
+-- test default segmentby disabled when orderby is specified
 CREATE TABLE test_table (
     ts   INT     NOT NULL,
     uuid BIGINT  NOT NULL,
@@ -601,7 +601,7 @@ NOTICE:  using column "ts" as partitioning column
 INSERT INTO test_exclude_datetype
 SELECT t, t::date, t::time, 'device_' || (i % 10), (i % 5), random() * 100
 FROM generate_series('2025-01-01'::timestamptz, '2025-03-01'::timestamptz, '1 minute'::interval) WITH ORDINALITY AS g(t, i);
--- test deafults, should not select date and time columns
+-- test defaults, should not select date and time columns
 SELECT _timescaledb_functions.get_segmentby_defaults('public.test_exclude_datetype');
  get_segmentby_defaults 
 ------------------------

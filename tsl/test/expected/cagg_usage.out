@@ -64,7 +64,7 @@ SELECT * FROM device_summary WHERE metric_spread = 1800 ORDER BY bucket DESC, de
  Sun Dec 30 17:00:00 2018 PST | device_1  | 1546190100 |          1800
  Sun Dec 30 17:00:00 2018 PST | device_2  | 1546190100 |          1800
 
---You can view informaton about your continuous aggregates. The meaning of these fields will be explained further down.
+--You can view information about your continuous aggregates. The meaning of these fields will be explained further down.
 \x
 SELECT * FROM timescaledb_information.continuous_aggregates;
 -[ RECORD 1 ]---------------------+-----------------------------------------------------------------------------
@@ -169,7 +169,7 @@ WITH (timescaledb.continuous, timescaledb.materialized_only=true)
 AS
 SELECT
   time_bucket('1 hour', observation_time) as bucket,
-  min(observation_time AT TIME ZONE 'EST') as min_time, --note the explict timezone
+  min(observation_time AT TIME ZONE 'EST') as min_time, --note the explicit timezone
   device_id,
   avg(metric) as metric_avg,
   max(metric)-min(metric) as metric_spread

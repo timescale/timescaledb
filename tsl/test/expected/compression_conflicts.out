@@ -663,7 +663,7 @@ INSERT INTO compressed_ht VALUES ('2022-01-24 01:10:28.192199+05:30', '6', 0.876
   ON conflict(sensor_id, time)
 DO NOTHING;
 ERROR:  inserting into compressed chunk with unique constraints disabled
--- Even a regular insert will fail due to unique constrant checks for dml decompression
+-- Even a regular insert will fail due to unique constraint checks for dml decompression
 INSERT INTO compressed_ht VALUES ('2022-01-24 01:10:28.192199+05:30', '7', 0.876, 4.123, 'new insert row');
 ERROR:  inserting into compressed chunk with unique constraints disabled
 \set ON_ERROR_STOP 1

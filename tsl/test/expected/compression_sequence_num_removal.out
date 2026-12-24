@@ -159,7 +159,7 @@ SELECT device_id, time, val, _ts_meta_count, _ts_meta_min_1, _ts_meta_max_1 , 10
 FROM :CHUNK_FULL_NAME
 ORDER BY device_id, _ts_meta_min_1, _ts_meta_max_1;
 DELETE FROM :CHUNK_FULL_NAME WHERE _ts_meta_sequence_num IS NULL;
--- drop exising index
+-- drop existing index
 DROP INDEX :CHUNK_INDEX;
 -- create index based on sequence numbers
 CREATE INDEX ON :CHUNK_FULL_NAME (device_id, _ts_meta_sequence_num);
@@ -183,7 +183,7 @@ SELECT device_id, time, val, _ts_meta_count, _ts_meta_min_1, _ts_meta_max_1 , 10
 FROM :CHUNK_FULL_NAME
 ORDER BY device_id, _ts_meta_min_1, _ts_meta_max_1;
 DELETE FROM :CHUNK_FULL_NAME WHERE _ts_meta_sequence_num IS NULL;
--- drop exising index
+-- drop existing index
 DROP INDEX :CHUNK_INDEX;
 -- create index based on sequence numbers
 CREATE INDEX ON :CHUNK_FULL_NAME (device_id, _ts_meta_sequence_num);

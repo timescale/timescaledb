@@ -119,7 +119,7 @@ WHERE x.extname='timescaledb';
 \c :TEST_DBNAME :ROLE_SUPERUSER
 UPDATE _timescaledb_catalog.metadata SET value = '1.2.3' WHERE key = 'timescaledb_version';
 \set ON_ERROR_STOP 0
--- set verbosity to sqlstate to suppress version dependant error message
+-- set verbosity to sqlstate to suppress version dependent error message
 \set VERBOSITY sqlstate
 SELECT timescaledb_post_restore();
 ERROR:  P0001

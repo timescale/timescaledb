@@ -187,7 +187,7 @@ INSERT INTO uuids VALUES (109, generate_uuidv7());
 INSERT INTO uuids VALUES (110, generate_uuidv7());
 COMMIT;
 
--- There is a test flakyness that I want to debug with this:
+-- There is a test flakiness that I want to debug with this:
 SELECT
   i,
   uuid_version(u)

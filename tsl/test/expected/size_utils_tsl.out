@@ -50,7 +50,7 @@ SELECT * FROM approximate_row_count('hypersize_cagg');
 -----------------------
                      0
 
--- Test size functions on non-empty countinuous aggregate
+-- Test size functions on non-empty continuous aggregate
 CALL refresh_continuous_aggregate('hypersize_cagg', NULL, NULL);
 SELECT * FROM hypertable_size('hypersize_cagg');
  hypertable_size 

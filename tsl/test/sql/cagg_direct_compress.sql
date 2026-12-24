@@ -104,7 +104,7 @@ SELECT DISTINCT _timescaledb_functions.chunk_status_text(chunk) FROM show_chunks
 -- Refreshing again the base CAgg is a no-op since everything is up to date
 CALL refresh_continuous_aggregate('conditions_hourly', NULL, NULL, options => '{"buckets_per_batch": 10000}'::jsonb);
 
--- Refresh the hierarchical CAgg with invalidations procuded by the base CAgg
+-- Refresh the hierarchical CAgg with invalidations produced by the base CAgg
 CALL refresh_continuous_aggregate('conditions_daily', NULL, NULL, options => '{"buckets_per_batch": 10000}'::jsonb);
 SELECT DISTINCT _timescaledb_functions.chunk_status_text(chunk) FROM show_chunks('conditions_daily') chunk;
 

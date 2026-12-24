@@ -14,7 +14,7 @@ SELECT set_integer_now_func('continuous_agg_test', 'integer_now_test1');
 ----------------------
  
 
--- watermark tabels start out empty
+-- watermark tables start out empty
 SELECT * FROM _timescaledb_catalog.continuous_aggs_invalidation_threshold ORDER BY 1,2;
  hypertable_id | watermark 
 ---------------+-----------

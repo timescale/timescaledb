@@ -509,7 +509,7 @@ order by time_bucket('1week', timec), min(location);
  Sun Dec 23 16:00:00 2018 PST | NYC |     1470 | 15.5662356498831
  Sun Dec 30 16:00:00 2018 PST | NYC |      210 | 21.2132034355964
 
---check view defintion in information views
+--check view definition in information views
 select view_name, view_definition from timescaledb_information.continuous_aggregates
 where view_name::text like 'mat_m1';
  view_name |                                      view_definition                                      
@@ -1164,7 +1164,7 @@ SELECT * FROM mat_types;
  Fri Dec 31 16:00:00 1999 PST | yellow | {foo,bar,baz} | {1,2.5,3}
 
 -------------------------------------------------------------------------------------
--- Test issue #2616 where cagg view contains an experssion with several aggregates in
+-- Test issue #2616 where cagg view contains an expression with several aggregates in
 CREATE TABLE water_consumption
 (
     sensor_id   integer      NOT NULL,

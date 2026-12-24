@@ -275,7 +275,7 @@ CREATE INDEX ON :TABLE(time,dev);
 CREATE INDEX ON :TABLE(time,dev,val);
 \qecho basic DISTINCT queries on :TABLE
 basic DISTINCT queries on skip_scan
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 --- QUERY PLAN ---
  Aggregate (actual rows=1.00 loops=1)
@@ -1274,7 +1274,7 @@ CREATE INDEX ON :TABLE(time,dev);
 CREATE INDEX ON :TABLE(time,dev,val);
 \qecho basic DISTINCT queries on :TABLE
 basic DISTINCT queries on skip_scan_ht
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 --- QUERY PLAN ---
  Aggregate (actual rows=1.00 loops=1)
@@ -3305,7 +3305,7 @@ SELECT compress_chunk(ch) FROM show_chunks('skip_scan_htc') ch;
 
 \qecho basic DISTINCT queries on :TABLE
 basic DISTINCT queries on skip_scan_htc
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 --- QUERY PLAN ---
  Aggregate (actual rows=1.00 loops=1)
@@ -3832,7 +3832,7 @@ SELECT compress_chunk(ch) FROM show_chunks('skip_scan_htc') ch;
  _timescaledb_internal._hyper_2_7_chunk
  _timescaledb_internal._hyper_2_8_chunk
 
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev_name), max(DISTINCT dev_name), 'q1_2' FROM :TABLE;
 --- QUERY PLAN ---
  Aggregate (actual rows=1.00 loops=1)
@@ -5127,7 +5127,7 @@ SET max_parallel_workers_per_gather = 0;
 
 \qecho basic DISTINCT queries on :TABLE
 basic DISTINCT queries on skip_scan_htcl
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 --- QUERY PLAN ---
  Aggregate (actual rows=1.00 loops=1)

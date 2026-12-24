@@ -99,7 +99,7 @@ insert into edges select 200000 t, 111 s, 111 ss, 1 f1;
 select count(compress_chunk(x)) from show_chunks('edges') x;
 vacuum freeze analyze edges;
 
--- We can't vectorize some aggregate functions on platforms withouth int128
+-- We can't vectorize some aggregate functions on platforms without int128
 -- support. Just relax the test requirements for them. I don't want to disable
 -- this test in release builds, and don't want to have the guc in release builds,
 -- so we'll assume we have int128 in all release builds.

@@ -17,7 +17,7 @@ SET max_parallel_workers_per_gather = 0;
 :PREFIX SELECT count(DISTINCT dev), dev FROM :TABLE GROUP BY dev ORDER BY dev DESC NULLS FIRST;
 
 \qecho basic DISTINCT queries on :TABLE
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 -- Distinct agg over Const is OK
 :PREFIX SELECT count(DISTINCT dev), count(DISTINCT 2), 'q1_3', NULL FROM :TABLE;

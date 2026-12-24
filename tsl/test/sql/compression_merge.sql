@@ -145,7 +145,7 @@ DROP TABLE test4;
 CREATE TABLE test5 ("Time" timestamptz NOT NULL, i integer, value integer);
 SELECT table_name from create_hypertable('test5', 'Time', chunk_time_interval=> INTERVAL '1 hour');
 
--- This will generate 24 chunks. Note that we are forcing everyting into a single segment so we use table scan to when merging chunks.
+-- This will generate 24 chunks. Note that we are forcing everything into a single segment so we use table scan to when merging chunks.
 INSERT INTO test5 SELECT t, 1, gen_rand_minstd() FROM generate_series('2018-03-02 1:00'::TIMESTAMPTZ, '2018-03-03 0:59', '1 minute') t;
 
 -- Compression is set to merge those 24 chunks into 1 24 hour chunk

@@ -366,7 +366,7 @@ EXECUTE p1;
 --
 
 SET timescaledb.current_timestamp_mock TO '3002-01-01';
--- plan won't change cause the query didnt get replanned
+-- plan won't change cause the query didn't get replanned
 :PREFIX EXECUTE p1;
 --- QUERY PLAN ---
  Append
@@ -397,7 +397,7 @@ EXECUTE p1;
 --
 
 SET timescaledb.current_timestamp_mock TO '3002-01-01';
--- plan won't change cause the query didnt get replanned
+-- plan won't change cause the query didn't get replanned
 :PREFIX EXECUTE p1;
 --- QUERY PLAN ---
  Custom Scan (ChunkAppend) on prep_const_now

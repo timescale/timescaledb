@@ -360,7 +360,7 @@ CALL refresh_continuous_aggregate('cond_10', 1, 40);
 
 SELECT * FROM cagg_invals;
 
--- Refresh whithout cutting (in area where there are no
+-- Refresh without cutting (in area where there are no
 -- invalidations).  See another entry for [ 40 49] in the cagg
 -- logs. No merging during 2nd transaction of cagg refresh outside
 -- refresh window.
@@ -614,7 +614,7 @@ SELECT * FROM _timescaledb_catalog.continuous_aggs_invalidation_threshold
 WHERE hypertable_id = :thresh_hyper_id
 ORDER BY 1,2;
 
--- Test that threshold is initilized to min value when there's no data
+-- Test that threshold is initialized to min value when there's no data
 -- and we specify an infinite end. Note that the min value may differ
 -- depending on time type.
 CALL refresh_continuous_aggregate('thresh_2', 0, NULL);
@@ -1186,7 +1186,7 @@ WHERE hypertable_id = (
 -- Now refresh cagg_4hrs with NULL,NULL.
 -- cagg_4hrs computes its own threshold = 04:00, but stored threshold = 06:00 > 04:00,
 -- so the stored (misaligned) value is used but capped to the start of the current bucket of cagg_4hrs,
--- which is 2020-01-01 04:00 UTC. Disabling incremental refresh to preseve the isolate the test intention.
+-- which is 2020-01-01 04:00 UTC. Disabling incremental refresh to preserve the isolate the test intention.
 SET client_min_messages TO DEBUG1;
 CALL refresh_continuous_aggregate('cagg_4hrs', NULL, NULL, options => '{"buckets_per_batch": 0}'::jsonb);
 RESET client_min_messages;

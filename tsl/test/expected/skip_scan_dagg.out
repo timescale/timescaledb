@@ -176,7 +176,7 @@ CREATE INDEX ON :TABLE(dev, time);
 CREATE INDEX ON :TABLE(time,dev);
 CREATE INDEX ON :TABLE(time,dev,val);
 \qecho basic DISTINCT queries on :TABLE
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 :PREFIX SELECT count(DISTINCT dev_name), max(DISTINCT dev_name), 'q1_2' FROM :TABLE;
 -- Distinct agg over Const is OK
@@ -369,7 +369,7 @@ CREATE INDEX ON :TABLE(dev, time);
 CREATE INDEX ON :TABLE(time,dev);
 CREATE INDEX ON :TABLE(time,dev,val);
 \qecho basic DISTINCT queries on :TABLE
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 :PREFIX SELECT count(DISTINCT dev_name), max(DISTINCT dev_name), 'q1_2' FROM :TABLE;
 -- Distinct agg over Const is OK
@@ -576,7 +576,7 @@ CREATE INDEX ON :TABLE(dev, time);
 CREATE INDEX ON :TABLE(time,dev);
 CREATE INDEX ON :TABLE(time,dev,val);
 \qecho basic DISTINCT queries on :TABLE
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 :PREFIX SELECT count(DISTINCT dev_name), max(DISTINCT dev_name), 'q1_2' FROM :TABLE;
 -- Distinct agg over Const is OK
@@ -769,7 +769,7 @@ CREATE INDEX ON :TABLE(dev, time);
 CREATE INDEX ON :TABLE(time,dev);
 CREATE INDEX ON :TABLE(time,dev,val);
 \qecho basic DISTINCT queries on :TABLE
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 :PREFIX SELECT count(DISTINCT dev_name), max(DISTINCT dev_name), 'q1_2' FROM :TABLE;
 -- Distinct agg over Const is OK
@@ -973,7 +973,7 @@ ALTER TABLE skip_scan_htc SET (timescaledb.compress, timescaledb.compress_orderb
 psql:include/skip_scan_dagg_comp_query.sql:54: NOTICE:  updated compression settings will only apply to future compressions
 SELECT compress_chunk(ch) FROM show_chunks('skip_scan_htc') ch;
 \qecho basic DISTINCT queries on :TABLE
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 -- Distinct agg over Const is OK
 :PREFIX SELECT count(DISTINCT dev), count(DISTINCT 2), 'q1_3', NULL FROM :TABLE;
@@ -1019,7 +1019,7 @@ SELECT decompress_chunk(ch) FROM show_chunks('skip_scan_htc') ch;
 ALTER TABLE skip_scan_htc SET (timescaledb.compress, timescaledb.compress_orderby='time desc', timescaledb.compress_segmentby='dev_name');
 psql:include/skip_scan_dagg_comp_query.sql:110: NOTICE:  updated compression settings will only apply to future compressions
 SELECT compress_chunk(ch) FROM show_chunks('skip_scan_htc') ch;
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev_name), max(DISTINCT dev_name), 'q1_2' FROM :TABLE;
 \qecho stable expression in targetlist on :TABLE
 :PREFIX SELECT count(DISTINCT dev_name), 'q1_6', length(md5(now()::text)) FROM :TABLE;
@@ -1183,7 +1183,7 @@ ALTER TABLE skip_scan_htc SET (timescaledb.compress, timescaledb.compress_orderb
 psql:include/skip_scan_dagg_comp_query.sql:54: NOTICE:  updated compression settings will only apply to future compressions
 SELECT compress_chunk(ch) FROM show_chunks('skip_scan_htc') ch;
 \qecho basic DISTINCT queries on :TABLE
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 -- Distinct agg over Const is OK
 :PREFIX SELECT count(DISTINCT dev), count(DISTINCT 2), 'q1_3', NULL FROM :TABLE;
@@ -1229,7 +1229,7 @@ SELECT decompress_chunk(ch) FROM show_chunks('skip_scan_htc') ch;
 ALTER TABLE skip_scan_htc SET (timescaledb.compress, timescaledb.compress_orderby='time desc', timescaledb.compress_segmentby='dev_name');
 psql:include/skip_scan_dagg_comp_query.sql:110: NOTICE:  updated compression settings will only apply to future compressions
 SELECT compress_chunk(ch) FROM show_chunks('skip_scan_htc') ch;
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev_name), max(DISTINCT dev_name), 'q1_2' FROM :TABLE;
 \qecho stable expression in targetlist on :TABLE
 :PREFIX SELECT count(DISTINCT dev_name), 'q1_6', length(md5(now()::text)) FROM :TABLE;
@@ -1375,7 +1375,7 @@ SET max_parallel_workers_per_gather = 0;
 :PREFIX SELECT count(DISTINCT dev), dev FROM :TABLE GROUP BY dev ORDER BY dev DESC;
 :PREFIX SELECT count(DISTINCT dev), dev FROM :TABLE GROUP BY dev ORDER BY dev DESC NULLS FIRST;
 \qecho basic DISTINCT queries on :TABLE
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 -- Distinct agg over Const is OK
 :PREFIX SELECT count(DISTINCT dev), count(DISTINCT 2), 'q1_3', NULL FROM :TABLE;
@@ -1489,7 +1489,7 @@ SET max_parallel_workers_per_gather = 0;
 :PREFIX SELECT count(DISTINCT dev), dev FROM :TABLE GROUP BY dev ORDER BY dev DESC;
 :PREFIX SELECT count(DISTINCT dev), dev FROM :TABLE GROUP BY dev ORDER BY dev DESC NULLS FIRST;
 \qecho basic DISTINCT queries on :TABLE
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 -- Distinct agg over Const is OK
 :PREFIX SELECT count(DISTINCT dev), count(DISTINCT 2), 'q1_3', NULL FROM :TABLE;

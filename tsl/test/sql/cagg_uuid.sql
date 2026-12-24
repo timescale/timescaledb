@@ -55,7 +55,7 @@ SELECT time_bucket('1 day', ts) AS day, round(avg(temp)::numeric, 3) AS temp
 FROM ts_events WHERE device < 6
 GROUP BY 1 ORDER BY 1;
 
--- The uuid and timestmap caggs should look the same
+-- The uuid and timestamp caggs should look the same
 SELECT * FROM daily_uuid_events ORDER BY day;
 SELECT * FROM daily_ts_events ORDER BY day;
 

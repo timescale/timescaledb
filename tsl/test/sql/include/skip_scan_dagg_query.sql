@@ -59,7 +59,7 @@ CREATE INDEX ON :TABLE(time,dev);
 CREATE INDEX ON :TABLE(time,dev,val);
 
 \qecho basic DISTINCT queries on :TABLE
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 :PREFIX SELECT count(DISTINCT dev_name), max(DISTINCT dev_name), 'q1_2' FROM :TABLE;
 -- Distinct agg over Const is OK

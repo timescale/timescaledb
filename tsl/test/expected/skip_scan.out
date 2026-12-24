@@ -1997,7 +1997,7 @@ SELECT current_setting('timescaledb.enable_multikey_skipscan') AS enable_multike
 -- multicolumn index with uniform order
 :PREFIX SELECT DISTINCT ON(status, region, dev, dev_name) * FROM :TABLE ORDER BY status, region, dev, dev_name;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region DESC, dev DESC;
--- index with reverse column orders (applied to non-columnstore ony)
+-- index with reverse column orders (applied to non-columnstore only)
 :PREFIX SELECT DISTINCT ON (status, region, dev) * FROM :TABLE ORDER BY status, region DESC, dev;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region, dev DESC;
 set enable_seqscan=0;
@@ -2082,7 +2082,7 @@ SELECT current_setting('timescaledb.enable_multikey_skipscan') AS enable_multike
 -- multicolumn index with uniform order
 :PREFIX SELECT DISTINCT ON(status, region, dev, dev_name) * FROM :TABLE ORDER BY status, region, dev, dev_name;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region DESC, dev DESC;
--- index with reverse column orders (applied to non-columnstore ony)
+-- index with reverse column orders (applied to non-columnstore only)
 :PREFIX SELECT DISTINCT ON (status, region, dev) * FROM :TABLE ORDER BY status, region DESC, dev;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region, dev DESC;
 set enable_seqscan=0;
@@ -2179,7 +2179,7 @@ SELECT current_setting('timescaledb.enable_multikey_skipscan') AS enable_multike
 -- multicolumn index with uniform order
 :PREFIX SELECT DISTINCT ON(status, region, dev, dev_name) * FROM :TABLE ORDER BY status, region, dev, dev_name;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region DESC, dev DESC;
--- index with reverse column orders (applied to non-columnstore ony)
+-- index with reverse column orders (applied to non-columnstore only)
 :PREFIX SELECT DISTINCT ON (status, region, dev) * FROM :TABLE ORDER BY status, region DESC, dev;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region, dev DESC;
 set enable_seqscan=0;
@@ -2264,7 +2264,7 @@ SELECT current_setting('timescaledb.enable_multikey_skipscan') AS enable_multike
 -- multicolumn index with uniform order
 :PREFIX SELECT DISTINCT ON(status, region, dev, dev_name) * FROM :TABLE ORDER BY status, region, dev, dev_name;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region DESC, dev DESC;
--- index with reverse column orders (applied to non-columnstore ony)
+-- index with reverse column orders (applied to non-columnstore only)
 :PREFIX SELECT DISTINCT ON (status, region, dev) * FROM :TABLE ORDER BY status, region DESC, dev;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region, dev DESC;
 set enable_seqscan=0;
@@ -2361,7 +2361,7 @@ SELECT current_setting('timescaledb.enable_multikey_skipscan') AS enable_multike
 -- multicolumn index with uniform order
 :PREFIX SELECT DISTINCT ON(status, region, dev, dev_name) * FROM :TABLE ORDER BY status, region, dev, dev_name;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region DESC, dev DESC;
--- index with reverse column orders (applied to non-columnstore ony)
+-- index with reverse column orders (applied to non-columnstore only)
 :PREFIX SELECT DISTINCT ON (status, region, dev) * FROM :TABLE ORDER BY status, region DESC, dev;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region, dev DESC;
 set enable_seqscan=0;
@@ -2446,7 +2446,7 @@ SELECT current_setting('timescaledb.enable_multikey_skipscan') AS enable_multike
 -- multicolumn index with uniform order
 :PREFIX SELECT DISTINCT ON(status, region, dev, dev_name) * FROM :TABLE ORDER BY status, region, dev, dev_name;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region DESC, dev DESC;
--- index with reverse column orders (applied to non-columnstore ony)
+-- index with reverse column orders (applied to non-columnstore only)
 :PREFIX SELECT DISTINCT ON (status, region, dev) * FROM :TABLE ORDER BY status, region DESC, dev;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region, dev DESC;
 set enable_seqscan=0;
@@ -2547,7 +2547,7 @@ SELECT current_setting('timescaledb.enable_multikey_skipscan') AS enable_multike
 psql:include/skip_scan_multi_query.sql:9: INFO:  SkipScan used on mskip_scan_status_region_dev_dev_name_idx(status NOT NULL, region NOT NULL, dev NOT NULL, dev_name NOT NULL)
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region DESC, dev DESC;
 psql:include/skip_scan_multi_query.sql:10: INFO:  SkipScan used on mskip_scan_status_region_dev_dev_name_idx(region NOT NULL, dev NOT NULL)
--- index with reverse column orders (applied to non-columnstore ony)
+-- index with reverse column orders (applied to non-columnstore only)
 :PREFIX SELECT DISTINCT ON (status, region, dev) * FROM :TABLE ORDER BY status, region DESC, dev;
 psql:include/skip_scan_multi_query.sql:13: INFO:  SkipScan used on mskip_scan_status_region_dev_idx(status NOT NULL, region NOT NULL, dev NOT NULL)
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region, dev DESC;
@@ -2663,7 +2663,7 @@ psql:include/skip_scan_multi_query.sql:10: INFO:  SkipScan used on _hyper_4_13_c
 psql:include/skip_scan_multi_query.sql:10: INFO:  SkipScan used on _hyper_4_14_chunk_mskip_scan_ht_status_region_dev_dev_name_idx(region NOT NULL, dev NOT NULL)
 psql:include/skip_scan_multi_query.sql:10: INFO:  SkipScan used on _hyper_4_15_chunk_mskip_scan_ht_status_region_dev_dev_name_idx(region NOT NULL, dev NOT NULL)
 psql:include/skip_scan_multi_query.sql:10: INFO:  SkipScan used on _hyper_4_16_chunk_mskip_scan_ht_status_region_dev_dev_name_idx(region NOT NULL, dev NOT NULL)
--- index with reverse column orders (applied to non-columnstore ony)
+-- index with reverse column orders (applied to non-columnstore only)
 :PREFIX SELECT DISTINCT ON (status, region, dev) * FROM :TABLE ORDER BY status, region DESC, dev;
 psql:include/skip_scan_multi_query.sql:13: INFO:  SkipScan used on _hyper_4_13_chunk_mskip_scan_ht_status_region_dev_idx(status NOT NULL, region NOT NULL, dev NOT NULL)
 psql:include/skip_scan_multi_query.sql:13: INFO:  SkipScan used on _hyper_4_14_chunk_mskip_scan_ht_status_region_dev_idx(status NOT NULL, region NOT NULL, dev NOT NULL)
@@ -2845,7 +2845,7 @@ psql:include/skip_scan_multi_query.sql:10: INFO:  SkipScan used on _hyper_5_17_c
 psql:include/skip_scan_multi_query.sql:10: INFO:  SkipScan used on _hyper_5_18_chunk_compressed_status_region_dev_dev_name__ts_idx(region NOT NULL, dev NOT NULL)
 psql:include/skip_scan_multi_query.sql:10: INFO:  SkipScan used on _hyper_5_19_chunk_compressed_status_region_dev_dev_name__ts_idx(region NOT NULL, dev NOT NULL)
 psql:include/skip_scan_multi_query.sql:10: INFO:  SkipScan used on _hyper_5_20_chunk_compressed_status_region_dev_dev_name__ts_idx(region NOT NULL, dev NOT NULL)
--- index with reverse column orders (applied to non-columnstore ony)
+-- index with reverse column orders (applied to non-columnstore only)
 :PREFIX SELECT DISTINCT ON (status, region, dev) * FROM :TABLE ORDER BY status, region DESC, dev;
 :PREFIX SELECT DISTINCT ON(region, dev) * FROM :TABLE WHERE status = 1 ORDER BY region, dev DESC;
 set enable_seqscan=0;

@@ -2,7 +2,7 @@
 -- Please see the included NOTICE for copyright information and
 -- LICENSE-TIMESCALE for a copy of the license.
 --  These tests work for PG14 or greater
--- Remember to corordinate any changes to functionality with the Cloud
+-- Remember to coordinate any changes to functionality with the Cloud
 -- Storage team. Tests for the following API:
 -- * freeze_chunk
 -- * drop_chunk
@@ -1332,7 +1332,7 @@ SELECT _timescaledb_functions.hypertable_osm_range_update('test_multicon', '2020
 -----------------------------
  f
 
--- view udpated range
+-- view updated range
 SELECT ds.chunk_id, c.relid::text AS table_name, c.status, c.osm_chunk, ds.id AS dimension_slice_id, ds.range_start, ds.range_end
 FROM _timescaledb_catalog.chunk c, _timescaledb_catalog.dimension_slice ds
 WHERE c.hypertable_id = :htid AND ds.chunk_id = c.id;
@@ -1401,7 +1401,7 @@ SELECT _timescaledb_functions.hypertable_osm_range_update('test_chunkapp', '2020
 -----------------------------
  f
 
--- view udpated range
+-- view updated range
 SELECT ds.chunk_id, c.relid::text AS table_name, c.status, c.osm_chunk, ds.id AS dimension_slice_id, ds.range_start, ds.range_end
 FROM _timescaledb_catalog.chunk c, _timescaledb_catalog.dimension_slice ds
 WHERE c.hypertable_id = :htid AND ds.chunk_id = c.id ORDER BY ds.chunk_id;
@@ -1557,7 +1557,7 @@ SELECT _timescaledb_functions.hypertable_osm_range_update('osm_tstz', '2020-01-0
 -----------------------------
  f
 
--- udpate range of timestamp with bigint
+-- update range of timestamp with bigint
 SELECT _timescaledb_functions.hypertable_osm_range_update('osm_tstz', 9223372036854771806, 9223372036854775406);
 psql:include/chunk_utils_internal_orderedappend.sql:143: ERROR:  invalid time argument type "bigint"
 \set ON_ERROR_STOP 1

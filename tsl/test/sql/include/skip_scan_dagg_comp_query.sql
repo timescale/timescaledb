@@ -55,7 +55,7 @@ ALTER TABLE skip_scan_htc SET (timescaledb.compress, timescaledb.compress_orderb
 SELECT compress_chunk(ch) FROM show_chunks('skip_scan_htc') ch;
 
 \qecho basic DISTINCT queries on :TABLE
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev), sum(DISTINCT dev), 'q1_1' FROM :TABLE;
 -- Distinct agg over Const is OK
 :PREFIX SELECT count(DISTINCT dev), count(DISTINCT 2), 'q1_3', NULL FROM :TABLE;
@@ -110,7 +110,7 @@ SELECT decompress_chunk(ch) FROM show_chunks('skip_scan_htc') ch;
 ALTER TABLE skip_scan_htc SET (timescaledb.compress, timescaledb.compress_orderby='time desc', timescaledb.compress_segmentby='dev_name');
 SELECT compress_chunk(ch) FROM show_chunks('skip_scan_htc') ch;
 
--- Various distint aggs over same column is OK
+-- Various distinct aggs over same column is OK
 :PREFIX SELECT count(DISTINCT dev_name), max(DISTINCT dev_name), 'q1_2' FROM :TABLE;
 \qecho stable expression in targetlist on :TABLE
 :PREFIX SELECT count(DISTINCT dev_name), 'q1_6', length(md5(now()::text)) FROM :TABLE;

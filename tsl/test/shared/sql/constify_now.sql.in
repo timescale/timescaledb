@@ -118,7 +118,7 @@ PREPARE p1 AS SELECT FROM prep_const_now WHERE time > now();
 :PREFIX EXECUTE p1;
 EXECUTE p1;
 SET timescaledb.current_timestamp_mock TO '3002-01-01';
--- plan won't change cause the query didnt get replanned
+-- plan won't change cause the query didn't get replanned
 :PREFIX EXECUTE p1;
 EXECUTE p1;
 
@@ -131,7 +131,7 @@ set timescaledb.current_timestamp_mock TO '3001-01-01';
 :PREFIX EXECUTE p1;
 EXECUTE p1;
 SET timescaledb.current_timestamp_mock TO '3002-01-01';
--- plan won't change cause the query didnt get replanned
+-- plan won't change cause the query didn't get replanned
 :PREFIX EXECUTE p1;
 EXECUTE p1;
 set timescaledb.enable_chunk_append = off;

@@ -428,7 +428,7 @@ CALL refresh_continuous_aggregate('date_agg', NULL, NULL);
 CALL refresh_continuous_aggregate('timestamp_agg', NULL, NULL);
 CALL refresh_continuous_aggregate('timestamptz_agg', NULL, NULL);
 
--- Watermarks after refresh hould be at the end of the valid range for
+-- Watermarks after refresh should be at the end of the valid range for
 -- the time type
 SELECT user_view_name, _timescaledb_functions.cagg_watermark(mat_hypertable_id)
 FROM _timescaledb_catalog.continuous_agg
@@ -464,7 +464,7 @@ SELECT _timescaledb_functions.cagg_watermark(NULL);
 \set ON_ERROR_STOP 1
 
 -- TEST Remove stored watermark, so query and refresh should error
--- first generate some invalidations so that refresh will have to do soemthing
+-- first generate some invalidations so that refresh will have to do something
 -- then remove the watermark
 INSERT INTO smallint_table VALUES (1, 1);
 INSERT INTO int_table VALUES (1, 1);

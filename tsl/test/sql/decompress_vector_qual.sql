@@ -119,7 +119,7 @@ select metric4 from vectorqual where ts > '2021-01-01 00:00:00' order by 1;
 select * from vectorqual where ts > '2021-01-01 00:00:00' and metric3 > 40 order by vectorqual;
 
 
--- ORed constrainst on multiple columns.
+-- ORed constraints on multiple columns.
 set timescaledb.debug_require_vector_qual to 'require';
 -- set timescaledb.debug_require_vector_qual to 'forbid';
 -- set timescaledb.enable_bulk_decompression to off;

@@ -439,7 +439,7 @@ FROM unnest(ARRAY[
  Sun Jan 02 01:07:30 2011 | Sun Jan 02 01:10:00 2011
  Sun Jan 02 01:02:29 2011 | Sun Jan 02 01:00:00 2011
 
---time_bucket with timezone should mimick date_trunc
+--time_bucket with timezone should mimic date_trunc
 SET timezone TO 'UTC';
 SELECT time, time_bucket(INTERVAL '1 hour', time), date_trunc('hour', time)
 FROM unnest(ARRAY[

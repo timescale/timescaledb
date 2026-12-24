@@ -48,7 +48,7 @@ AND ds.chunk_id = c.id;
 UPDATE _timescaledb_catalog.chunk SET osm_chunk = true WHERE hypertable_id = :htid;
 \c :TEST_DBNAME :ROLE_4;
 SELECT _timescaledb_functions.hypertable_osm_range_update('test_multicon', '2020-01-02 01:00'::timestamptz, '2020-01-04 01:00');
--- view udpated range
+-- view updated range
 SELECT ds.chunk_id, c.relid::text AS table_name, c.status, c.osm_chunk, ds.id AS dimension_slice_id, ds.range_start, ds.range_end
 FROM _timescaledb_catalog.chunk c, _timescaledb_catalog.dimension_slice ds
 WHERE c.hypertable_id = :htid AND ds.chunk_id = c.id;
@@ -87,7 +87,7 @@ SELECT _timescaledb_functions.hypertable_osm_range_update('test_chunkapp', '2020
 \set ON_ERROR_STOP 1
 -- update actual range of OSM chunk, should work
 SELECT _timescaledb_functions.hypertable_osm_range_update('test_chunkapp', '2020-01-03 00:00'::timestamptz, '2020-01-04 00:00');
--- view udpated range
+-- view updated range
 SELECT ds.chunk_id, c.relid::text AS table_name, c.status, c.osm_chunk, ds.id AS dimension_slice_id, ds.range_start, ds.range_end
 FROM _timescaledb_catalog.chunk c, _timescaledb_catalog.dimension_slice ds
 WHERE c.hypertable_id = :htid AND ds.chunk_id = c.id ORDER BY ds.chunk_id;
@@ -139,7 +139,7 @@ SELECT _timescaledb_functions.hypertable_osm_range_update('osm_int2', range_star
 SELECT _timescaledb_functions.hypertable_osm_range_update('osm_int8', 120, 150);
 -- update range of timestamptz with date
 SELECT _timescaledb_functions.hypertable_osm_range_update('osm_tstz', '2020-01-01'::date, '2020-01-03'::date);
--- udpate range of timestamp with bigint
+-- update range of timestamp with bigint
 SELECT _timescaledb_functions.hypertable_osm_range_update('osm_tstz', 9223372036854771806, 9223372036854775406);
 \set ON_ERROR_STOP 1
 

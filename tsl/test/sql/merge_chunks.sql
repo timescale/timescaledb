@@ -161,7 +161,7 @@ begin;
 -- Should be able to merge all three chunks 1,2,3
 call merge_chunks(ARRAY['_timescaledb_internal._hyper_1_1_chunk', '_timescaledb_internal._hyper_1_2_chunk', '_timescaledb_internal._hyper_1_3_chunk']);
 -- But merging the merged 1,2,3 chunk with 4 is currently not
--- possible, although we chould do it in theory
+-- possible, although we could do it in theory
 call merge_chunks('_timescaledb_internal._hyper_1_1_chunk', '_timescaledb_internal._hyper_1_4_chunk');
 rollback;
 \set ON_ERROR_STOP 1
@@ -829,7 +829,7 @@ SELECT _timescaledb_functions.chunk_status_text(chunk) FROM show_chunks('t_10691
 
 drop table t_10691 cascade;
 
--- When all orderby columns in multidimension merge are time partition or space partition columns,
+-- When all orderby columns in multidimensional merge are time partition or space partition columns,
 -- batches in different chunks can still overlap on space partition columns, mark the result UNORDERED
 
 -- Multi-dimension merge on batches ordered on time and space partitions

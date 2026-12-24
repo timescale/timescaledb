@@ -41,7 +41,7 @@ SELECT * FROM chunks_done;
 SELECT
 	chunk_schema, chunk_name, compression_status,
 	after_compression_total_bytes
-	-- the before compression size differs on platforms, so I dont't
+	-- the before compression size differs on platforms, so I don't
 	-- display it here, and consequently the compression ratio as well
 FROM
 	chunk_compression_stats('t');
@@ -68,7 +68,7 @@ WHERE
 SELECT
 	chunk_schema, chunk_name, compression_status,
 	after_compression_total_bytes
-	-- the before compression size differs on platforms, so I dont't
+	-- the before compression size differs on platforms, so I don't
 	-- display it here, and consequently the compression ratio as well
 	--
 	-- the after compression size should be smaller than it was before

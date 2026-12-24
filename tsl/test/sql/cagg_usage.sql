@@ -49,7 +49,7 @@ CALL refresh_continuous_aggregate('device_summary', NULL, '2018-12-30 22:00');
 --Now you can run selects over your view as normal
 SELECT * FROM device_summary WHERE metric_spread = 1800 ORDER BY bucket DESC, device_id LIMIT 10;
 
---You can view informaton about your continuous aggregates. The meaning of these fields will be explained further down.
+--You can view information about your continuous aggregates. The meaning of these fields will be explained further down.
 \x
 SELECT * FROM timescaledb_information.continuous_aggregates;
 
@@ -106,7 +106,7 @@ WITH (timescaledb.continuous, timescaledb.materialized_only=true)
 AS
 SELECT
   time_bucket('1 hour', observation_time) as bucket,
-  min(observation_time AT TIME ZONE 'EST') as min_time, --note the explict timezone
+  min(observation_time AT TIME ZONE 'EST') as min_time, --note the explicit timezone
   device_id,
   avg(metric) as metric_avg,
   max(metric)-min(metric) as metric_spread

@@ -112,7 +112,7 @@ INSERT INTO metrics_int1 SELECT i, i::text, i FROM generate_series(3,7) i;
 
 SELECT tableoid::regclass, time FROM metrics_int1 ORDER BY time;
 
--- no contraint on any chunk
+-- no constraint on any chunk
 :PREFIX SELECT * FROM metrics_int1 WHERE time >= 2;
 :PREFIX SELECT * FROM metrics_int1 WHERE time >= 1 AND time >= 2;
 
@@ -138,7 +138,7 @@ INSERT INTO metrics_tstz SELECT '2000-01-01'::timestamptz + format('%s day',i)::
 
 SELECT tableoid::regclass, time FROM metrics_tstz ORDER BY time;
 
--- no contraint on any chunk
+-- no constraint on any chunk
 :PREFIX SELECT * FROM metrics_tstz WHERE time >= '2000-01-02';
 :PREFIX SELECT * FROM metrics_tstz WHERE time >= '2000-01-01' AND time >= '2000-01-02';
 
@@ -169,7 +169,7 @@ CREATE TABLE metrics_space(time timestamptz, device text, value float) WITH (tsd
 SELECT add_dimension('metrics_space', 'device', 4);
 INSERT INTO metrics_space SELECT '2000-01-01'::timestamptz + format('%s day',i)::interval, i::text, i FROM generate_series(2,6) i;
 
--- no contraints removed due to space partitioning
+-- no constraints removed due to space partitioning
 :PREFIX SELECT * FROM metrics_space WHERE time >= '2000-01-02';
 
 -- test that a useless LEFT JOIN to a hypertable is eliminated when none of

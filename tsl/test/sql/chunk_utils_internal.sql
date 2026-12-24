@@ -3,7 +3,7 @@
 -- LICENSE-TIMESCALE for a copy of the license.
 
 --  These tests work for PG14 or greater
--- Remember to corordinate any changes to functionality with the Cloud
+-- Remember to coordinate any changes to functionality with the Cloud
 -- Storage team. Tests for the following API:
 -- * freeze_chunk
 -- * drop_chunk

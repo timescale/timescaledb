@@ -152,7 +152,7 @@ ERROR:  invalid continuous aggregate query
 DETAIL:  LIMIT and LIMIT OFFSET are not supported in queries defining continuous aggregates.
 HINT:  Use LIMIT and LIMIT OFFSET in SELECTS from the continuous aggregate view instead.
 --using locking clauses FOR clause
---all should be disabled. we cannot guarntee locks on the hypertable
+--all should be disabled. we cannot guarantee locks on the hypertable
 CREATE MATERIALIZED VIEW mat_m1 WITH (timescaledb.continuous, timescaledb.materialized_only=false)
 AS
 Select sum(humidity), avg(temperature::int4)

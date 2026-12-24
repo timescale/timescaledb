@@ -412,7 +412,7 @@ SELECT * FROM test_with_defined_null  WHERE (x2 + 1) IS NOT NULL ORDER BY x2 DES
          ->  Seq Scan on _timescaledb_internal._hyper_3_3_chunk_compressed (actual rows=2.00 loops=1)
                Output: _hyper_3_3_chunk_compressed._ts_meta_count, _hyper_3_3_chunk_compressed.x1, _hyper_3_3_chunk_compressed._ts_meta_min_2, _hyper_3_3_chunk_compressed._ts_meta_max_2, _hyper_3_3_chunk_compressed._ts_meta_v2_first_time, _hyper_3_3_chunk_compressed._ts_meta_v2_last_time, _hyper_3_3_chunk_compressed."time", _hyper_3_3_chunk_compressed._ts_meta_min_1, _hyper_3_3_chunk_compressed._ts_meta_max_1, _hyper_3_3_chunk_compressed._ts_meta_v2_first_x2, _hyper_3_3_chunk_compressed._ts_meta_v2_last_x2, _hyper_3_3_chunk_compressed.x2, _hyper_3_3_chunk_compressed.x3
 
--- Should be optimized as we exlude NULLs from x2 via strict functions
+-- Should be optimized as we exclude NULLs from x2 via strict functions
 :PREFIX
 SELECT * FROM test_with_defined_null WHERE x2 > 0 ORDER BY x2 ASC NULLS FIRST;
 --- QUERY PLAN ---

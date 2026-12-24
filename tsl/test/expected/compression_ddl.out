@@ -1099,7 +1099,7 @@ SELECT count(compress_chunk(chunk,true)) FROM show_chunks('test_drop') chunk;
      1
 
 ALTER TABLE test_drop DROP COLUMN f2;
--- test non-existant column
+-- test non-existent column
 \set ON_ERROR_STOP 0
 ALTER TABLE test_drop DROP COLUMN f10;
 psql:include/compression_alter.sql:171: ERROR:  column "f10" of relation "test_drop" does not exist
@@ -2024,7 +2024,7 @@ select count(*) from test_partials group by tableoid order by count(*) desc;
      2
      1
 
--- add test for space partioning with partial chunks
+-- add test for space partitioning with partial chunks
 CREATE TABLE space_part (time timestamptz, a int, b int, c int);
 SELECT create_hypertable('space_part', 'time', chunk_time_interval => INTERVAL '1 day');
     create_hypertable     

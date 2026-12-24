@@ -42,7 +42,7 @@ SELECT _timescaledb_internal.test_merge_chunks_on_dimension('_timescaledb_intern
 -- Cannot merge chunks on with different partitioning schemas.
 SELECT _timescaledb_internal.test_merge_chunks_on_dimension('_timescaledb_internal._hyper_1_1_chunk','_timescaledb_internal._hyper_1_4_chunk', 1);
 
--- Cannot merge chunks on with non-existant dimension slice.
+-- Cannot merge chunks on with non-existent dimension slice.
 -- NOTE: we are merging the same chunk just so they have the exact same partitioning schema and we don't hit the previous test error.
 SELECT _timescaledb_internal.test_merge_chunks_on_dimension('_timescaledb_internal._hyper_1_1_chunk','_timescaledb_internal._hyper_1_1_chunk', 999);
 

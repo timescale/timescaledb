@@ -119,7 +119,7 @@ SELECT chunk_status,
 FROM compressed_chunk_info_view
 WHERE hypertable_name = 'sample_table' ORDER BY chunk_name;
 
--- recompress the paritial chunks
+-- recompress the partial chunks
 SELECT compress_chunk('_timescaledb_internal._hyper_1_1_chunk');
 SELECT compress_chunk('_timescaledb_internal._hyper_1_2_chunk');
 
@@ -143,7 +143,7 @@ SELECT chunk_status,
 FROM compressed_chunk_info_view
 WHERE hypertable_name = 'sample_table' ORDER BY chunk_name;
 
--- recompress the paritial chunks
+-- recompress the partial chunks
 SELECT compress_chunk('_timescaledb_internal._hyper_1_1_chunk');
 SELECT compress_chunk('_timescaledb_internal._hyper_1_2_chunk');
 
@@ -155,7 +155,7 @@ WHERE hypertable_name = 'sample_table' ORDER BY chunk_name;
 
 -- report 0 rows
 SELECT COUNT(*) FROM sample_table WHERE name = 'updated row based on < OR > comparison';
--- get total count of rows which satifies the condition
+-- get total count of rows which satisfies the condition
 SELECT COUNT(*) as "total_affected_rows" FROM sample_table WHERE
   time > '2022-01-20 19:10:00.101514+05:30' and
   time < '2022-01-20 21:10:43.855297+05:30' \gset
@@ -1236,7 +1236,7 @@ UPDATE sample_table SET c3 = NULL WHERE c4 = 5;
 DELETE FROM sample_table WHERE c4 = 5;
 \set ON_ERROR_STOP 1
 
--- make sure reseting the GUC we will be able to UPDATE/DELETE compressed chunks
+-- make sure resetting the GUC we will be able to UPDATE/DELETE compressed chunks
 RESET timescaledb.enable_dml_decompression;
 SHOW timescaledb.enable_dml_decompression;
 
@@ -1345,7 +1345,7 @@ SELECT COUNT(*) FROM tab1 WHERE filler_1 < 5 AND filler_2 = 4;
 UPDATE tab1 SET v0 = v1 + v2 WHERE filler_1 < 5 AND filler_2 = 4;
 ROLLBACK;
 
--- idealy filler_1 index should be selected,
+-- ideally filler_1 index should be selected,
 -- instead first matching index is selected
 BEGIN;
 SELECT COUNT(*) FROM tab1 WHERE filler_1 < 5;
@@ -1478,7 +1478,7 @@ DROP TABLE t6367;
 \c :TEST_DBNAME :ROLE_SUPERUSER
 DROP DATABASE test6367 WITH (FORCE);
 
--- Text limitting decompressed tuple during an UPDATE or DELETE
+-- Text limiting decompressed tuple during an UPDATE or DELETE
 CREATE TABLE test_limit (
     timestamp int not null,
     id bigint

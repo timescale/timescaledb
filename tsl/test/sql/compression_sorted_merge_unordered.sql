@@ -187,7 +187,7 @@ set timescaledb.debug_require_batch_sorted_merge to 'force';
 :PREFIX
 SELECT * FROM test_with_defined_null  WHERE (x2 + 1) IS NOT NULL ORDER BY x2 DESC NULLS LAST;
 
--- Should be optimized as we exlude NULLs from x2 via strict functions
+-- Should be optimized as we exclude NULLs from x2 via strict functions
 :PREFIX
 SELECT * FROM test_with_defined_null WHERE x2 > 0 ORDER BY x2 ASC NULLS FIRST;
 

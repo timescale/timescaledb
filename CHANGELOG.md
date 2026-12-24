@@ -1035,18 +1035,18 @@ SELECT add_continuous_aggregate_policy('<name_of_materialized_view>',
 * [#8550](https://github.com/timescale/timescaledb/pull/8550) Error in gapfill with expressions over aggregates, groupby columns, and out-of-order columns
 * [#8593](https://github.com/timescale/timescaledb/pull/8593) Error on change of invalidation method for continuous aggregate
 * [#8599](https://github.com/timescale/timescaledb/pull/8599) Fix the attnum mismatch bug in chunk constraint checks
-* [#8607](https://github.com/timescale/timescaledb/pull/8607) Fix the interrupted continous aggregate refresh materialization phase that leaves behind pending materialization ranges
+* [#8607](https://github.com/timescale/timescaledb/pull/8607) Fix the interrupted continuous aggregate refresh materialization phase that leaves behind pending materialization ranges
 * [#8638](https://github.com/timescale/timescaledb/pull/8638) `ALTER TABLE RESET` for `orderby` settings
 * [#8644](https://github.com/timescale/timescaledb/pull/8644) Fix the migration script for sparse index configuration
 * [#8657](https://github.com/timescale/timescaledb/pull/8657) Fix `CREATE TABLE WITH` when using UUIDv7 partitioning
-* [#8659](https://github.com/timescale/timescaledb/pull/8659) `ALTER TABLE` commands to foreign data wrapper chunks not propogated.
+* [#8659](https://github.com/timescale/timescaledb/pull/8659) `ALTER TABLE` commands to foreign data wrapper chunks not propagated.
 * [#8693](https://github.com/timescale/timescaledb/pull/8693) Compressed index not chosen for `varchar` typed `segmentby` columns
-* [#8707](https://github.com/timescale/timescaledb/pull/8707) Block concurrent refresh policies for hierarchical continous aggregate due to potential deadlocks
+* [#8707](https://github.com/timescale/timescaledb/pull/8707) Block concurrent refresh policies for hierarchical continuous aggregate due to potential deadlocks
 
 **Thanks**
 * @MKrkkl for reporting a bug in gapfill queries with expressions over aggregates and groupby columns
 * @brandonpurcell-dev for creating a test case that showed a bug in `CREATE TABLE WITH` when using UUIDv7 partitioning
-* @snyrkill for reporting a bug when interrupting a continous aggregate refresh
+* @snyrkill for reporting a bug when interrupting a continuous aggregate refresh
 
 ## 2.22.0 (2025-09-02)
 
@@ -1206,7 +1206,7 @@ $$;
 * [#8196](https://github.com/timescale/timescaledb/pull/8196) Show deprecation warning for TAM
 * [#8208](https://github.com/timescale/timescaledb/pull/8208) Use `NULL` compression for bool batches with all null values like the other compression algorithms
 * [#8223](https://github.com/timescale/timescaledb/pull/8223) Support for attach/detach chunk
-* [#8265](https://github.com/timescale/timescaledb/pull/8265) Set incremental Continous Aggregate refresh policy on by default
+* [#8265](https://github.com/timescale/timescaledb/pull/8265) Set incremental Continuous Aggregate refresh policy on by default
 * [#8274](https://github.com/timescale/timescaledb/pull/8274) Allow creating concurrent continuous aggregate refresh policies
 * [#8314](https://github.com/timescale/timescaledb/pull/8314) Add support for timescaledb_lake in loader
 * [#8209](https://github.com/timescale/timescaledb/pull/8209) Add experimental support for Direct Compress of `COPY`
@@ -1897,7 +1897,7 @@ After you run `ALTER EXTENSION`, you must run [this SQL script](https://github.c
 * #6789: Fix deletes with subqueries and compression.
 * #6796: Fix a crash involving a view on a hypertable.
 * #6797: Fix foreign key constraint handling on compressed hypertables.
-* #6816: Fix handling of chunks with no contraints.
+* #6816: Fix handling of chunks with no constraints.
 * #6820: Fix a crash when the ts_hypertable_insert_blocker was called directly.
 * #6849: Use non-orderby compressed metadata in compressed DML.
 * #6867: Clean up compression settings when deleting compressed cagg.
@@ -2076,7 +2076,7 @@ use another [installation method](https://docs.timescale.com/self-hosted/latest/
 * #5890 Reduce WAL activity by freezing compressed tuples immediately
 * #6050 Vectorized aggregation execution for sum()
 * #6062 Add metadata for chunk creation time
-* #6077 Make Continous Aggregates materialized only (non-realtime) by default
+* #6077 Make Continuous Aggregates materialized only (non-realtime) by default
 * #6177 Change show_chunks/drop_chunks using chunk creation time
 * #6178 Show batches/tuples decompressed during DML operations in EXPLAIN output
 * #6185 Keep track of catalog version
@@ -2282,7 +2282,7 @@ This release includes these noteworthy features:
 * #5668 Fix subtransaction resource owner
 
 **Thanks**
-* @kovetskiy and @DZDomi for reporting peformance regression in Realtime Continuous Aggregates
+* @kovetskiy and @DZDomi for reporting performance regression in Realtime Continuous Aggregates
 * @ollz272 for reporting an issue with interpolate error messages
 
 
@@ -2315,7 +2315,7 @@ This release includes these noteworthy features:
 **Thanks**
 * @nikolaps for reporting an issue with the COPY fetcher
 * @S-imo-n for reporting the issue on Background Worker Scheduler crash
-* @geezhu for reporting issue on segfault in historgram()
+* @geezhu for reporting issue on segfault in histogram()
 * @mwahlhuetter for reporting the issue with joins in CAggs
 * @mwahlhuetter for reporting issue with duplicated entries on timescaledb_experimental.policies view
 * @H25E for reporting error refreshing from beginning of a Continuous Aggregate with variable time bucket
@@ -2371,7 +2371,7 @@ Sooner to that time, we will announce the specific version of TimescaleDB in whi
 * #5245 Manage life-cycle of connections via memory contexts
 * #5246 Make connection establishment interruptible
 * #5253 Make data node command execution interruptible
-* #5262 Extend enabling compression on a continuous aggregrate with 'compress_segmentby' and 'compress_orderby' parameters
+* #5262 Extend enabling compression on a continuous aggregate with 'compress_segmentby' and 'compress_orderby' parameters
 
 **Bugfixes**
 * #5214 Fix use of prepared statement in async module
@@ -2400,7 +2400,7 @@ This release is high priority for upgrade. We strongly recommend that you upgrad
 
 **Thanks**
 * @ssmoss for reporting issues on continuous aggregates
-* @jaskij for reporting the compliation issue that occurred with clang
+* @jaskij for reporting the compilation issue that occurred with clang
 
 
 ## 2.9.2 (2023-01-26)
@@ -2908,7 +2908,7 @@ We deem it high priority to upgrade.
 This release contains bug fixes since the 2.4.0 release.  We deem it
 high priority to upgrade.
 
-The release fixes continous aggregate refresh for postgres 12.8 and
+The release fixes continuous aggregate refresh for postgres 12.8 and
 13.4, a crash with ALTER TABLE commands and a crash with continuous
 aggregates with HAVING clause.
 
@@ -3570,7 +3570,7 @@ In particular the fixes contained in this maintenance release address issues in 
 drop_chunks and the background worker scheduler.
 
 **Bugfixes**
-* #2059 Improve infering start and stop arguments from gapfill query
+* #2059 Improve inferring start and stop arguments from gapfill query
 * #2067 Support moving compressed chunks
 * #2068 Apply SET TABLESPACE for compressed chunks
 * #2090 Fix index creation with IF NOT EXISTS for existing indexes
@@ -3627,7 +3627,7 @@ aggregates, drop_chunks and compression.
 * @darko408 for reporting an issue with decompression
 * @dmitri191 for reporting an issue with failing background workers
 * @eduardotsj for reporting an issue with indexes not inheriting tablespace settings
-* @fourseventy for reporting an issue with multiple continuous aggregrates
+* @fourseventy for reporting an issue with multiple continuous aggregates
 * @fvannee for contributing optimizations for pruning inlined functions
 * @jflambert for reporting an issue with failing telemetry jobs
 * @nbouscal for reporting an issue with compression jobs locking referenced tables
@@ -4390,7 +4390,7 @@ This release is our second 1.0 release candidate. We expect to only merge bug fi
 * [6731c86] Add support for pre-release version checks
 
 **Thanks**
-* @did-g for an improvement to our macros to make compiliers happy
+* @did-g for an improvement to our macros to make compilers happy
 * @mx781 and @HeikoOnnebrink for reporting issues with working with pg_dump fully
 * @znbang and @timolson for reporting a bug that was causing telemetry to fail
 * @alanhamlett for reporting an issue with spinlocks when handling SIGTERMs
@@ -4839,7 +4839,7 @@ complete, depending on the size of your database**
 
 * Fix bugs where hypertable-specific handlers were affecting normal Postgres tables.
 * Make it so that all TimescaleDB commands can run as a normal user rather than a superuser.
-* Updates to the code to make the extension compileable on Windows; future changes will add steps to properly build.
+* Updates to the code to make the extension compilable on Windows; future changes will add steps to properly build.
 * Move `time_bucket` functions out of `public` schema (put in schema where extension is).
 * Several other bugs fixes.
 
@@ -4894,7 +4894,7 @@ complete, depending on the size of your database**
 
 **Thanks**
 * @raycheung for reporting a segfault in `first`/`last`
-* @meotimdihia, @noyez, and @andrew-blake for reporting issues with `UNQIUE` and other types of constraints
+* @meotimdihia, @noyez, and @andrew-blake for reporting issues with `UNIQUE` and other types of constraints
 
 
 ## 0.4.2 (2017-09-06)
@@ -5001,7 +5001,7 @@ a similar process on [our docs](http://docs.timescale.com/getting-started/setup/
 * [14ac892] Fix possible segfault
 * [0f4169c] Fix check constraint on dimension table
 * [71c5e78] Fix and refactor tablespace support
-* [5452dc5] Fix partiton functions; bug fixes (including memory)
+* [5452dc5] Fix partition functions; bug fixes (including memory)
 * [e75cd7e] Finer grained memory management
 * [3c460f0] Fix partitioning, memory, and tests
 * [fe51d8d] Add native scan for the chunk table

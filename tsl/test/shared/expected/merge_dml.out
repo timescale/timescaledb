@@ -22,13 +22,13 @@ CREATE table metrics_pg as SELECT * FROM metrics;
 CREATE table metrics_space_pg as SELECT * FROM metrics_space;
 CREATE table metrics_compressed_pg as SELECT * FROM metrics_compressed;
 CREATE table metrics_space_compressed_pg as SELECT * FROM  metrics_space_compressed;
--- MERGE UDPATE matched rows for normal PG tables
+-- MERGE UPDATE matched rows for normal PG tables
 MERGE INTO metrics_pg t
 USING source s
 ON t.time = s.time AND t.device_id = s.device_id
 WHEN MATCHED THEN
 UPDATE SET v1 = s.filler_1 * 1.23, v2 = (SELECT DISTINCT count(time) from metrics_pg);
--- MERGE UDPATE matched rows for hypertable
+-- MERGE UPDATE matched rows for hypertable
 MERGE INTO metrics t
 USING source s
 ON t.time = s.time AND t.device_id = s.device_id
@@ -116,13 +116,13 @@ SELECT CASE WHEN EXISTS (TABLE metrics EXCEPT TABLE metrics_pg)
 --------
  same
 
--- MERGE UDPATE matched rows for normal PG tables
+-- MERGE UPDATE matched rows for normal PG tables
 MERGE INTO metrics_space_pg t
 USING source s
 ON t.time = s.time AND t.device_id = s.device_id
 WHEN MATCHED THEN
 UPDATE SET v1 = s.filler_1 * 1.23, v2 = (SELECT DISTINCT count(time) from metrics_pg);
--- MERGE UDPATE matched rows for space partitioned hypertable
+-- MERGE UPDATE matched rows for space partitioned hypertable
 MERGE INTO metrics_space t
 USING source s
 ON t.time = s.time AND t.device_id = s.device_id
@@ -185,7 +185,7 @@ SELECT CASE WHEN EXISTS (TABLE metrics_space EXCEPT TABLE metrics_space_pg)
  same
 
 \set ON_ERROR_STOP 0
--- MERGE UDPATE matched rows for compressed hypertable
+-- MERGE UPDATE matched rows for compressed hypertable
 -- should report error as UPDATE is not allowed on compressed hypertable
 MERGE INTO metrics_compressed t
 USING source s
@@ -201,7 +201,7 @@ MERGE INTO metrics_compressed t
        WHEN MATCHED THEN
        DELETE;
 ERROR:  The MERGE command with UPDATE/DELETE merge actions is not supported on compressed hypertables
--- MERGE UDPATE/INSERT matched rows for compressed hypertable
+-- MERGE UPDATE/INSERT matched rows for compressed hypertable
 -- should report error as UPDATE is not allowed on compressed hypertable
 MERGE INTO metrics_compressed t
 USING source s
@@ -223,7 +223,7 @@ WHEN NOT MATCHED THEN
 INSERT (time, device_id, v0, v1, v2, v3) VALUES
                      ('2021-11-01 00:00:05', 2, 1,2,3,4);
 ERROR:  The MERGE command with UPDATE/DELETE merge actions is not supported on compressed hypertables
--- MERGE UDPATE matched rows for space partitioned compressed hypertable
+-- MERGE UPDATE matched rows for space partitioned compressed hypertable
 -- should report error as UPDATE is not allowed on compressed hypertable
 MERGE INTO metrics_space_compressed t
 USING source s
@@ -239,7 +239,7 @@ MERGE INTO metrics_space_compressed t
        WHEN MATCHED THEN
        DELETE;
 ERROR:  The MERGE command with UPDATE/DELETE merge actions is not supported on compressed hypertables
--- MERGE UDPATE/INSERT matched rows for space partitioned compressed hypertable
+-- MERGE UPDATE/INSERT matched rows for space partitioned compressed hypertable
 -- should report error as UPDATE is not allowed on compressed hypertable
 MERGE INTO metrics_space_compressed t
 USING source s

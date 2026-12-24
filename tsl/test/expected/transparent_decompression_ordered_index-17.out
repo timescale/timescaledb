@@ -10,7 +10,7 @@ SELECT format('\! diff -u -- %s %s', :'TEST_RESULTS_UNCOMPRESSED', :'TEST_RESULT
 SET enable_memoize TO 'off';
 SET timescaledb.enable_deferred_chunk_append TO off;
 -- Testing Index Scan backwards ----
--- We want more than 1 segment in atleast 1 of the chunks
+-- We want more than 1 segment in at least 1 of the chunks
 CREATE TABLE metrics_ordered_idx (
     time timestamptz NOT NULL,
     device_id int,
@@ -45,7 +45,7 @@ SELECT '2020-01-01 0:00:00+0',
     generate_series(4, 7, 1),
     5,
     generate_series(1, 5, 1);
--- misisng values device_id = 7
+-- missing values device_id = 7
 CREATE TABLE device_tbl (
     device_id int,
     descr text

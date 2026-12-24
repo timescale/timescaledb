@@ -3,7 +3,7 @@
 -- LICENSE-TIMESCALE for a copy of the license.
 
 \c :TEST_DBNAME :ROLE_SUPERUSER
--- We have support for a dedicated type whos only purpose is to
+-- We have support for a dedicated type whose only purpose is to
 -- generate error. You pass in the error code you want and it will be
 -- raised from inside the input function.
 SET client_min_messages TO WARNING;

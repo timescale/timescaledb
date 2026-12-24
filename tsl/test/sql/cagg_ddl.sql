@@ -499,7 +499,7 @@ ORDER BY 1;
 
 -- Insert a large value in one of the chunks that will be dropped
 INSERT INTO drop_chunks_table VALUES (:range_start_integer-1, 100);
--- Now refresh and drop the two adjecent chunks
+-- Now refresh and drop the two adjacent chunks
 CALL refresh_continuous_aggregate('drop_chunks_view', NULL, 30);
 SELECT drop_chunks('drop_chunks_table', older_than=>30);
 
@@ -708,7 +708,7 @@ GROUP BY 1;
 DROP MATERIALIZED VIEW width_expr;
 
 \set ON_ERROR_STOP 0
--- non-immutable expresions should be rejected
+-- non-immutable expressions should be rejected
 CREATE MATERIALIZED VIEW width_expr WITH (timescaledb.continuous, timescaledb.materialized_only=false) AS
 SELECT time_bucket(extract(year FROM now())::smallint, time)
 FROM metrics_int2
@@ -1382,10 +1382,10 @@ TRUNCATE conditions_daily;
 -- No chunks remains after truncate the cagg (= 0)
 SELECT count(*) FROM show_chunks('conditions_daily');
 
--- Watermark should be reseted
+-- Watermark should be reset
 SELECT _timescaledb_functions.to_timestamp(_timescaledb_functions.cagg_watermark(:mat_hypertable_id)) AS watermak_after;
 
--- Should return ROWS because the watermark was reseted by the TRUNCATE
+-- Should return ROWS because the watermark was reset by the TRUNCATE
 SELECT * FROM conditions_daily ORDER BY bucket, location;
 
 -- check compression settings are cleaned up when deleting a cagg with compression

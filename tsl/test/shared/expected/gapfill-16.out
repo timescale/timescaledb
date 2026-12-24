@@ -4198,7 +4198,7 @@ create table tw(id varchar, time timestamp, value float);
 insert into tw values ('uuid', '2023-09-15 12:00'::timestamp, 147673::float), ('uuid', '2023-09-15 12:52', 149400);
 SET timezone TO 'Europe/Berlin';
 -- Losf lookup query being a SubPlan as it has a predicate over correlated variable
--- We call Locf calculation for a "gapfill_start" tuple retrived from the input to override its NULL value,
+-- We call Locf calculation for a "gapfill_start" tuple retrieved from the input to override its NULL value,
 -- rather than for a tuple generated to fill the gaps.
 -- We used to crash in this scenario due to pointing to a wrong tuple slot. Should work OK now.
 SELECT id,

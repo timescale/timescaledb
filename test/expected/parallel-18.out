@@ -572,7 +572,7 @@ SELECT count(*) FROM "test" WHERE i < 600000 AND length(version()) > 0;
 -------
  60000
 
--- test ChunkAppend with # workers < # childs
+-- test ChunkAppend with # workers < # children
 SET max_parallel_workers_per_gather TO 1;
 :PREFIX SELECT count(*) FROM "test" WHERE length(version()) > 0;
 --- QUERY PLAN ---
@@ -596,7 +596,7 @@ SELECT count(*) FROM "test" WHERE length(version()) > 0;
 --------
  100000
 
--- test ChunkAppend with # workers > # childs
+-- test ChunkAppend with # workers > # children
 SET max_parallel_workers_per_gather TO 2;
 :PREFIX SELECT count(*) FROM "test" WHERE i >= 500000 AND length(version()) > 0;
 --- QUERY PLAN ---

@@ -566,7 +566,7 @@ select _ts_meta_count as meta_count, _ts_meta_min_1 as meta_min, _ts_meta_max_1 
 from :compress_relid order by meta_min limit 1 offset 2 \gset
 
 -- Show metadata from the segment to be split. There might be other
--- segments split too, but we are only intrested in this one segment
+-- segments split too, but we are only interested in this one segment
 -- for the test.
 select :'meta_count' as meta_count, :'split_point_min' as split_point_min, :'split_point_max' as split_point_max;
 

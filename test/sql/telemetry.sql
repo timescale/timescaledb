@@ -219,7 +219,7 @@ $$ LANGUAGE SQL;
 -- drain old function call telemetry so we have fixed out put;
 SELECT FROM get_telemetry_report();
 
--- call some arbirary functions
+-- call some arbitrary functions
 SELECT 1 + 1, not_visible_in_telemetry(), 1 + 1, abs(-1), not_visible_in_telemetry()
 WHERE 1 + 1 = 2;
 

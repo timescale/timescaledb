@@ -152,7 +152,7 @@ SELECT * FROM sorted_bgw_log;
 
 TRUNCATE bgw_log;
 -- this function sets the counter (microseconds) that corresponds to the current time to the
--- given value (defalut 0, and the default for setting the latch is false)
+-- given value (default 0, and the default for setting the latch is false)
 SELECT ts_bgw_params_reset_time();
 SELECT insert_job('unscheduled', 'bgw_test_job_1', INTERVAL '100ms', INTERVAL '100s', INTERVAL '1s',scheduled:= false);
 SELECT ts_bgw_db_scheduler_test_run_and_wait_for_scheduler_finish(50);
@@ -486,7 +486,7 @@ END
 $BODY$;
 
 --
--- Test starting more jobs than availlable workers
+-- Test starting more jobs than available workers
 --
 \c :TEST_DBNAME :ROLE_SUPERUSER
 TRUNCATE bgw_log;
