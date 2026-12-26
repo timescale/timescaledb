@@ -40,6 +40,15 @@ set timescaledb.debug_require_vector_agg to 'forbid';
 select s, sum(value) from groupagg group by s order by s desc limit 10;
 reset timescaledb.debug_require_vector_agg;
 
+-- With hashing enabled we can aggregate in batches before sorting the much
+-- smaller result, instead of processing the reverse scan one tuple at a time.
+set enable_hashagg to on;
+set timescaledb.debug_require_vector_agg to 'require';
+select count(*), sum(total) from
+    (select s, sum(value) as total from groupagg group by s order by s desc) g \g (format=unaligned)
+reset timescaledb.debug_require_vector_agg;
+set enable_hashagg to off;
+
 -- Also test the NULLS FIRST order.
 select count(decompress_chunk(x)) from show_chunks('groupagg') x;
 alter table groupagg set (timescaledb.compress, timescaledb.compress_segmentby = '',
@@ -100,6 +109,23 @@ select ts, a, count(*) from text_table group by ts, a order by ts, a limit 10;
 select a, ts, count(*) from text_table group by a, ts order by a desc, ts desc limit 10;
 reset timescaledb.debug_require_vector_agg;
 
-reset max_parallel_workers_per_gather;
-reset timescaledb.debug_require_vector_agg;
 reset enable_hashagg;
+
+-- A batch sorted merge disables bulk decompression. Use a plain columnar
+-- scan for hashing and sort the groups, even when reading in forward order.
+set timescaledb.enable_direct_compress_insert to on;
+create table unordered_agg(t int not null, v int);
+select create_hypertable('unordered_agg', 't', chunk_time_interval => 10000) as ht \gset
+alter table unordered_agg set (timescaledb.compress,
+    timescaledb.compress_segmentby = '', timescaledb.compress_orderby = 't');
+insert into unordered_agg select t, t % 7 from generate_series(0, 19999) t;
+insert into unordered_agg select t, t % 7 from generate_series(0, 19999) t;
+vacuum analyze unordered_agg;
+reset timescaledb.enable_direct_compress_insert;
+
+set timescaledb.debug_require_vector_agg to 'require';
+select count(*), sum(total) from
+    (select time_bucket(1000, t) b, sum(v) total from unordered_agg group by b order by b) g \g (format=unaligned)
+reset timescaledb.debug_require_vector_agg;
+
+reset max_parallel_workers_per_gather;

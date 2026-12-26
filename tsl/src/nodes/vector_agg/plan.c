@@ -20,6 +20,7 @@
 
 #include "plan.h"
 
+#include "compression/compression.h"
 #include "exec.h"
 #include "expression_utils.h"
 #include "import/list.h"
@@ -343,7 +344,7 @@ can_vectorize_aggref(const VectorQualInfo *vqinfo, Aggref *aggref)
  * What vectorized grouping strategy we can use for the given grouping columns.
  */
 static VectorAggGroupingType
-get_vectorized_grouping_type(const VectorQualInfo *vqinfo, Agg *agg, List *resolved_targetlist)
+get_vectorized_grouping_type(const VectorQualInfo *vqinfo, int num_cols, List *resolved_targetlist)
 {
 	/*
 	 * The Agg->numCols value can be less than the number of the non-aggregated
@@ -412,7 +413,7 @@ get_vectorized_grouping_type(const VectorQualInfo *vqinfo, Agg *agg, List *resol
 		Ensure(typlen != 0, "invalid zero typlen for type %d", single_grouping_var_type);
 	}
 
-	Assert(num_grouping_columns >= agg->numCols);
+	Assert(num_grouping_columns >= num_cols);
 
 	/*
 	 * We support vectorized aggregation without grouping.
@@ -482,6 +483,66 @@ get_vectorized_grouping_type(const VectorQualInfo *vqinfo, Agg *agg, List *resol
 #else
 	return VAGT_Invalid;
 #endif
+}
+
+/*
+ * Estimate whether an otherwise vectorizable partial aggregate has to run
+ * row by row to preserve the requested order. The final decision still
+ * belongs to insert_vector_agg(), after the scan has been planned.
+ */
+bool
+vector_agg_ordering_prevents_vectorization(Path *path, PathTarget *target)
+{
+	const ColumnarScanPath *scan = (ColumnarScanPath *) path;
+	if ((!scan->reverse && !scan->batch_sorted_merge) || scan->metadata_only ||
+		path->parent->baserestrictinfo != NIL)
+	{
+		return false;
+	}
+
+	/* Model the same scan without the ordering constraint. */
+	VectorQualInfo info = { .rti = path->parent->relid, .maxattno = path->parent->max_attr };
+	info.vector_attrs = palloc0(sizeof(bool) * (info.maxattno + 1));
+	info.segmentby_attrs = palloc0(sizeof(bool) * (info.maxattno + 1));
+
+	List *vars =
+		pull_var_clause((Node *) target->exprs, PVC_RECURSE_AGGREGATES | PVC_INCLUDE_PLACEHOLDERS);
+	ListCell *lc;
+	foreach (lc, vars)
+	{
+		if (!IsA(lfirst(lc), Var))
+		{
+			return false;
+		}
+		Var *var = lfirst_node(Var, lc);
+		AttrNumber attno = var->varattno;
+		if ((Index) var->varno != info.rti || attno <= 0 || attno > info.maxattno)
+		{
+			return false;
+		}
+
+		info.segmentby_attrs[attno] = bms_is_member(attno, scan->info->chunk_segmentby_attnos);
+		info.vector_attrs[attno] =
+			info.segmentby_attrs[attno] ||
+			tsl_get_decompress_all_function(compression_get_default_algorithm(var->vartype),
+											var->vartype) != NULL;
+	}
+
+	/* Vectorization checks can rewrite FILTER and CASE expressions. */
+	List *tlist = copyObject(make_tlist_from_pathtarget(target));
+	fix_opfuncids((Node *) tlist);
+	foreach (lc, tlist)
+	{
+		Expr *expr = lfirst_node(TargetEntry, lc)->expr;
+		if (IsA(expr, Aggref) && !can_vectorize_aggref(&info, castNode(Aggref, expr)))
+		{
+			return false;
+		}
+	}
+
+	/* Grouping on segment-by columns alone also works in reverse order. */
+	VectorAggGroupingType grouping = get_vectorized_grouping_type(&info, 0, tlist);
+	return grouping != VAGT_Invalid && grouping != VAGT_Batch;
 }
 
 typedef struct HasVectorAggContext
@@ -773,7 +834,7 @@ insert_vector_agg(Plan *plan, void *context)
 				 ts_resolve_outer_special_vars((Node *) partial_agg_targetlist, aggregation_input));
 
 	const VectorAggGroupingType grouping_type =
-		get_vectorized_grouping_type(&vqinfo, agg, resolved_targetlist);
+		get_vectorized_grouping_type(&vqinfo, agg->numCols, resolved_targetlist);
 	if (grouping_type == VAGT_Invalid)
 	{
 		/* The grouping is not vectorizable. */

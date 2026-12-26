@@ -4,6 +4,7 @@
  * LICENSE-TIMESCALE for a copy of the license.
  */
 #include <postgres.h>
+#include <nodes/pathnodes.h>
 #include <nodes/plannodes.h>
 #include <utils/relcache.h>
 
@@ -20,6 +21,7 @@ typedef enum
 } VectorAggSettingsIndex;
 
 extern void _vector_agg_init(void);
+extern bool vector_agg_ordering_prevents_vectorization(Path *path, PathTarget *target);
 extern void vectoragg_plan_columnar_scan(Plan *childplan, VectorQualInfo *vqi);
 Plan *try_insert_vector_agg_node(Plan *plan);
 bool has_vector_agg_node(Plan *plan, bool *has_some_agg);

@@ -20,6 +20,7 @@
 #include "import/planner.h"
 #include "nodes/chunk_append/chunk_append.h"
 #include "nodes/columnar_scan/columnar_scan.h"
+#include "nodes/vector_agg/plan.h"
 #include "planner.h"
 
 /* Helper function to find the first node of the provided type in the pathlist of the relation */
@@ -354,6 +355,34 @@ add_partially_aggregated_subpaths(PlannerInfo *root, PathTarget *input_target,
 			create_projection_path(root, subpath->parent, subpath, chunk_target_before_grouping);
 	}
 
+	Path *hash_input = subpath;
+	bool charge_tuple_cost = false;
+	if (enable_hashagg && (extra_data->flags & GROUPING_CAN_USE_HASH) &&
+		(extra_data->flags & GROUPING_CAN_USE_SORT) && ts_guc_enable_vectorized_aggregation &&
+		ts_guc_enable_bulk_decompression && ts_is_columnar_scan_path(subpath) &&
+		pathkeys_contained_in(root->group_pathkeys, subpath->pathkeys) &&
+		vector_agg_ordering_prevents_vectorization(subpath, chunk_grouped_target))
+	{
+		ColumnarScanPath *scan = (ColumnarScanPath *) subpath;
+		charge_tuple_cost = scan->enable_bulk_decompression;
+
+		/*
+		 * Batch sorted merge disables bulk decompression. Hash aggregation
+		 * does not need that order, so consider the plain scan of this chunk.
+		 * The parent append accounts for sorting the partial results.
+		 */
+		Path *cheapest = subpath->parent->cheapest_total_path;
+		if (scan->batch_sorted_merge && cheapest && ts_is_columnar_scan_path(cheapest) &&
+			((ColumnarScanPath *) cheapest)->enable_bulk_decompression &&
+			cheapest->param_info == subpath->param_info && cheapest->parallel_workers == 0 &&
+			subpath->parallel_workers == 0 && !((ColumnarScanPath *) cheapest)->metadata_only)
+		{
+			hash_input = (Path *) copy_columnar_scan_path((ColumnarScanPath *) cheapest);
+			hash_input->pathtarget = chunk_target_before_grouping;
+			charge_tuple_cost = true;
+		}
+	}
+
 	if (extra_data->flags & GROUPING_CAN_USE_SORT)
 	{
 		AggPath *agg_path = create_sorted_partial_agg_path(root,
@@ -362,13 +391,23 @@ add_partially_aggregated_subpaths(PlannerInfo *root, PathTarget *input_target,
 														   d_num_groups,
 														   extra_data);
 
+		/*
+		 * Unlike VectorAgg, scalar GroupAggregate needs a tuple per input
+		 * row. Charge that work only to the ordered path, leaving startup
+		 * and the underlying scan cost unchanged.
+		 */
+		if (charge_tuple_cost)
+		{
+			agg_path->path.total_cost += cpu_tuple_cost * subpath->rows;
+		}
+
 		*sorted_paths = lappend(*sorted_paths, (Path *) agg_path);
 	}
 
 	if (extra_data->flags & GROUPING_CAN_USE_HASH)
 	{
 		AggPath *agg_path = create_hashed_partial_agg_path(root,
-														   subpath,
+														   hash_input,
 														   chunk_grouped_target,
 														   d_num_groups,
 														   extra_data);
