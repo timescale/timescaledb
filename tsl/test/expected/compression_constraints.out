@@ -467,3 +467,120 @@ INSERT INTO sensor_readings VALUES ('2024-01-01', 1), ('2024-01-02', NULL);
 ERROR:  new row for relation "_hyper_6_25_chunk" violates check constraint "val_notnull"
 \set ON_ERROR_STOP 1
 DROP TABLE sensor_readings CASCADE;
+-- partial unique indexes only have to be unique for the rows matching the
+-- predicate, see #10955
+CREATE TABLE partial_unique(time timestamptz NOT NULL, device int, value int) WITH (tsdb.hypertable, tsdb.compress, tsdb.segmentby='');
+NOTICE:  using column "time" as partitioning column
+INSERT INTO partial_unique VALUES
+  ('2025-01-02', 1, 0), ('2025-01-02', 1, -1), ('2025-01-02', NULL, 0), ('2025-01-02', NULL, 0),
+  ('2025-01-03', 2, 10), ('2025-01-03', NULL, 10), ('2025-01-03', NULL, 10);
+SELECT count(compress_chunk(ch)) FROM show_chunks('partial_unique') ch;
+ count 
+-------
+     1
+
+-- fail, duplicates match the predicate
+\set ON_ERROR_STOP 0
+CREATE UNIQUE INDEX partial_unique_idx ON partial_unique(time, device) WHERE value <= 0;
+ERROR:  duplicate key value violates unique constraint
+CREATE UNIQUE INDEX partial_unique_idx ON partial_unique(time, device) NULLS NOT DISTINCT WHERE value > 0;
+ERROR:  duplicate key value violates unique constraint
+\set ON_ERROR_STOP 1
+-- succeed, duplicates don't match the predicate
+CREATE UNIQUE INDEX partial_unique_idx ON partial_unique(time, device) WHERE value > 0;
+\set ON_ERROR_STOP 0
+INSERT INTO partial_unique VALUES ('2025-01-03', 2, 5);
+ERROR:  duplicate key value violates unique constraint "_hyper_7_26_chunk_partial_unique_idx"
+\set ON_ERROR_STOP 1
+DROP INDEX partial_unique_idx;
+CREATE UNIQUE INDEX partial_unique_idx ON partial_unique(time, device) NULLS NOT DISTINCT WHERE device IS NOT NULL AND value <> 0;
+DROP INDEX partial_unique_idx;
+-- OR in the predicate
+CREATE UNIQUE INDEX partial_unique_idx ON partial_unique(time, device) WHERE value > 5 OR value < 0;
+DROP INDEX partial_unique_idx;
+-- partially compressed chunk with duplicates in the uncompressed part
+INSERT INTO partial_unique VALUES ('2025-01-02', 1, -2), ('2025-01-03', 2, -2);
+CREATE UNIQUE INDEX partial_unique_idx ON partial_unique(time, device) WHERE value > 0;
+DROP INDEX partial_unique_idx;
+INSERT INTO partial_unique VALUES ('2025-01-03', 2, 20);
+\set ON_ERROR_STOP 0
+CREATE UNIQUE INDEX partial_unique_idx ON partial_unique(time, device) WHERE value > 0;
+ERROR:  duplicate key value violates unique constraint
+\set ON_ERROR_STOP 1
+-- index created directly on the chunk
+SELECT show_chunks('partial_unique') AS "CHUNK" \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+\set ON_ERROR_STOP 0
+CREATE UNIQUE INDEX partial_unique_chunk_idx ON :CHUNK (time, device) WHERE value > 0;
+ERROR:  duplicate key value violates unique constraint
+\set ON_ERROR_STOP 1
+CREATE UNIQUE INDEX partial_unique_chunk_idx ON :CHUNK (time, device) WHERE value > 10;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+DROP TABLE partial_unique;
+-- expressions and predicates when the attribute numbers of the chunk differ
+-- from the hypertable
+CREATE TABLE attno_unique(dropped int, time timestamptz NOT NULL, a int, b int, c int) WITH (tsdb.hypertable, tsdb.compress, tsdb.segmentby='');
+NOTICE:  using column "time" as partitioning column
+ALTER TABLE attno_unique DROP COLUMN dropped;
+INSERT INTO attno_unique VALUES ('2025-01-01', 1, 10, 0), ('2025-01-01', 2, 10, 1);
+SELECT count(compress_chunk(ch)) FROM show_chunks('attno_unique') ch;
+ count 
+-------
+     1
+
+CREATE UNIQUE INDEX attno_unique_a_idx ON attno_unique(time, abs(a));
+CREATE UNIQUE INDEX attno_unique_partial_idx ON attno_unique(time, b) WHERE c > 0;
+\set ON_ERROR_STOP 0
+CREATE UNIQUE INDEX attno_unique_b_idx ON attno_unique(time, abs(b));
+ERROR:  duplicate key value violates unique constraint
+CREATE UNIQUE INDEX attno_unique_c_idx ON attno_unique(time, b) WHERE c >= 0;
+ERROR:  duplicate key value violates unique constraint
+\set ON_ERROR_STOP 1
+DROP TABLE attno_unique;
+-- functions and operators in the predicate and expressions that are only found
+-- through the search_path of the user
+CREATE FUNCTION unique_fn(int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT pg_catalog.abs($1) $$;
+CREATE OPERATOR @@@ (PROCEDURE = unique_fn, RIGHTARG = int);
+CREATE TABLE path_unique(time timestamptz NOT NULL, a int, b int) WITH (tsdb.hypertable, tsdb.compress, tsdb.segmentby='');
+NOTICE:  using column "time" as partitioning column
+INSERT INTO path_unique VALUES ('2025-01-02', 1, 0), ('2025-01-02', -1, 1), ('2025-01-02', 2, 2);
+SELECT count(compress_chunk(ch)) FROM show_chunks('path_unique') ch;
+ count 
+-------
+     1
+
+CREATE UNIQUE INDEX path_unique_partial_idx ON path_unique(time, abs(a)) WHERE unique_fn(b) > 0;
+CREATE UNIQUE INDEX path_unique_expr_idx ON path_unique(time, unique_fn(b));
+CREATE UNIQUE INDEX path_unique_op_idx ON path_unique(time, (@@@ b)) WHERE (@@@ b) > 0;
+\set ON_ERROR_STOP 0
+CREATE UNIQUE INDEX path_unique_fail_idx ON path_unique(time, unique_fn(a));
+ERROR:  duplicate key value violates unique constraint
+CREATE UNIQUE INDEX path_unique_fail_idx ON path_unique(time, abs(a)) WHERE unique_fn(b) >= 0;
+ERROR:  duplicate key value violates unique constraint
+\set ON_ERROR_STOP 1
+DROP TABLE path_unique;
+DROP OPERATOR @@@ (NONE, int);
+DROP FUNCTION unique_fn(int);
+-- the predicate has to be evaluated before the index expressions, which can
+-- fail for rows that don't match it, even if the predicate is more expensive
+CREATE FUNCTION is_number(text) RETURNS bool LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN RETURN $1 ~ '^[0-9]+$'; END $$;
+CREATE TABLE guarded_unique(time timestamptz NOT NULL, a text) WITH (tsdb.hypertable, tsdb.compress, tsdb.segmentby='');
+NOTICE:  using column "time" as partitioning column
+INSERT INTO guarded_unique VALUES ('2025-01-02', 'a'), ('2025-01-02', 'a'), ('2025-01-02', '1'), ('2025-01-02', '2');
+SELECT count(compress_chunk(ch)) FROM show_chunks('guarded_unique') ch;
+ count 
+-------
+     1
+
+CREATE UNIQUE INDEX guarded_unique_idx ON guarded_unique(time, (a::int)) WHERE is_number(a);
+DROP INDEX guarded_unique_idx;
+CREATE UNIQUE INDEX guarded_unique_idx ON guarded_unique(time, (a::int)) NULLS NOT DISTINCT WHERE is_number(a);
+DROP INDEX guarded_unique_idx;
+-- fail, 01 and 1 are the same number
+INSERT INTO guarded_unique VALUES ('2025-01-02', '01');
+\set ON_ERROR_STOP 0
+CREATE UNIQUE INDEX guarded_unique_idx ON guarded_unique(time, (a::int)) WHERE is_number(a);
+ERROR:  duplicate key value violates unique constraint
+\set ON_ERROR_STOP 1
+DROP TABLE guarded_unique;
+DROP FUNCTION is_number(text);

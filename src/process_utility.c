@@ -3174,22 +3174,55 @@ typedef struct ChunkConstraintInfo
  * chunks or data split between compressed and uncompressed chunks.
  * When adding unique constraints to chunks with compressed data we
  * have to check for constraint violation ourself.
+ *
+ * The expressions and the predicate in the statement reference the columns of
+ * stmt_relid, which is either the hypertable or the chunk itself.
  */
 static void
-validate_index_constraints(Chunk *chunk, const IndexStmt *stmt)
+validate_index_constraints(Chunk *chunk, const IndexStmt *stmt, Oid stmt_relid)
 {
 	if ((stmt->primary || stmt->unique) && ts_chunk_is_compressed(chunk))
 	{
 		StringInfoData command;
 		Oid nspcid = get_rel_namespace(chunk->fd.relid);
 		ListCell *lc;
-		List *dpcontext = deparse_context_for(get_rel_name(chunk->fd.relid), chunk->fd.relid);
+
+		/*
+		 * Run index constraint validation as chunk owner in security-restricted
+		 * context. The query has to be built in this context too, because names
+		 * are only schema-qualified if they are not visible in the search_path.
+		 */
+		TSSecurityContext sctx;
+		ts_security_context_enter(ts_rel_get_owner(chunk->fd.relid), SECURITY_NOFORCE_RLS, &sctx);
+
+		/*
+		 * The attribute numbers of the chunk can differ from the hypertable, so
+		 * look up the column names in the relation the statement refers to.
+		 */
+		List *dpcontext = deparse_context_for(get_rel_name(chunk->fd.relid), stmt_relid);
 
 		initStringInfo(&command);
-		appendStringInfo(&command,
-						 "SELECT EXISTS(SELECT FROM %s.%s",
-						 quote_identifier(get_namespace_name(nspcid)),
-						 quote_identifier(get_rel_name(chunk->fd.relid)));
+		const char *chunk_name = quote_identifier(get_rel_name(chunk->fd.relid));
+		const char *chunk_schema = quote_identifier(get_namespace_name(nspcid));
+
+		if (stmt->whereClause)
+		{
+			/*
+			 * Rows that don't match the predicate of a partial index are not
+			 * indexed. The index expressions can fail for these rows, so use
+			 * OFFSET 0 to make sure that the predicate is evaluated first.
+			 */
+			appendStringInfo(&command,
+							 "SELECT EXISTS(SELECT FROM (SELECT * FROM %s.%s WHERE %s OFFSET 0) %s",
+							 chunk_schema,
+							 chunk_name,
+							 deparse_expression(stmt->whereClause, dpcontext, false, false),
+							 chunk_name);
+		}
+		else
+		{
+			appendStringInfo(&command, "SELECT EXISTS(SELECT FROM %s.%s", chunk_schema, chunk_name);
+		}
 
 		if (!stmt->nulls_not_distinct)
 		{
@@ -3237,10 +3270,6 @@ validate_index_constraints(Chunk *chunk, const IndexStmt *stmt)
 		{
 			elog(ERROR, "could not connect to SPI");
 		}
-
-		/* Run index constraint validation as chunk owner in security-restricted context */
-		TSSecurityContext sctx;
-		ts_security_context_enter(ts_rel_get_owner(chunk->fd.relid), SECURITY_NOFORCE_RLS, &sctx);
 
 		int res = SPI_execute(command.data, true /* read_only */, 0 /*count*/);
 
@@ -3346,7 +3375,9 @@ process_add_constraint_chunk(Hypertable *ht, Oid chunk_relid, void *arg)
 		case AT_AddIndex:
 			if (ts_chunk_is_compressed(chunk))
 			{
-				validate_index_constraints(chunk, castNode(IndexStmt, info->cmd->def));
+				validate_index_constraints(chunk,
+										   castNode(IndexStmt, info->cmd->def),
+										   ht->main_table_relid);
 			}
 
 			break;
@@ -3809,7 +3840,7 @@ process_index_chunk(Hypertable *ht, Oid chunk_relid, void *arg)
 		return;
 	}
 
-	validate_index_constraints(chunk, info->stmt);
+	validate_index_constraints(chunk, info->stmt, info->main_table_relid);
 
 	chunk_rel = table_open(chunk_relid, ShareLock);
 	hypertable_index_rel = index_open(info->obj.objectId, AccessShareLock);
@@ -3966,7 +3997,7 @@ process_index_chunk_multitransaction(int32 hypertable_id, Oid chunk_relid, void 
 		ereport(NOTICE, (errmsg("skipping index creation for tiered data")));
 	}
 
-	validate_index_constraints(chunk, info->stmt);
+	validate_index_constraints(chunk, info->stmt, info->main_table_relid);
 
 	table_close(chunk_rel, NoLock);
 
@@ -4095,7 +4126,7 @@ process_index_start(ProcessUtilityArgs *args)
 					 * standard PostgreSQL transformation first.
 					 */
 					IndexStmt *transformed = transformIndexStmt(chunk->fd.relid, stmt, NULL);
-					validate_index_constraints(chunk, transformed);
+					validate_index_constraints(chunk, transformed, chunk->fd.relid);
 				}
 			}
 		}
