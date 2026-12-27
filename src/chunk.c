@@ -1755,10 +1755,11 @@ ts_chunk_find_for_point(const Hypertable *ht, const Point *p, LOCKMODE lockmode)
  * Create a chunk through insertion of a tuple at a given point.
  *
  * If some other process managed to create the chunk before us, the existing
- * chunk is locked with "chunk_lockmode".
+ * chunk is locked with "chunk_lockmode" and "created" is set to false.
  */
 Chunk *
-ts_chunk_create_for_point(const Hypertable *ht, const Point *p, LOCKMODE chunk_lockmode)
+ts_chunk_create_for_point(const Hypertable *ht, const Point *p, LOCKMODE chunk_lockmode,
+						  bool *created)
 {
 	/*
 	 * Serialize chunk creation around a lock on the "main table" to avoid
@@ -1798,12 +1799,14 @@ ts_chunk_create_for_point(const Hypertable *ht, const Point *p, LOCKMODE chunk_l
 			 * release the lock early.
 			 */
 			UnlockRelationOid(ht->main_table_relid, ShareUpdateExclusiveLock);
+			*created = false;
 			return chunk;
 		}
 	}
 
 	/* Create the chunk normally. */
 	Chunk *chunk = chunk_create_from_point_after_lock(ht, p);
+	*created = true;
 
 	ASSERT_IS_VALID_CHUNK(chunk);
 

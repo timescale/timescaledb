@@ -1018,15 +1018,16 @@ ts_hypertable_chunk_store_add(const Hypertable *h, const Chunk *input_chunk)
  *
  * If the chunk already exists (i.e., another process beat us to it), then
  * lock the chunk with the specified lockmode. If the chunk is created, it
- * will always be locked with AccessExclusivelock.
+ * will always be locked with AccessExclusivelock. "created" tells which of the
+ * two happened.
  */
 Chunk *
 ts_hypertable_create_chunk_for_point(const Hypertable *h, const Point *point,
-									 LOCKMODE chunk_lockmode)
+									 LOCKMODE chunk_lockmode, bool *created)
 {
 	Assert(ts_subspace_store_get(h->chunk_cache, point) == NULL);
 
-	Chunk *chunk = ts_chunk_create_for_point(h, point, chunk_lockmode);
+	Chunk *chunk = ts_chunk_create_for_point(h, point, chunk_lockmode, created);
 
 	/* Also add the chunk to the hypertable's chunk store */
 	Chunk *cached_chunk = ts_hypertable_chunk_store_add(h, chunk);
