@@ -181,8 +181,10 @@ ts_chunk_tuple_routing_find_chunk(ChunkTupleRouting *ctr, Point *point)
 
 		if (!chunk)
 		{
-			chunk = ts_hypertable_create_chunk_for_point(ctr->hypertable, point, lockmode);
-			chunk_created = true;
+			chunk = ts_hypertable_create_chunk_for_point(ctr->hypertable,
+														 point,
+														 lockmode,
+														 &chunk_created);
 		}
 
 		Ensure(chunk, "no chunk found or created");

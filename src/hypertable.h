@@ -145,7 +145,8 @@ extern TSDLLEXPORT Chunk *ts_hypertable_chunk_store_add(const Hypertable *h,
 														const Chunk *input_chunk);
 extern TSDLLEXPORT Chunk *ts_hypertable_create_chunk_for_point(const Hypertable *h,
 															   const Point *point,
-															   LOCKMODE chunk_lockmode);
+															   LOCKMODE chunk_lockmode,
+															   bool *created);
 extern Oid ts_hypertable_relid(RangeVar *rv);
 extern TSDLLEXPORT bool ts_is_hypertable(Oid relid);
 extern bool ts_hypertable_has_tablespace(const Hypertable *ht, Oid tspc_oid);
