@@ -1791,16 +1791,27 @@ ts_copy_relation_acl(const Oid source_relid, const Oid target_relid, const Oid o
 		Oid *newmembers;
 		int nnewmembers = aclmembers(acl, &newmembers);
 
-		/* The list of old members is intentionally empty since we are using
-		 * updateAclDependencies to set the ACL for the target. We can use NULL
-		 * because getOidListDiff, which is called from updateAclDependencies,
-		 * can handle that. */
+		/* The target can already have an ACL with recorded dependencies, since
+		 * default privileges are applied when a relation is created. Pass its
+		 * members as well, so that dependencies on roles that are not in the
+		 * new ACL are removed and the other ones are not recorded twice. */
+		Oid *oldmembers = NULL;
+		int noldmembers = 0;
+		bool old_acl_is_null;
+		Datum old_acl_datum =
+			SysCacheGetAttr(RELOID, target_tuple, Anum_pg_class_relacl, &old_acl_is_null);
+
+		if (!old_acl_is_null)
+		{
+			noldmembers = aclmembers(DatumGetAclP(old_acl_datum), &oldmembers);
+		}
+
 		updateAclDependencies(RelationRelationId,
 							  target_relid,
 							  0,
 							  owner_id,
-							  0,
-							  NULL,
+							  noldmembers,
+							  oldmembers,
 							  nnewmembers,
 							  newmembers);
 

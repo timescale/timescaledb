@@ -143,3 +143,37 @@ FROM _timescaledb_internal.bgw_policy_chunk_stats s
 	JOIN _timescaledb_catalog.chunk c ON c.id = s.chunk_id
 WHERE s.job_id = :job_id
 ORDER BY 1;
+
+-- A new chunk gets the privileges of its hypertable instead of the default
+-- privileges of the owner. The recorded dependencies have to match that, or
+-- roles that only had default privileges cannot be dropped.
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE ROLE chunk_permissions_reader;
+
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE acl_dependency_test (time TIMESTAMPTZ NOT NULL, value INT);
+SELECT create_hypertable('acl_dependency_test', 'time', chunk_time_interval => INTERVAL '1 day');
+GRANT SELECT ON acl_dependency_test TO :ROLE_DEFAULT_PERM_USER_2;
+ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO chunk_permissions_reader, :ROLE_DEFAULT_PERM_USER_2;
+INSERT INTO acl_dependency_test VALUES ('2024-01-01 12:00+00', 1);
+ALTER TABLE acl_dependency_test SET (timescaledb.compress);
+SELECT count(compress_chunk(c)) FROM show_chunks('acl_dependency_test') c;
+CREATE MATERIALIZED VIEW acl_dependency_cagg WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 day', time) AS bucket, max(value) FROM acl_dependency_test GROUP BY 1
+WITH NO DATA;
+
+-- Every role that has privileges is recorded exactly once
+SELECT c.relname,
+	(SELECT array_agg(a.grantee::regrole ORDER BY a.grantee::regrole::text)
+	 FROM aclexplode(c.relacl) a WHERE a.grantee <> c.relowner) AS grantees,
+	array_agg(d.refobjid::regrole ORDER BY d.refobjid::regrole::text) AS dependencies
+FROM pg_shdepend d
+	JOIN pg_database db ON db.oid = d.dbid AND db.datname = current_database()
+	JOIN pg_class c ON d.classid = 'pg_class'::regclass AND c.oid = d.objid
+WHERE d.deptype = 'a' AND c.relkind = 'r' AND c.relnamespace = '_timescaledb_internal'::regnamespace
+GROUP BY c.oid, c.relname, c.relacl, c.relowner
+ORDER BY c.oid;
+
+\c :TEST_DBNAME :ROLE_SUPERUSER
+DROP OWNED BY chunk_permissions_reader;
+DROP ROLE chunk_permissions_reader;
