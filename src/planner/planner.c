@@ -1486,15 +1486,6 @@ valid_hook_call(void)
 	return ts_extension_is_loaded_and_not_upgrading() && planner_hcache_exists();
 }
 
-static bool
-dml_involves_hypertable(PlannerInfo *root, Hypertable *ht, Index rti)
-{
-	Index result_rti = root->parse->resultRelation;
-	RangeTblEntry *result_rte = planner_rt_fetch(result_rti, root);
-
-	return result_rti == rti || ht->main_table_relid == result_rte->relid;
-}
-
 static void
 timescaledb_set_rel_pathlist(PlannerInfo *root, RelOptInfo *rel, Index rti, RangeTblEntry *rte)
 {
@@ -1577,7 +1568,7 @@ timescaledb_set_rel_pathlist(PlannerInfo *root, RelOptInfo *rel, Index rti, Rang
 			}
 			/* Check for UPDATE/DELETE/MERGE (DML) on compressed chunks */
 			if ((IS_UPDL_CMD(root->parse) || root->parse->commandType == CMD_MERGE) &&
-				dml_involves_hypertable(root, ht, rti))
+				bms_is_member(rti, root->all_result_relids))
 			{
 				if (ts_cm_functions->set_rel_pathlist_dml != NULL)
 				{

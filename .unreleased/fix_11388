@@ -1,0 +1,1 @@
+Fixes: #11388 Fix DELETE/UPDATE with self-referencing EXISTS on compressed hypertables
