@@ -8,7 +8,6 @@ name: Release changelog
       - '2.*.x'
     paths:
       - CHANGELOG.md
-      - '.unreleased/**'
 
 permissions:
   contents: read

@@ -83,11 +83,6 @@ extern void ts_process_utility_set_expect_chunk_modification(bool expect);
 extern TSDLLEXPORT bool ts_process_utility_is_context_nonatomic(void);
 
 /*
- * Check if we are at top level.
- */
-extern TSDLLEXPORT bool ts_process_utility_is_top_level(void);
-
-/*
  * Currently in TS ProcessUtility hook the saved ProcessUtilityContext
  * value is reset back to PROCESS_UTILITY_TOPLEVEL on normal exit but
  * is NOT reset in case of ereport exit. C procedures can call this

@@ -123,6 +123,12 @@ ts_hyperspace_get_dimension_by_attno(const Hyperspace *hs, DimensionType type, A
 {
 	int i;
 
+	/* Whole-row and system columns are never dimensions */
+	if (attno <= 0)
+	{
+		return NULL;
+	}
+
 	for (i = 0; i < hs->num_dimensions; i++)
 	{
 		const Dimension *dim = &hs->dimensions[i];
@@ -651,6 +657,28 @@ ts_dimension_scan(int32 hypertable_id, Oid main_table_relid, int16 num_dimension
 	return space;
 }
 
+/* Count the dimensions of a hypertable in the catalog. */
+int
+ts_dimension_count_by_hypertable_id(int32 hypertable_id)
+{
+	ScanKeyData scankey[1];
+
+	ScanKeyInit(&scankey[0],
+				Anum_dimension_hypertable_id_column_name_idx_hypertable_id,
+				BTEqualStrategyNumber,
+				F_INT4EQ,
+				Int32GetDatum(hypertable_id));
+
+	return dimension_scan_internal(scankey,
+								   1,
+								   NULL,
+								   NULL,
+								   0,
+								   DIMENSION_HYPERTABLE_ID_COLUMN_NAME_IDX,
+								   AccessShareLock,
+								   CurrentMemoryContext);
+}
+
 DimensionVec *
 ts_dimension_get_slices(const Dimension *dim)
 {
@@ -687,7 +715,6 @@ dimension_scan_update(int32 dimension_id, tuple_found_func tuple_found, void *da
 static ScanTupleResult
 dimension_tuple_delete(TupleInfo *ti, void *data)
 {
-	CatalogSecurityContext sec_ctx;
 	bool isnull;
 	Datum dimension_id = slot_getattr(ti->slot, Anum_dimension_id, &isnull);
 	bool *delete_slices = data;
@@ -700,9 +727,7 @@ dimension_tuple_delete(TupleInfo *ti, void *data)
 		ts_dimension_slice_delete_by_dimension_id(DatumGetInt32(dimension_id));
 	}
 
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 	ts_catalog_delete_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti));
-	ts_catalog_restore_user(&sec_ctx);
 
 	return SCAN_CONTINUE;
 }
@@ -735,7 +760,6 @@ dimension_tuple_update(TupleInfo *ti, void *data)
 	Dimension *dim = data;
 	Datum values[Natts_dimension];
 	bool nulls[Natts_dimension];
-	CatalogSecurityContext sec_ctx;
 	bool should_free;
 	HeapTuple tuple = ts_scanner_fetch_heap_tuple(ti, false, &should_free);
 	HeapTuple new_tuple;
@@ -789,9 +813,7 @@ dimension_tuple_update(TupleInfo *ti, void *data)
 	}
 
 	new_tuple = heap_form_tuple(ts_scanner_get_tupledesc(ti), values, nulls);
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 	ts_catalog_update_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti), new_tuple);
-	ts_catalog_restore_user(&sec_ctx);
 	heap_freetuple(new_tuple);
 
 	if (should_free)
@@ -809,7 +831,6 @@ dimension_insert_relation(Relation rel, int32 hypertable_id, Name colname, Oid c
 	TupleDesc desc = RelationGetDescr(rel);
 	Datum values[Natts_dimension];
 	bool nulls[Natts_dimension] = { false };
-	CatalogSecurityContext sec_ctx;
 	int32 dimension_id;
 
 	values[AttrNumberGetAttrOffset(Anum_dimension_hypertable_id)] = Int32GetDatum(hypertable_id);
@@ -856,11 +877,9 @@ dimension_insert_relation(Relation rel, int32 hypertable_id, Name colname, Oid c
 	/* no compress interval length by default */
 	nulls[AttrNumberGetAttrOffset(Anum_dimension_compress_interval_length)] = true;
 
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 	dimension_id = Int32GetDatum(ts_catalog_table_next_seq_id(ts_catalog_get(), DIMENSION));
 	values[AttrNumberGetAttrOffset(Anum_dimension_id)] = dimension_id;
 	ts_catalog_insert_values(rel, desc, values, nulls);
-	ts_catalog_restore_user(&sec_ctx);
 
 	return dimension_id;
 }
@@ -909,6 +928,19 @@ ts_dimension_get_partition_type(const Dimension *dim)
 {
 	Assert(dim != NULL);
 	return dim->partitioning != NULL ? dim->partitioning->partfunc.rettype : dim->fd.column_type;
+}
+
+/* Error out if the catalog type of the dimension column is not its actual type */
+void
+ts_dimension_check_column_type(const Dimension *dim, Oid atttypid)
+{
+	if (atttypid != dim->fd.column_type)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("type of partitioning column \"%s\" does not match its dimension",
+						NameStr(dim->fd.column_name))));
+	}
 }
 
 int
@@ -1001,12 +1033,31 @@ ts_hyperspace_calculate_point(const Hyperspace *hs, TupleTableSlot *slot)
 		bool isnull;
 		Oid dimtype;
 
+		if (d->column_attno == InvalidAttrNumber)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_COLUMN),
+					 errmsg("partitioning column \"%s\" does not exist",
+							NameStr(d->fd.column_name))));
+		}
+
 		if (NULL != d->partitioning)
 		{
 			datum = ts_partitioning_func_apply_slot(d->partitioning, slot, &isnull);
 		}
 		else
 		{
+			/* Refuse to read the value as the wrong type if the catalog is stale */
+			if (d->column_attno > slot->tts_tupleDescriptor->natts ||
+				TupleDescAttr(slot->tts_tupleDescriptor, AttrNumberGetAttrOffset(d->column_attno))
+						->atttypid != d->fd.column_type)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_DATATYPE_MISMATCH),
+						 errmsg("type of partitioning column \"%s\" does not match its dimension",
+								NameStr(d->fd.column_name))));
+			}
+
 			datum = slot_getattr(slot, d->column_attno, &isnull);
 		}
 
@@ -1969,11 +2020,25 @@ ts_range_dimension(PG_FUNCTION_ARGS)
 	PG_RETURN_POINTER(info);
 }
 
+/* Build a private DimensionInfo with only the fields set by the constructors */
+DimensionInfo *
+ts_dimension_info_from_arg(const DimensionInfo *arg)
+{
+	DimensionInfo *info = make_dimension_info((Name) &arg->colname, arg->type);
+
+	info->chunk_interval = arg->chunk_interval;
+	info->num_slices = arg->num_slices;
+	info->num_slices_is_set = arg->num_slices_is_set;
+	info->partitioning_func = arg->partitioning_func;
+	return info;
+}
+
 Datum
 ts_dimension_add_general(PG_FUNCTION_ARGS)
 {
-	DimensionInfo *info = NULL;
-	GETARG_NOTNULL_POINTER(info, 1, "dimension", DimensionInfo);
+	DimensionInfo *arg = NULL;
+	GETARG_NOTNULL_POINTER(arg, 1, "dimension", DimensionInfo);
+	DimensionInfo *info = ts_dimension_info_from_arg(arg);
 	GETARG_NOTNULL_OID(info->table_relid, 0, "hypertable");
 	if (PG_GETARG_BOOL(2))
 	{

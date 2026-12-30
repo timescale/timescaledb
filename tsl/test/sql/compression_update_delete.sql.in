@@ -1996,3 +1996,34 @@ SELECT count(*) FROM cagg_inval_no_minmax WHERE gauge = 1;
 RESET timescaledb.auto_sparse_indexes;
 
 
+
+-- DELETE with ctid conditions must not delete whole compressed batches
+CREATE TABLE delete_tid(time timestamptz NOT NULL, device int, value float)
+  WITH (tsdb.hypertable, tsdb.segmentby='device', tsdb.orderby='time');
+INSERT INTO delete_tid
+SELECT '2025-01-01 00:00:00+00'::timestamptz + (i * interval '1 minute'), i % 2, i
+FROM generate_series(1, 100) i;
+SELECT count(compress_chunk(c)) FROM show_chunks('delete_tid') c;
+SET enable_seqscan = off;
+BEGIN;
+:EXPLAIN DELETE FROM delete_tid WHERE ctid = '(0,1)';
+SELECT count(*) FROM delete_tid;
+ROLLBACK;
+BEGIN;
+:EXPLAIN DELETE FROM delete_tid WHERE ctid = ANY(ARRAY['(0,1)', '(0,2)']::tid[]);
+SELECT count(*) FROM delete_tid;
+ROLLBACK;
+BEGIN;
+:EXPLAIN DELETE FROM delete_tid WHERE ctid = '(0,1)' OR ctid = '(0,2)';
+SELECT count(*) FROM delete_tid;
+ROLLBACK;
+BEGIN;
+:EXPLAIN DELETE FROM delete_tid WHERE ctid < '(1,0)';
+SELECT count(*) FROM delete_tid;
+ROLLBACK;
+BEGIN;
+DELETE FROM delete_tid WHERE ctid = '(0,1)' AND device = 1;
+SELECT count(*) FROM delete_tid;
+ROLLBACK;
+RESET enable_seqscan;
+DROP TABLE delete_tid;

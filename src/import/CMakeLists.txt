@@ -1,5 +1,4 @@
 set(SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/utils/adt/selfuncs.c
     ${CMAKE_CURRENT_SOURCE_DIR}/optimizer/path/allpaths.c
     ${CMAKE_CURRENT_SOURCE_DIR}/optimizer/plan/createplan.c
     ${CMAKE_CURRENT_SOURCE_DIR}/commands/cluster.c

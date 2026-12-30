@@ -9,6 +9,7 @@
 #include <executor/executor.h>
 #include <nodes/extensible.h>
 #include <nodes/plannodes.h>
+#include <utils/builtins.h>
 #include <utils/rel.h>
 
 #include "columnar_index_scan.h"
@@ -43,7 +44,32 @@ columnar_index_scan_begin(CustomScanState *node, EState *estate, int eflags)
 	}
 
 	Assert(list_length(cscan->custom_plans) == 1);
-	node->custom_ps = list_make1(ExecInitNode(linitial(cscan->custom_plans), estate, eflags));
+	PlanState *child_ps = ExecInitNode(linitial(cscan->custom_plans), estate, eflags);
+	node->custom_ps = list_make1(child_ps);
+
+	/* Check that the compressed columns have the types the output expects. */
+	TupleDesc child_desc = ExecGetResultType(child_ps);
+	TupleDesc result_desc = node->ss.ps.ps_ResultTupleSlot->tts_tupleDescriptor;
+	for (i = 0; i < num_outputs; i++)
+	{
+		if (state->child_resnos[i] == TableOidAttributeNumber)
+		{
+			continue;
+		}
+
+		Oid expected_typid = TupleDescAttr(result_desc, i)->atttypid;
+		Oid child_typid =
+			TupleDescAttr(child_desc, AttrNumberGetAttrOffset(state->child_resnos[i]))->atttypid;
+		if (child_typid != expected_typid)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("compressed data of chunk \"%s\" has a column of type %s instead of %s",
+							RelationGetRelationName(node->ss.ss_currentRelation),
+							format_type_be(child_typid),
+							format_type_be(expected_typid))));
+		}
+	}
 }
 
 static TupleTableSlot *

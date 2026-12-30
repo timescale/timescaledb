@@ -19,6 +19,7 @@ setup
                join pg_inherits inh
                on (cl.oid = inh.inhrelid)
                where inh.inhparent = hypertable
+               order by cl.oid
                limit 2
         )
         select array_agg(ch.oid) into chunks_arr
@@ -254,6 +255,14 @@ step "s7_fail_merge" {
     call merge_chunks(getchunk('readings', 0), getchunk('readings', 1), concurrently => true);
 }
 
+step "s7_compress_chunks" {
+    select count(compress_chunk(ch)) from show_chunks('readings') ch;
+}
+
+step "s7_decompress_chunks" {
+    select count(decompress_chunk(ch)) from show_chunks('readings') ch;
+}
+
 # Run 4 backends:
 #
 # s1: will read data in REPEATABLE READ (should not see changes after merge)
@@ -320,3 +329,6 @@ permutation "wp_after_first_commit_on" "s5_merge_1_2_concurrently" "s2_lock_chun
 
 # Test concurrent merges that are different but has the same result chunk
 permutation "wp_before_rewrite_on" "s1_show_chunks" "s5_merge_1_2_concurrently" "s6_merge_1_3_concurrently" "wp_before_rewrite_off" "s1_show_chunks"
+
+# Decompress after a failed merge of compressed chunks and run cleanup
+permutation "s7_compress_chunks" "wp_fail_merge_on" "s7_fail_merge" "wp_fail_merge_off" "s5_show_merge_rels" "s7_decompress_chunks" "s5_show_merge_rels" "s5_merge_cleanup"

@@ -572,3 +572,41 @@ CREATE UNIQUE INDEX ok_idx ON :CHUNK (device_id, ts);
 SELECT indisunique FROM pg_index WHERE indexrelid::regclass::text LIKE '%ok_idx';
 DROP TABLE i9720;
 
+
+-- decompression must not write NULL into NOT NULL columns
+CREATE TABLE decomp_nn(ts timestamptz NOT NULL, device int NOT NULL, v int NOT NULL, w int);
+SELECT create_hypertable('decomp_nn', 'ts');
+ALTER TABLE decomp_nn SET (timescaledb.compress, timescaledb.compress_segmentby = 'device', timescaledb.compress_orderby = 'ts');
+INSERT INTO decomp_nn VALUES ('2026-01-01 00:00+00', 1, 1, 1), ('2026-01-01 00:01+00', 1, 2, NULL);
+SELECT count(compress_chunk(ch)) FROM show_chunks('decomp_nn') ch;
+
+SELECT ch AS "CHUNK", cs.compress_relid AS "COMPRESSED_CHUNK"
+FROM show_chunks('decomp_nn') ch
+JOIN _timescaledb_catalog.compression_settings cs ON cs.relid = ch \gset
+
+\set ON_ERROR_STOP 0
+-- NULL segmentby value
+BEGIN;
+UPDATE :COMPRESSED_CHUNK SET device = NULL;
+SELECT decompress_chunk(:'CHUNK');
+ROLLBACK;
+-- NULL compressed column without a missing default
+BEGIN;
+UPDATE :COMPRESSED_CHUNK SET v = NULL;
+SELECT decompress_chunk(:'CHUNK');
+ROLLBACK;
+-- NULL values inside a compressed batch
+BEGIN;
+UPDATE :COMPRESSED_CHUNK SET v = w;
+SELECT decompress_chunk(:'CHUNK');
+ROLLBACK;
+-- DML that decompresses the batch
+BEGIN;
+UPDATE :COMPRESSED_CHUNK SET v = w;
+UPDATE decomp_nn SET w = 5 WHERE device = 1;
+ROLLBACK;
+\set ON_ERROR_STOP 1
+
+SELECT count(decompress_chunk(ch)) FROM show_chunks('decomp_nn') ch;
+SELECT * FROM decomp_nn ORDER BY ts;
+DROP TABLE decomp_nn;

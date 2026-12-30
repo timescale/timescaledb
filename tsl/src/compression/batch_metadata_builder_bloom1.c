@@ -9,6 +9,7 @@
 #include <catalog/pg_collation_d.h>
 #include <common/hashfn.h>
 #include <funcapi.h>
+#include <parser/parse_coerce.h>
 #include <utils/builtins.h>
 #include <utils/typcache.h>
 
@@ -214,6 +215,23 @@ bloom1_get_hash_function(Oid type, FmgrInfo **finfo)
 			*finfo = &entry->hash_extended_proc_finfo;
 			return entry->hash_extended_proc_finfo.fn_addr;
 	}
+}
+
+static bool
+is_int_type(Oid typid)
+{
+	return typid == INT2OID || typid == INT4OID || typid == INT8OID;
+}
+
+/*
+ * Check that a value of value_type hashes like a value of column_type in the
+ * bloom filter. Our integer hashes match across the integer types.
+ */
+bool
+bloom1_hash_accepts_type(Oid value_type, Oid column_type)
+{
+	return IsBinaryCoercible(value_type, column_type) ||
+		   (is_int_type(value_type) && is_int_type(column_type));
 }
 
 static void

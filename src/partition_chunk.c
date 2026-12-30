@@ -23,6 +23,7 @@
 #include "hypertable_cache.h"
 
 #include "partition_chunk.h"
+#include "utils.h"
 
 void _executor_init(void);
 void _executor_fini(void);
@@ -97,24 +98,6 @@ ts_partition_cache_insert_chunk(const Hypertable *ht, Oid chunk_relid)
 	MemoryContext oldctx = MemoryContextSwitchTo(PartChunkCacheCxt);
 	entry->chunk_oids = lappend_oid(entry->chunk_oids, chunk_relid);
 	MemoryContextSwitchTo(oldctx);
-}
-
-/*
- * Get a partition cache entry by hypertable relid.
- */
-PartChunkCacheEntry *
-ts_partition_cache_get_by_hypertable(Oid ht_relid)
-{
-	PartChunkCacheEntry *entry;
-
-	if (PartChunkCache == NULL)
-	{
-		return NULL;
-	}
-
-	entry = (PartChunkCacheEntry *) hash_search(PartChunkCache, &ht_relid, HASH_FIND, NULL);
-
-	return entry;
 }
 
 /*
@@ -391,12 +374,7 @@ partition_chunk_attach(const Hypertable *ht, const Chunk *chunk)
 								 0),
 	};
 
-	LOCKMODE lockmode = AlterTableGetLockLevel(alterstmt.cmds);
-	AlterTableUtilityContext atcontext = {
-		.relid = AlterTableLookupRelation(&alterstmt, lockmode),
-	};
-
-	AlterTable(&alterstmt, lockmode, &atcontext);
+	ts_alter_table_stmt_with_event_trigger(&alterstmt);
 }
 
 /*

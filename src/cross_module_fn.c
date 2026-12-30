@@ -400,6 +400,8 @@ TSDLLEXPORT CrossModuleFunctions ts_cm_functions_default = {
 	.compressed_data_decompress_reverse = error_no_default_fn_pg_community,
 	.compressed_data_column_size = error_no_default_fn_pg_community,
 	.compressed_data_to_array = error_no_default_fn_pg_community,
+	.compressed_data_info = error_no_default_fn_pg_community,
+	.compressed_data_has_nulls = error_no_default_fn_pg_community,
 	.decompress_batch = error_no_default_fn_pg_community,
 	.deltadelta_compressor_append = error_no_default_fn_pg_community,
 	.deltadelta_compressor_finish = error_no_default_fn_pg_community,
@@ -439,6 +441,8 @@ TSDLLEXPORT CrossModuleFunctions ts_cm_functions_default = {
 
 	.detach_chunk = error_no_default_fn_pg_community,
 	.attach_chunk = error_no_default_fn_pg_community,
+
+	.estimate_compressed_batch_size = error_no_default_fn_pg_community,
 
 	.hypertable_get_tenant_tracking_info = error_no_default_fn_pg_community,
 	.tenant_tracking_map = error_no_default_fn_pg_community,

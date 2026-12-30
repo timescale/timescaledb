@@ -229,7 +229,113 @@ SELECT count(*), sum(v0), sum(v1), sum(v2), sum(v3) FROM testtable WHERE time >=
                      Output: _hyper_1_2_chunk.v0, _hyper_1_2_chunk.v1, _hyper_1_2_chunk.v2, _hyper_1_2_chunk.v3
                      Filter: (_hyper_1_2_chunk."time" >= ('2000-01-01 00:00:00+0'::cstring)::timestamp with time zone)
 
+SELECT device_id, count(*), sum(v0), sum(v1), sum(v2), sum(v3) FROM testtable
+WHERE time >= '2000-01-01 00:00:00+0'
+    AND time <= '2000-02-01 00:00:00+0'
+GROUP BY device_id
+ORDER BY device_id, count(*) DESC
+;
+ device_id | count | sum | sum | sum | sum 
+-----------+-------+-----+-----+-----+-----
+         1 |    20 |  40 |  60 |  30 |    
+         2 |    20 |  60 |  80 |  50 |    
+         3 |    20 |  80 | 100 |  70 |    
+         4 |    20 | 100 | 120 |  90 |    
+         5 |    20 | 120 | 140 | 110 |    
+
+SELECT device_id, count(*), sum(v0), sum(v1), sum(v2), sum(v3) FROM testtable
+WHERE time >= '2000-01-01 00:00:00+0'
+    AND time <= '2000-02-01 00:00:00+0'
+    AND device_id = 1
+GROUP BY device_id
+ORDER BY device_id, count(*) DESC
+;
+ device_id | count | sum | sum | sum | sum 
+-----------+-------+-----+-----+-----+-----
+         1 |    20 |  40 |  60 |  30 |    
+
+SELECT device_id, count(*), sum(v0), sum(v1), sum(v2), sum(v3) FROM testtable
+WHERE time >= '2000-01-01 00:00:00+0'
+    AND time <= '2000-02-01 00:00:00+0'
+    AND device_id = -1
+GROUP BY device_id
+ORDER BY device_id, count(*) DESC
+;
+ device_id | count | sum | sum | sum | sum 
+-----------+-------+-----+-----+-----+-----
+
 RESET enable_hashagg;
+-- Unhashable grouping
+SELECT (device_id % 4)::bit(4), sum(v0) FROM testtable GROUP BY 1 ORDER BY 1, 2;
+ bit  | sum 
+------+-----
+ 0000 | 100
+ 0001 | 160
+ 0010 |  60
+ 0011 |  80
+
+-- Unsortable grouping
+SELECT (device_id % 2)::text::xid, sum(v0) FROM testtable GROUP BY 1 ORDER BY 2;
+ xid | sum 
+-----+-----
+   0 | 160
+   1 | 240
+
+SET enable_hashagg to OFF;
+SELECT (device_id % 2)::text::xid, sum(v0) FROM testtable GROUP BY 1 ORDER BY 2;
+ xid | sum 
+-----+-----
+   0 | 160
+   1 | 240
+
+RESET enable_hashagg;
+-- GROUP BY with column equated to constant has different semantics than no
+-- GROUP BY clause at all.
+SELECT device_id, count(*), sum(v0) FROM testtable WHERE device_id = -1 GROUP BY device_id;
+ device_id | count | sum 
+-----------+-------+-----
+
+:PREFIX
+SELECT device_id, count(*), sum(v0) FROM testtable WHERE device_id = -1 GROUP BY device_id;
+--- QUERY PLAN ---
+ Finalize GroupAggregate (actual rows=0.00 loops=1)
+   Output: testtable.device_id, count(*), sum(testtable.v0)
+   ->  Append (actual rows=0.00 loops=1)
+         ->  Custom Scan (VectorAgg) (actual rows=0.00 loops=1)
+               Output: _hyper_1_1_chunk.device_id, (PARTIAL count(*)), (PARTIAL sum(_hyper_1_1_chunk.v0))
+               Grouping Policy: per compressed batch
+               ->  Custom Scan (ColumnarScan) on _timescaledb_internal._hyper_1_1_chunk (never executed)
+                     Output: _hyper_1_1_chunk.device_id, _hyper_1_1_chunk.v0
+                     Chunk Status: PARTIAL
+                     Bulk Decompression: true
+                     ->  Seq Scan on _timescaledb_internal._hyper_1_1_chunk_compressed (actual rows=0.00 loops=1)
+                           Output: _hyper_1_1_chunk_compressed._ts_meta_count, _hyper_1_1_chunk_compressed.device_id, _hyper_1_1_chunk_compressed.filter_1, _hyper_1_1_chunk_compressed.filler_2, _hyper_1_1_chunk_compressed.filler_3, _hyper_1_1_chunk_compressed._ts_meta_min_1, _hyper_1_1_chunk_compressed._ts_meta_max_1, _hyper_1_1_chunk_compressed._ts_meta_v2_first_time, _hyper_1_1_chunk_compressed._ts_meta_v2_last_time, _hyper_1_1_chunk_compressed."time", _hyper_1_1_chunk_compressed.v0, _hyper_1_1_chunk_compressed.v1, _hyper_1_1_chunk_compressed.v2, _hyper_1_1_chunk_compressed.v3
+                           Filter: (_hyper_1_1_chunk_compressed.device_id = '-1'::integer)
+                           Rows Removed by Filter: 5
+         ->  Partial GroupAggregate (actual rows=0.00 loops=1)
+               Output: _hyper_1_1_chunk.device_id, PARTIAL count(*), PARTIAL sum(_hyper_1_1_chunk.v0)
+               ->  Seq Scan on _timescaledb_internal._hyper_1_1_chunk (actual rows=0.00 loops=1)
+                     Output: _hyper_1_1_chunk.device_id, _hyper_1_1_chunk.v0
+                     Filter: (_hyper_1_1_chunk.device_id = '-1'::integer)
+                     Rows Removed by Filter: 25
+         ->  Custom Scan (VectorAgg) (actual rows=0.00 loops=1)
+               Output: _hyper_1_2_chunk.device_id, (PARTIAL count(*)), (PARTIAL sum(_hyper_1_2_chunk.v0))
+               Grouping Policy: per compressed batch
+               ->  Custom Scan (ColumnarScan) on _timescaledb_internal._hyper_1_2_chunk (never executed)
+                     Output: _hyper_1_2_chunk.device_id, _hyper_1_2_chunk.v0
+                     Chunk Status: PARTIAL
+                     Bulk Decompression: true
+                     ->  Seq Scan on _timescaledb_internal._hyper_1_2_chunk_compressed (actual rows=0.00 loops=1)
+                           Output: _hyper_1_2_chunk_compressed._ts_meta_count, _hyper_1_2_chunk_compressed.device_id, _hyper_1_2_chunk_compressed.filter_1, _hyper_1_2_chunk_compressed.filler_2, _hyper_1_2_chunk_compressed.filler_3, _hyper_1_2_chunk_compressed._ts_meta_min_1, _hyper_1_2_chunk_compressed._ts_meta_max_1, _hyper_1_2_chunk_compressed._ts_meta_v2_first_time, _hyper_1_2_chunk_compressed._ts_meta_v2_last_time, _hyper_1_2_chunk_compressed."time", _hyper_1_2_chunk_compressed.v0, _hyper_1_2_chunk_compressed.v1, _hyper_1_2_chunk_compressed.v2, _hyper_1_2_chunk_compressed.v3
+                           Filter: (_hyper_1_2_chunk_compressed.device_id = '-1'::integer)
+                           Rows Removed by Filter: 5
+         ->  Partial GroupAggregate (actual rows=0.00 loops=1)
+               Output: _hyper_1_2_chunk.device_id, PARTIAL count(*), PARTIAL sum(_hyper_1_2_chunk.v0)
+               ->  Seq Scan on _timescaledb_internal._hyper_1_2_chunk (actual rows=0.00 loops=1)
+                     Output: _hyper_1_2_chunk.device_id, _hyper_1_2_chunk.v0
+                     Filter: (_hyper_1_2_chunk.device_id = '-1'::integer)
+                     Rows Removed by Filter: 25
+
 -- Check chunk exclusion for index scans
 SET enable_seqscan = OFF;
 SELECT count(*), sum(v0), sum(v1), sum(v2), sum(v3) FROM testtable WHERE time >= '2000-01-09 00:00:00+0'::text::timestamptz AND time <= '2000-02-01 00:00:00+0'::text::timestamptz;
@@ -580,13 +686,13 @@ GROUP BY ts, sensor_id ORDER BY ts, sensor_id LIMIT 5;
 --- QUERY PLAN ---
  Limit (actual rows=5.00 loops=1)
    Output: sensor_readings.ts, sensor_readings.sensor_id, (count(*))
-   ->  Finalize GroupAggregate (actual rows=5.00 loops=1)
-         Output: sensor_readings.ts, sensor_readings.sensor_id, count(*)
-         Group Key: sensor_readings.ts, sensor_readings.sensor_id
-         ->  Sort (actual rows=6.00 loops=1)
-               Output: sensor_readings.ts, sensor_readings.sensor_id, (PARTIAL count(*))
-               Sort Key: sensor_readings.ts, sensor_readings.sensor_id
-               Sort Method: quicksort 
+   ->  Sort (actual rows=5.00 loops=1)
+         Output: sensor_readings.ts, sensor_readings.sensor_id, (count(*))
+         Sort Key: sensor_readings.ts, sensor_readings.sensor_id
+         Sort Method: top-N heapsort 
+         ->  Finalize HashAggregate (actual rows=3000.00 loops=1)
+               Output: sensor_readings.ts, sensor_readings.sensor_id, count(*)
+               Group Key: sensor_readings.ts, sensor_readings.sensor_id
                ->  Custom Scan (ChunkAppend) on public.sensor_readings (actual rows=3000.00 loops=1)
                      Output: sensor_readings.ts, sensor_readings.sensor_id, (PARTIAL count(*))
                      Order: sensor_readings.ts

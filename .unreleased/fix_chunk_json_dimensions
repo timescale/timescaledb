@@ -1,0 +1,1 @@
+Fixes: #11304 Fix out-of-bounds read in show_chunk and create_chunk when a dimension is added concurrently

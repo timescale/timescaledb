@@ -82,11 +82,9 @@ FROM
   generate_series(1, 40) j;
 
 SELECT
-  substr(compress_chunk(tableoid::REGCLASS)::TEXT, 1, 29)
+  count(compress_chunk(c))
 FROM
-  tickers
-GROUP BY
-  tableoid;
+  show_chunks('tickers') c;
 
 SELECT
   *

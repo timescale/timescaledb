@@ -1,0 +1,1 @@
+Fixes: #11301 Fix crash when nested planning fails while building a hypertable cache entry

@@ -1170,6 +1170,20 @@ ts_tenant_tracker_get_info(TenantTracking *tracking, TenantTrackerInfo *info)
 }
 
 /*
+ * True if the active generation is INVALID.  Unsynchronized read: the caller
+ * holds the cagg tuple lock, so no flush rotates underneath, and INVALID is
+ * sticky until a flush.
+ */
+bool
+ts_tenant_tracker_active_generation_is_invalid(TenantTracking *tracking)
+{
+	uint32 gen = pg_atomic_read_u32(&tracking->active_gen);
+	TenantGeneration *generation = &tracking->generations[gen];
+
+	return pg_atomic_read_u32(&generation->status) == TENANT_TRACKER_INVALID;
+}
+
+/*
  * Walk the tracker map once.  With result == NULL this only counts the entries;
  * otherwise it fills up to `capacity` of them and stops.  Returns how many
  * entries it saw / stored.

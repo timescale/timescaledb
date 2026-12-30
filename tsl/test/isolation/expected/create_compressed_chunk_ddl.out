@@ -1,0 +1,59 @@
+Parsed test spec with 3 sessions
+
+starting permutation: c_begin c_create a_alter_type c_commit s_columns s_query
+step c_begin: BEGIN;
+step c_create: 
+    SELECT _timescaledb_functions.create_compressed_chunk(ch, 'custom_compressed', 8192, 8192, 16384, 8192, 8192, 16384, 1, 1) IS NOT NULL AS created
+    FROM show_chunks('metrics') ch;
+
+created
+-------
+t      
+
+step a_alter_type: ALTER TABLE custom_compressed ALTER COLUMN device_id TYPE varchar; <waiting ...>
+step c_commit: COMMIT;
+step a_alter_type: <... completed>
+ERROR:  operation not supported on chunk tables
+step s_columns: 
+    SELECT attname, atttypid::regtype FROM pg_attribute
+    WHERE attrelid = 'custom_compressed'::regclass AND attname IN ('device_id', 'device');
+
+attname  |atttypid
+---------+--------
+device_id|text    
+
+step s_query: SELECT device_id, val FROM metrics ORDER BY time;
+device_id|val
+---------+---
+d1       |  1
+d1       |  1
+
+
+starting permutation: c_begin c_create a_rename c_commit s_columns s_query
+step c_begin: BEGIN;
+step c_create: 
+    SELECT _timescaledb_functions.create_compressed_chunk(ch, 'custom_compressed', 8192, 8192, 16384, 8192, 8192, 16384, 1, 1) IS NOT NULL AS created
+    FROM show_chunks('metrics') ch;
+
+created
+-------
+t      
+
+step a_rename: ALTER TABLE custom_compressed RENAME COLUMN device_id TO device; <waiting ...>
+step c_commit: COMMIT;
+step a_rename: <... completed>
+ERROR:  cannot rename column "device_id" of hypertable chunk "custom_compressed"
+step s_columns: 
+    SELECT attname, atttypid::regtype FROM pg_attribute
+    WHERE attrelid = 'custom_compressed'::regclass AND attname IN ('device_id', 'device');
+
+attname  |atttypid
+---------+--------
+device_id|text    
+
+step s_query: SELECT device_id, val FROM metrics ORDER BY time;
+device_id|val
+---------+---
+d1       |  1
+d1       |  1
+

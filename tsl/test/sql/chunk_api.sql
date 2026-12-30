@@ -299,6 +299,8 @@ CREATE TABLE extracol_chunk (time timestamptz NOT NULL, device int, temp float, 
 CREATE TABLE outofrange_chunk (time timestamptz NOT NULL, device int, temp float, CONSTRAINT chunkapi_temp_check CHECK (temp > 0));
 INSERT INTO outofrange_chunk VALUES ('2018-01-01 05:00:00-8', 1, 23.4), ('2018-11-11 05:00:00-8', 1, 23.4);
 
+TRUNCATE chunkapi;
+
 \c :TEST_DBNAME unprivileged
 \set ON_ERROR_STOP 0
 -- Should not display information about "extracol_chunk"
@@ -314,3 +316,198 @@ DROP TABLE extracol_chunk cascade;
 DROP TABLE outofrange_chunk cascade;
 DROP TABLE chunkapi cascade;
 DROP TABLE devices cascade;
+
+-- Test that a user cannot create a table in a schema where the user has no create privilege
+-- by using create_chunk(..., chunk_table).
+CREATE USER unprivileged;
+
+CREATE SCHEMA unprivileged_schema;
+GRANT USAGE ON SCHEMA unprivileged_schema TO unprivileged;   -- USAGE only, NO create
+
+CREATE SCHEMA privileged_schema;
+
+GRANT ALL ON SCHEMA privileged_schema TO unprivileged;
+ALTER DEFAULT PRIVILEGES IN SCHEMA privileged_schema GRANT ALL ON TABLES TO unprivileged;
+
+\c :TEST_DBNAME unprivileged
+CREATE TABLE privileged_schema.ht(ts timestamptz NOT NULL, v int);
+SELECT table_name FROM create_hypertable('privileged_schema.ht','ts');
+CREATE TABLE privileged_schema.chunkt(ts timestamptz NOT NULL, v int);
+INSERT INTO privileged_schema.chunkt VALUES ('2018-01-01', 7);
+
+\set ON_ERROR_STOP 0
+-- Should not create a table in a schema with no privileges
+CREATE TABLE unprivileged_schema.control_check(x int);
+
+-- Should not create a table in a schema with no privileges via "create_chunk"
+SELECT schema_name, table_name, created
+FROM _timescaledb_functions.create_chunk(
+       'privileged_schema.ht',
+       '{"ts": [1514419200000000, 1515024000000000]}'::jsonb,
+       'unprivileged_schema','control_check','privileged_schema.chunkt');
+\set ON_ERROR_STOP 1
+
+-- If schema is omitted it will default to _timescaledb_internal, OK to create chunk in this schema
+SELECT schema_name, created
+FROM _timescaledb_functions.create_chunk(
+       'privileged_schema.ht',
+       '{"ts": [1514419200000000, 1515024000000000]}'::jsonb,
+       NULL, NULL,'privileged_schema.chunkt');
+
+drop table privileged_schema.ht cascade;
+
+\c :TEST_DBNAME :ROLE_SUPERUSER;
+
+REVOKE USAGE ON SCHEMA unprivileged_schema FROM unprivileged;
+ALTER DEFAULT PRIVILEGES IN SCHEMA privileged_schema REVOKE ALL ON TABLES FROM unprivileged;
+REVOKE ALL ON SCHEMA privileged_schema FROM unprivileged;
+DROP USER unprivileged;
+
+DROP SCHEMA unprivileged_schema CASCADE;
+DROP SCHEMA privileged_schema CASCADE;
+
+-- Should bail out when creating a chunk from non-table object or attaching non-table object as a chunk
+CREATE TABLE ht(ts timestamptz NOT NULL, v int);
+SELECT table_name FROM create_hypertable('ht', 'ts');
+
+CREATE VIEW v_chunk AS SELECT '2018-01-01'::timestamptz AS ts, 7 AS v;
+
+\set ON_ERROR_STOP 0
+SELECT schema_name, table_name, created
+FROM _timescaledb_functions.create_chunk(
+    'ht',
+    '{"ts": [1514419200000000, 1515024000000000]}'::jsonb,
+    'public', NULL, 'v_chunk');
+
+CALL attach_chunk('ht','v_chunk','{"time":[0,1000000]}');
+\set ON_ERROR_STOP 1
+
+drop table ht cascade;
+drop view v_chunk cascade;
+
+-- Report (instead of crash) when chunk source table has NULLs in dimension column
+CREATE TABLE ht(ts timestamptz NOT NULL, v int);
+SELECT table_name FROM create_hypertable('ht', 'ts');
+
+CREATE TABLE chunk_t(ts timestamptz, v int);
+INSERT INTO chunk_t VALUES (NULL, 42);
+
+-- Should report on NOT NULL dimension column violation when attaching, or creating chunk with, a chunk table
+\set ON_ERROR_STOP 0
+SELECT schema_name, table_name, created
+FROM _timescaledb_functions.create_chunk(
+    'ht',
+    '{"ts": [1514419200000000, 1515024000000000]}'::jsonb,
+    'public', NULL, 'chunk_t');
+
+CALL attach_chunk('ht','chunk_t','{"ts": [1514419200000000, 1515024000000000]}'::jsonb);
+\set ON_ERROR_STOP 1
+
+-- Chunk source table not having hypertable columns should not crash
+drop table chunk_t cascade;
+
+CREATE TABLE chunk_t(v int);
+INSERT INTO chunk_t VALUES (42);
+
+\set ON_ERROR_STOP 0
+SELECT schema_name, table_name, created
+FROM _timescaledb_functions.create_chunk(
+    'ht',
+    '{"ts": [1514419200000000, 1515024000000000]}'::jsonb,
+    'public', NULL, 'chunk_t');
+
+CALL attach_chunk('ht','chunk_t','{"ts": [1514419200000000, 1515024000000000]}'::jsonb);
+\set ON_ERROR_STOP 1
+
+drop table ht cascade;
+drop table chunk_t cascade;
+
+-- Check for type mismatch between chunk source table and hypertable columns
+CREATE TABLE ht(id uuid NOT NULL, v int);
+SELECT table_name FROM create_hypertable('ht', 'id');
+
+CREATE TABLE chunk_t(id bigint NOT NULL, v int);
+INSERT INTO chunk_t VALUES (42, 1);
+
+-- Should not crash
+\set ON_ERROR_STOP 0
+SELECT schema_name, table_name, created
+FROM _timescaledb_functions.create_chunk(
+    'ht',
+    '{"id": [0, 1000000]}'::jsonb,
+    'public', NULL, 'chunk_t');
+
+CALL attach_chunk('ht','chunk_t', '{"id": [0, 1000000]}'::jsonb);
+\set ON_ERROR_STOP 1
+
+-- Check that non-existing Oid for a chunk source table gives correct error message
+\set ON_ERROR_STOP 0
+SELECT * FROM _timescaledb_functions.create_chunk(
+    'ht',
+    '{"id": [0, 1000000]}'::jsonb,
+    NULL, NULL, 2000000000::regclass);
+
+\set ON_ERROR_STOP 1
+
+drop table ht cascade;
+drop table chunk_t cascade;
+
+-- Should validate that start range <= end range
+CREATE TABLE ht(time bigint NOT NULL, v int);
+SELECT table_name FROM create_hypertable('ht','time', chunk_time_interval=>1000000);
+CREATE TABLE chunk_t(time bigint NOT NULL, v int);
+
+\set ON_ERROR_STOP 0
+SELECT schema_name, table_name, created
+FROM _timescaledb_functions.create_chunk('ht','{"time":[2500,1500]}');
+
+CALL attach_chunk('ht','chunk_t', '{"time":[2500,1500]}');
+\set ON_ERROR_STOP 1
+
+drop table ht cascade;
+drop table chunk_t cascade;
+
+-- Attach a chunk table whose columns are in a different order than the hypertable
+CREATE TABLE ht_reorder(time timestamptz NOT NULL, device text NOT NULL, value bigint, UNIQUE (device, time));
+SELECT table_name FROM create_hypertable('ht_reorder', 'time');
+CREATE INDEX ht_reorder_expr_idx ON ht_reorder (lower(device)) WHERE value > 0;
+CREATE TABLE chunk_reorder(time timestamptz NOT NULL, value bigint, device text NOT NULL);
+INSERT INTO chunk_reorder VALUES ('2025-01-01 00:00+00', 1, 'a'), ('2025-01-01 00:01+00', 2, 'b');
+CALL attach_chunk('ht_reorder', 'chunk_reorder', '{"time": ["2025-01-01 00:00+00", "2025-01-02 00:00+00"]}');
+CREATE INDEX ht_reorder_value_idx ON ht_reorder (value);
+CREATE INDEX ht_reorder_device_idx ON ht_reorder (device) WITH (timescaledb.transaction_per_chunk);
+SELECT indexrelid::regclass, pg_get_indexdef(indexrelid) FROM pg_index WHERE indrelid = 'chunk_reorder'::regclass ORDER BY 1;
+\set ON_ERROR_STOP 0
+INSERT INTO ht_reorder VALUES ('2025-01-01 00:00+00', 'a', 3);
+\set ON_ERROR_STOP 1
+SET enable_seqscan TO off;
+SELECT device, value FROM ht_reorder WHERE device = 'b';
+SELECT device, value FROM ht_reorder WHERE lower(device) = 'a' AND value > 0;
+RESET enable_seqscan;
+DROP TABLE ht_reorder;
+
+-- "attach_chunk" must not accept an INVALID index as the chunk's copy of a hypertable index.
+CREATE TABLE inv_ht (ts timestamptz NOT NULL, a int NOT NULL, b int);
+SELECT table_name FROM create_hypertable('inv_ht', 'ts', chunk_time_interval => interval '1 day', create_default_indexes => false);
+CREATE UNIQUE INDEX inv_ht_uq ON inv_ht (ts, a);
+
+CREATE TABLE inv_stage (ts timestamptz NOT NULL, a int NOT NULL, b int);
+INSERT INTO inv_stage VALUES ('2026-01-02 00:00+00', 1, 1), ('2026-01-02 00:00+00', 1, 2);
+
+-- The CONCURRENTLY build fails on the duplicate rows and leaves an INVALID index
+\set ON_ERROR_STOP 0
+CREATE UNIQUE INDEX CONCURRENTLY inv_stage_uq ON inv_stage (ts, a);
+\set ON_ERROR_STOP 1
+
+-- the index exists but is not valid
+SELECT indexrelid::regclass AS index, indisvalid
+FROM pg_index WHERE indrelid = 'inv_stage'::regclass ORDER BY 1;
+
+-- Attaching must not silently adopt the INVALID index; it has to build a valid
+-- unique index, which fails because of the duplicate rows.
+\set ON_ERROR_STOP 0
+CALL attach_chunk('inv_ht', 'inv_stage', '{"ts": ["2026-01-02 00:00+00", "2026-01-03 00:00+00"]}');
+\set ON_ERROR_STOP 1
+
+drop table inv_ht cascade;
+drop table inv_stage cascade;

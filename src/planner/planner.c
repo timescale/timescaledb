@@ -4,6 +4,7 @@
  * LICENSE-APACHE for a copy of the license.
  */
 #include <postgres.h>
+#include <access/table.h>
 #include <access/tsmapi.h>
 #include <access/xact.h>
 #include <catalog/namespace.h>
@@ -120,8 +121,6 @@ static planner_hook_type prev_planner_hook;
 static set_rel_pathlist_hook_type prev_set_rel_pathlist_hook;
 static build_simple_rel_hook_type prev_get_relation_info_hook;
 static create_upper_paths_hook_type prev_create_upper_paths_hook;
-static void cagg_reorder_groupby_clause(RangeTblEntry *subq_rte, Index rtno, List *outer_sortcl,
-										List *outer_tlist);
 
 /*
  * We mark range table entries (RTEs) in a query with TS_CTE_EXPAND if we'd like
@@ -158,16 +157,17 @@ ts_add_baserel_cache_entry_for_chunk(Oid chunk_reloid, Hypertable *hypertable)
 	Assert(hypertable != NULL);
 	Assert(ts_baserel_info != NULL);
 
+	Assert(ts_chunk_get_hypertable_id_by_reloid(chunk_reloid) == hypertable->fd.id);
+
 	bool found = false;
 	BaserelInfoEntry *entry = BaserelInfo_insert(ts_baserel_info, chunk_reloid, &found);
 	if (found)
 	{
 		/* Already cached. */
 		Assert(entry->ht != NULL);
+		Assert(entry->ht->fd.id == hypertable->fd.id);
 		return;
 	}
-
-	Assert(ts_chunk_get_hypertable_id_by_reloid(chunk_reloid) == hypertable->fd.id);
 
 	/* Fill the cache entry. */
 	entry->ht = hypertable;
@@ -445,7 +445,6 @@ preprocess_query(Node *node, PreprocessQueryContext *context)
 		Query *prev_query;
 		Cache *hcache = planner_hcache_get();
 		ListCell *lc;
-		Index rti = 1;
 		bool ret;
 
 		if (ts_guc_enable_foreign_key_propagation)
@@ -460,16 +459,6 @@ preprocess_query(Node *node, PreprocessQueryContext *context)
 
 			switch (rte->rtekind)
 			{
-				case RTE_SUBQUERY:
-					if (ts_guc_enable_optimizations && ts_guc_enable_cagg_reorder_groupby &&
-						query->commandType == CMD_SELECT)
-					{
-						/* applicable to selects on continuous aggregates */
-						List *outer_tlist = query->targetList;
-						List *outer_sortcl = query->sortClause;
-						cagg_reorder_groupby_clause(rte, rti, outer_sortcl, outer_tlist);
-					}
-					break;
 				case RTE_RELATION:
 					/* This lookup will warm the cache with all hypertables in the query */
 					ht = ts_hypertable_cache_get_entry(hcache, rte->relid, CACHE_FLAG_MISSING_OK);
@@ -497,7 +486,6 @@ preprocess_query(Node *node, PreprocessQueryContext *context)
 				default:
 					break;
 			}
-			rti++;
 		}
 		prev_query = context->current_query;
 		context->current_query = query;
@@ -658,28 +646,16 @@ timescaledb_planner(Query *parse, const char *query_string, int cursor_opts,
 	}
 
 	planner_hcache_push();
-	if (ts_baserel_info == NULL)
-	{
-		/*
-		 * The calls to timescaledb_planner can be recursive (e.g. when
-		 * evaluating an immutable SQL function at planning time). We want to
-		 * create and destroy the per-query baserel info table only at the
-		 * top-level call, hence this flag.
-		 */
-		reset_baserel_info = true;
 
-		/*
-		 * This is a per-query cache, so we create it in the current memory
-		 * context for the top-level call of this function, which hopefully
-		 * should exist for the duration of the query. Message or portal
-		 * memory contexts could also be suitable, but they don't exist for
-		 * SPI calls.
-		 */
-		ts_baserel_info = BaserelInfo_create(CurrentMemoryContext,
-											 /* nelements = */ 1,
-											 /* private_data = */ NULL);
-	}
+	/*
+	 * The calls to timescaledb_planner can be recursive (e.g. when
+	 * evaluating an immutable SQL function at planning time). We want to
+	 * create and destroy the per-query baserel info table only at the
+	 * top-level call, hence this flag.
+	 */
+	reset_baserel_info = (ts_baserel_info == NULL);
 
+	/* Everything after the push must be inside PG_TRY so errors pop it */
 	PG_TRY();
 	{
 		PreprocessQueryContext context = { 0 };
@@ -689,6 +665,20 @@ timescaledb_planner(Query *parse, const char *query_string, int cursor_opts,
 		PlannerInfo root = {
 			.glob = &glob,
 		};
+
+		if (reset_baserel_info)
+		{
+			/*
+			 * This is a per-query cache, so we create it in the current memory
+			 * context for the top-level call of this function, which hopefully
+			 * should exist for the duration of the query. Message or portal
+			 * memory contexts could also be suitable, but they don't exist for
+			 * SPI calls.
+			 */
+			ts_baserel_info = BaserelInfo_create(CurrentMemoryContext,
+												 /* nelements = */ 1,
+												 /* private_data = */ NULL);
+		}
 
 		context.root = &root;
 		context.rootquery = parse;
@@ -778,9 +768,17 @@ timescaledb_planner(Query *parse, const char *query_string, int cursor_opts,
 	{
 		if (reset_baserel_info)
 		{
-			Assert(ts_baserel_info != NULL);
-			BaserelInfo_destroy(ts_baserel_info);
+			/* NULL if creating it failed */
+			if (ts_baserel_info != NULL)
+			{
+				BaserelInfo_destroy(ts_baserel_info);
+			}
 			ts_baserel_info = NULL;
+		}
+		else
+		{
+			/* Drop entries that may point into this call's hypertable cache */
+			BaserelInfo_reset(ts_baserel_info);
 		}
 
 		/* Pop the cache, but do not release since caches are auto-released on
@@ -836,8 +834,8 @@ get_or_add_baserel_from_cache(Oid chunk_reloid, Oid parent_reloid)
 	Hypertable *ht = NULL;
 	/* First, check if this reloid is in cache. */
 	bool found = false;
-	BaserelInfoEntry *entry = BaserelInfo_insert(ts_baserel_info, chunk_reloid, &found);
-	if (found)
+	BaserelInfoEntry *entry = BaserelInfo_lookup(ts_baserel_info, chunk_reloid);
+	if (entry != NULL)
 	{
 		return entry;
 	}
@@ -878,7 +876,9 @@ get_or_add_baserel_from_cache(Oid chunk_reloid, Oid parent_reloid)
 		}
 	}
 
-	/* Cache the result. */
+	/* Insert only after the lookups so an error cannot leave a half-filled entry */
+	entry = BaserelInfo_insert(ts_baserel_info, chunk_reloid, &found);
+	Assert(!found);
 	entry->ht = ht;
 	return entry;
 }
@@ -1663,6 +1663,39 @@ timescaledb_get_relation_info(PlannerInfo *root, RelOptInfo *rel, bool inhparent
 				ts_build_indexlist(root, rel);
 			}
 
+#if PG17_GE
+			/*
+			 * Postgres also skips filling rel->notnullattnums for an
+			 * inheritance parent. Fill it manually as well, it is used for e.g.
+			 * removing the always-false null tests.
+			 */
+			if (inhparent)
+			{
+				Relation relation = table_open(rte->relid, NoLock);
+				for (int i = 0; i < relation->rd_att->natts; i++)
+				{
+#if PG18_GE
+					CompactAttribute *attr = TupleDescCompactAttr(relation->rd_att, i);
+
+					Assert(attr->attnullability != ATTNULLABLE_UNKNOWN);
+
+					if (attr->attnullability == ATTNULLABLE_VALID)
+					{
+						rel->notnullattnums = bms_add_member(rel->notnullattnums, i + 1);
+					}
+#else
+					FormData_pg_attribute *attr = TupleDescAttr(relation->rd_att, i);
+
+					if (attr->attnotnull)
+					{
+						rel->notnullattnums = bms_add_member(rel->notnullattnums, attr->attnum);
+					}
+#endif
+				}
+				table_close(relation, NoLock);
+			}
+#endif
+
 			/*
 			 * Mark hypertable RTEs we'd like to expand ourselves. We do this
 			 * for hypertables participating SELECT, UPDATE and DELETE,
@@ -2119,10 +2152,11 @@ timescaledb_create_upper_paths_hook(PlannerInfo *root, UpperRelationKind stage,
 	/*
 	 * Skip ORDERED and FINAL: they add input_rel paths to output_rel as they
 	 * are, and add_path frees the ones that lose to a cheaper path while
-	 * they are still in input_rel->pathlist.
+	 * they are still in input_rel->pathlist. Test the stage first, since
+	 * IS_DUMMY_REL also reads that list.
 	 */
-	if (reltype == TS_REL_HYPERTABLE && ts_guc_enable_optimizations && !IS_DUMMY_REL(input_rel) &&
-		stage != UPPERREL_ORDERED && stage != UPPERREL_FINAL)
+	if (stage != UPPERREL_ORDERED && stage != UPPERREL_FINAL && reltype == TS_REL_HYPERTABLE &&
+		ts_guc_enable_optimizations && !IS_DUMMY_REL(input_rel))
 	{
 		push_projection_below_single_child_append(root, input_rel->pathlist);
 		push_projection_below_single_child_append(root, input_rel->partial_pathlist);
@@ -2177,132 +2211,6 @@ bool
 ts_contains_external_param(Node *node)
 {
 	return contains_external_param_walker(node, NULL);
-}
-
-static List *
-fill_missing_groupclause(List *new_groupclause, List *orig_groupclause)
-{
-	if (new_groupclause != NIL)
-	{
-		ListCell *gl;
-		foreach (gl, orig_groupclause)
-		{
-			SortGroupClause *gc = lfirst_node(SortGroupClause, gl);
-
-			if (list_member_ptr(new_groupclause, gc))
-			{
-				continue; /* already in list */
-			}
-			new_groupclause = lappend(new_groupclause, gc);
-		}
-	}
-	return new_groupclause;
-}
-
-static bool
-check_cagg_view_rte(RangeTblEntry *rte)
-{
-	ContinuousAgg *cagg = NULL;
-	ListCell *rtlc;
-	bool found = false;
-	Query *viewq = rte->subquery;
-	Assert(rte->rtekind == RTE_SUBQUERY);
-
-	if (list_length(viewq->rtable) != 3) /* a view has 3 entries */
-	{
-		return false;
-	}
-
-	/* should cache this information for cont. aggregates */
-	foreach (rtlc, viewq->rtable)
-	{
-		RangeTblEntry *rte = lfirst_node(RangeTblEntry, rtlc);
-
-		if (!OidIsValid(rte->relid))
-		{
-			break;
-		}
-
-		cagg = ts_continuous_agg_find_by_relid(rte->relid);
-		if (cagg != NULL)
-		{
-			found = true;
-		}
-	}
-	return found;
-}
-
-/* Note that it modifies the passed in Query
-* select * from (select a, b, max(c), min(d) from ...
-				 group by a, b)
-  order by b;
-* is transformed as
-* SELECT * from (select a, b, max(c), min(d) from ..
-*                 group by B desc, A  <------ note the change in order here
-*              )
-*  order by b desc;
-*  we transform only if order by is a subset of group-by
-* transformation is applicable only to continuous aggregates
-* Parameters:
-* subq_rte - rte for subquery (inner query that will be modified)
-* outer_sortcl -- outer query's sort clause
-* outer_tlist - outer query's target list
-*/
-static void
-cagg_reorder_groupby_clause(RangeTblEntry *subq_rte, Index rtno, List *outer_sortcl,
-							List *outer_tlist)
-{
-	bool not_found = true;
-	Query *subq;
-	ListCell *lc;
-	Assert(subq_rte->rtekind == RTE_SUBQUERY);
-	subq = subq_rte->subquery;
-	if (outer_sortcl && subq->groupClause && subq->sortClause == NIL &&
-		check_cagg_view_rte(subq_rte))
-	{
-		List *new_groupclause = NIL;
-		/* we are going to modify this. so make a copy and use it
-		 if we replace */
-		List *subq_groupclause_copy = copyObject(subq->groupClause);
-		foreach (lc, outer_sortcl)
-		{
-			SortGroupClause *outer_sc = (SortGroupClause *) lfirst(lc);
-			TargetEntry *outer_tle = get_sortgroupclause_tle(outer_sc, outer_tlist);
-			not_found = true;
-			if (IsA(outer_tle->expr, Var) && ((Index) ((Var *) outer_tle->expr)->varno == rtno))
-			{
-				int outer_attno = ((Var *) outer_tle->expr)->varattno;
-				TargetEntry *subq_tle = list_nth(subq->targetList, outer_attno - 1);
-				if (subq_tle->ressortgroupref > 0)
-				{
-					/* get group clause corresponding to this */
-					SortGroupClause *subq_gclause =
-						get_sortgroupref_clause(subq_tle->ressortgroupref, subq_groupclause_copy);
-					subq_gclause->sortop = outer_sc->sortop;
-					subq_gclause->nulls_first = outer_sc->nulls_first;
-#if PG18_GE
-					/* Track sort direction in SortGroupClause
-					 * https://github.com/postgres/postgres/commit/0d2aa4d4
-					 */
-					subq_gclause->reverse_sort = outer_sc->reverse_sort;
-#endif
-					Assert(subq_gclause->eqop == outer_sc->eqop);
-					new_groupclause = lappend(new_groupclause, subq_gclause);
-					not_found = false;
-				}
-			}
-			if (not_found)
-			{
-				break;
-			}
-		}
-		/* all order by found in group by clause */
-		if (new_groupclause != NIL && not_found == false)
-		{
-			/* use new groupby clause for this subquery/view */
-			subq->groupClause = fill_missing_groupclause(new_groupclause, subq_groupclause_copy);
-		}
-	}
 }
 
 /*

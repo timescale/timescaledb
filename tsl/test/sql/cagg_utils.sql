@@ -257,3 +257,100 @@ SELECT user_view_name, bf.bucket_func
 FROM _timescaledb_catalog.continuous_agg, LATERAL _timescaledb_functions.cagg_get_bucket_function_info(mat_hypertable_id) AS bf
 WHERE user_view_name = 'temperature_tz_4h_3'
 ORDER BY user_view_name;
+
+-- SELECT INTO is a utility statement and must be rejected
+SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT 1 INTO t $$);
+
+-- Missing SELECT permission on the hypertable must be an error, not a crash.
+-- Discard caches during the call so the error is raised after the hypertable
+-- cache was invalidated. Only builds with assertions allow this, other builds
+-- run the query with normal caching.
+SELECT set_config('debug_discard_caches',
+                  CASE WHEN max_val::int > 0 THEN '1' ELSE '0' END, false) IS NOT NULL AS discard_caches
+FROM pg_settings WHERE name = 'debug_discard_caches';
+SET ROLE :ROLE_DEFAULT_PERM_USER_2;
+SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT time_bucket('4 hour', time), avg(value) FROM timestamptz_ht GROUP BY 1 $$);
+RESET ROLE;
+RESET debug_discard_caches;
+
+-- Partial view redefined without GROUP BY must be an error, not a crash
+SET ROLE :ROLE_DEFAULT_PERM_USER_2;
+CREATE TABLE groupingcols_ht (time timestamptz NOT NULL, value float);
+SELECT table_name FROM create_hypertable('groupingcols_ht', 'time');
+CREATE MATERIALIZED VIEW groupingcols_cagg
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('4 hour', time) AS bucket, max(value) AS maxval
+FROM groupingcols_ht
+GROUP BY 1
+WITH NO DATA;
+DO $$
+DECLARE
+  v record;
+BEGIN
+  SELECT partial_view_schema, partial_view_name INTO v
+  FROM _timescaledb_catalog.continuous_agg WHERE user_view_name = 'groupingcols_cagg';
+  EXECUTE pg_catalog.format('CREATE OR REPLACE RULE "_RETURN" AS ON SELECT TO %I.%I DO INSTEAD SELECT time_bucket(''4 hour'', time) AS bucket, value AS maxval FROM groupingcols_ht',
+    v.partial_view_schema, v.partial_view_name);
+END
+$$;
+\set ON_ERROR_STOP 0
+SELECT _timescaledb_functions.cagg_get_grouping_columns('groupingcols_cagg'::regclass);
+\set ON_ERROR_STOP 1
+RESET ROLE;
+
+-- Errors raised by user code during validation must not leak backend state
+CREATE FUNCTION validate_fail_check(int) RETURNS bool LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'check failed'; END $$;
+CREATE DOMAIN validate_fail_dom AS int CHECK (validate_fail_check(VALUE));
+SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT '{1}'::validate_fail_dom[] $$);
+CREATE FUNCTION validate_in_plpgsql() RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+  r record;
+BEGIN
+  SELECT * INTO r FROM _timescaledb_functions.cagg_validate_query($q$ SELECT '{1}'::validate_fail_dom[] $q$);
+  PERFORM 1;
+  RETURN r.error_message;
+END
+$$;
+SELECT validate_in_plpgsql();
+CREATE TABLE validate_parent (id int PRIMARY KEY);
+CREATE TABLE validate_child (id int REFERENCES validate_parent(id), msg text);
+\set ON_ERROR_STOP 0
+INSERT INTO validate_child
+SELECT 1, (SELECT error_message FROM _timescaledb_functions.cagg_validate_query($$ SELECT '{1}'::validate_fail_dom[] $$));
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM validate_child;
+DROP TABLE validate_child, validate_parent;
+-- Statement timeout during validation must not be swallowed
+CREATE FUNCTION validate_sleep_check(int) RETURNS bool LANGUAGE sql AS $$ SELECT pg_sleep(10) IS NULL $$;
+CREATE DOMAIN validate_sleep_dom AS int CHECK (validate_sleep_check(VALUE));
+SET statement_timeout = '100ms';
+\set ON_ERROR_STOP 0
+SELECT * FROM _timescaledb_functions.cagg_validate_query($$ SELECT '{1}'::validate_sleep_dom[] $$);
+\set ON_ERROR_STOP 1
+RESET statement_timeout;
+DROP DOMAIN validate_sleep_dom;
+DROP FUNCTION validate_sleep_check(int);
+DROP FUNCTION validate_in_plpgsql();
+DROP DOMAIN validate_fail_dom;
+DROP FUNCTION validate_fail_check(int);
+
+-- Bucket arguments are evaluated as the owner of the continuous aggregate
+CREATE SCHEMA cagg_owner_schema AUTHORIZATION :ROLE_DEFAULT_PERM_USER;
+SET ROLE :ROLE_DEFAULT_PERM_USER;
+CREATE TABLE cagg_owner_schema.ht(time timestamptz NOT NULL, value float8);
+SELECT table_name FROM create_hypertable('cagg_owner_schema.ht', 'time');
+CREATE FUNCTION cagg_owner_schema.offset_fn() RETURNS interval AS $$
+BEGIN
+  RAISE NOTICE 'offset_fn called as %', current_user;
+  RETURN '1 hour'::interval;
+END
+$$ LANGUAGE plpgsql IMMUTABLE;
+CREATE MATERIALIZED VIEW cagg_owner_schema.cagg WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 day', time, "offset" => cagg_owner_schema.offset_fn()) AS bucket, avg(value)
+FROM cagg_owner_schema.ht GROUP BY 1 WITH NO DATA;
+RESET ROLE;
+
+SELECT bf.bucket_width, bf.bucket_offset
+FROM _timescaledb_catalog.continuous_agg, LATERAL _timescaledb_functions.cagg_get_bucket_function_info(mat_hypertable_id) AS bf
+WHERE user_view_name = 'cagg';
+ALTER MATERIALIZED VIEW cagg_owner_schema.cagg SET (timescaledb.materialized_only = false);

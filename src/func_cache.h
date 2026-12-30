@@ -13,7 +13,6 @@
 #define FUNC_CACHE_MAX_FUNC_ARGS 10
 
 typedef Expr *(*sort_transform_func)(FuncExpr *func);
-typedef double (*group_estimate_func)(PlannerInfo *root, FuncExpr *expr, double path_rows);
 
 /* Describes the function origin */
 typedef enum
@@ -41,7 +40,6 @@ typedef struct FuncInfo
 	bool allowed_in_cagg_definition;
 	int nargs;
 	Oid arg_types[FUNC_CACHE_MAX_FUNC_ARGS];
-	group_estimate_func group_estimate;
 	sort_transform_func sort_transform;
 } FuncInfo;
 

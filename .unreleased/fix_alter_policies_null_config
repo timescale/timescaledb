@@ -1,0 +1,1 @@
+Fixes: #11288 Fix crash in alter_policies for policy jobs without config

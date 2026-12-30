@@ -167,3 +167,108 @@ SELECT hypertable_name from timescaledb_information.hypertables WHERE hypertable
 SELECT ddl_function();
 SELECT hypertable_name from timescaledb_information.hypertables WHERE hypertable_name='func_table';
 
+
+-- dropping a type must not drop a partitioning column through CASCADE
+CREATE TYPE ddl_color AS ENUM ('red', 'green');
+CREATE DOMAIN ddl_dom AS int;
+CREATE TABLE cascade_test(time timestamptz NOT NULL, color ddl_color, dev ddl_dom, value int);
+SELECT table_name FROM create_hypertable('cascade_test', 'time');
+SELECT column_name FROM add_dimension('cascade_test', 'color', number_partitions => 2);
+SELECT column_name FROM add_dimension('cascade_test', 'dev', number_partitions => 2);
+INSERT INTO cascade_test VALUES ('2025-01-01', 'red', 1, 1);
+\set ON_ERROR_STOP 0
+DROP TYPE ddl_color CASCADE;
+DROP DOMAIN ddl_dom CASCADE;
+\set ON_ERROR_STOP 1
+SELECT column_name FROM _timescaledb_catalog.dimension d
+JOIN _timescaledb_catalog.hypertable h ON h.id = d.hypertable_id
+WHERE h.table_name = 'cascade_test' ORDER BY d.id;
+-- whole-row comparison against the hypertable
+DELETE FROM cascade_test t WHERE t = ROW('2025-01-01'::timestamptz, 'red'::ddl_color, 1::ddl_dom, 1)::cascade_test;
+SELECT count(*) FROM cascade_test;
+-- dropping a type used by a regular column still works
+CREATE TYPE ddl_other AS ENUM ('a');
+ALTER TABLE cascade_test ADD COLUMN other ddl_other;
+DROP TYPE ddl_other CASCADE;
+SELECT attname FROM pg_attribute WHERE attrelid = 'cascade_test'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum;
+DROP TABLE cascade_test;
+DROP TYPE ddl_color;
+DROP DOMAIN ddl_dom;
+-- dimension type follows the column type for a schema-qualified type
+CREATE DOMAIN public.uuid AS bigint;
+CREATE TABLE alter_dim_type(time bigint NOT NULL, value int);
+SELECT table_name FROM create_hypertable('alter_dim_type', 'time', chunk_time_interval => 10);
+\set ON_ERROR_STOP 0
+ALTER TABLE alter_dim_type ALTER COLUMN time TYPE public.uuid;
+\set ON_ERROR_STOP 1
+SELECT d.column_type::regtype, a.atttypid::regtype
+FROM _timescaledb_catalog.dimension d
+JOIN _timescaledb_catalog.hypertable h ON h.id = d.hypertable_id
+JOIN pg_attribute a ON a.attrelid = 'alter_dim_type'::regclass AND a.attname = d.column_name
+WHERE h.table_name = 'alter_dim_type';
+INSERT INTO alter_dim_type VALUES (1, 1), (25, 2);
+SELECT * FROM alter_dim_type ORDER BY time;
+DROP TABLE alter_dim_type;
+DROP DOMAIN public.uuid;
+-- dimension type is updated when search_path changes during the type change
+CREATE TABLE "customSchema".sp_dim(time int NOT NULL, value int);
+SELECT table_name FROM create_hypertable('"customSchema".sp_dim', 'time', chunk_time_interval => 10);
+INSERT INTO "customSchema".sp_dim VALUES (1, 1);
+CREATE FUNCTION "customSchema".reset_path(int) RETURNS bigint LANGUAGE plpgsql IMMUTABLE AS
+$$ BEGIN PERFORM pg_catalog.set_config('search_path', 'pg_catalog', false); RETURN $1; END $$;
+SET search_path = "customSchema", public;
+ALTER TABLE sp_dim ALTER COLUMN time TYPE bigint USING "customSchema".reset_path(time);
+RESET search_path;
+SELECT d.column_type::regtype, a.atttypid::regtype
+FROM _timescaledb_catalog.dimension d
+JOIN _timescaledb_catalog.hypertable h ON h.id = d.hypertable_id
+JOIN pg_attribute a ON a.attrelid = '"customSchema".sp_dim'::regclass AND a.attname = d.column_name
+WHERE h.table_name = 'sp_dim';
+INSERT INTO "customSchema".sp_dim VALUES (25, 2);
+SELECT * FROM "customSchema".sp_dim ORDER BY time;
+DROP TABLE "customSchema".sp_dim;
+DROP FUNCTION "customSchema".reset_path(int);
+-- ALTER TYPE cannot change columns of a typed hypertable or its chunks
+CREATE TYPE typed_ht_type AS (time int, device numeric, value int);
+CREATE TABLE typed_ht OF typed_ht_type (time NOT NULL);
+SELECT table_name FROM create_hypertable('typed_ht', 'time', chunk_time_interval => 10);
+SELECT column_name FROM add_dimension('typed_ht', 'device', number_partitions => 2);
+INSERT INTO typed_ht VALUES (1, 1.5, 1);
+\set ON_ERROR_STOP 0
+ALTER TYPE typed_ht_type ALTER ATTRIBUTE device TYPE bigint CASCADE;
+ALTER TYPE typed_ht_type ADD ATTRIBUTE extra int CASCADE;
+ALTER TYPE typed_ht_type DROP ATTRIBUTE value CASCADE;
+ALTER TYPE typed_ht_type RENAME ATTRIBUTE device TO dev CASCADE;
+ALTER TYPE typed_ht_type ALTER ATTRIBUTE device TYPE bigint;
+\set ON_ERROR_STOP 1
+INSERT INTO typed_ht VALUES (2, 2.5, 2);
+SELECT * FROM typed_ht ORDER BY time;
+DROP TABLE typed_ht;
+DROP TYPE typed_ht_type;
+-- DDL run on another hypertable while ALTER TABLE runs keeps the dimension type in sync
+CREATE TABLE nested_ht(time int NOT NULL, value int);
+SELECT table_name FROM create_hypertable('nested_ht', 'time', chunk_time_interval => 10);
+CREATE TABLE nested_other(time int NOT NULL, value int);
+SELECT table_name FROM create_hypertable('nested_other', 'time', chunk_time_interval => 10);
+ALTER TABLE nested_other ALTER COLUMN value SET STATISTICS 100;
+CREATE FUNCTION nested_set_option() RETURNS int LANGUAGE plpgsql VOLATILE AS
+$$ BEGIN ALTER TABLE nested_other SET (timescaledb.chunk_interval = 20); RETURN 1; END $$;
+CREATE FUNCTION nested_insert() RETURNS int LANGUAGE plpgsql VOLATILE AS
+$$ BEGIN INSERT INTO nested_other VALUES (1, 1); RETURN 1; END $$;
+CREATE FUNCTION nested_default(text) RETURNS int LANGUAGE plpgsql STABLE AS
+$$ BEGIN IF $1 = 'insert' THEN RETURN nested_insert(); END IF; RETURN nested_set_option(); END $$;
+ALTER TABLE nested_ht ALTER COLUMN time TYPE bigint, ADD COLUMN c1 int DEFAULT nested_default('option');
+SELECT h.table_name, d.column_type::regtype, a.atttypid::regtype
+FROM _timescaledb_catalog.dimension d
+JOIN _timescaledb_catalog.hypertable h ON h.id = d.hypertable_id
+JOIN pg_attribute a ON a.attrelid = pg_catalog.format('%I.%I', h.schema_name, h.table_name)::regclass AND a.attname = d.column_name
+WHERE h.table_name IN ('nested_ht', 'nested_other') ORDER BY 1;
+ALTER TABLE nested_ht ALTER COLUMN time TYPE int, ADD COLUMN c2 int DEFAULT nested_default('insert');
+SELECT h.table_name, d.column_type::regtype, a.atttypid::regtype
+FROM _timescaledb_catalog.dimension d
+JOIN _timescaledb_catalog.hypertable h ON h.id = d.hypertable_id
+JOIN pg_attribute a ON a.attrelid = pg_catalog.format('%I.%I', h.schema_name, h.table_name)::regclass AND a.attname = d.column_name
+WHERE h.table_name IN ('nested_ht', 'nested_other') ORDER BY 1;
+SELECT count(*) FROM show_chunks('nested_other');
+DROP TABLE nested_ht, nested_other;
+DROP FUNCTION nested_default(text), nested_insert(), nested_set_option();

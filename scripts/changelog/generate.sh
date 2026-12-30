@@ -5,11 +5,79 @@ set -eu
 # This script build a CHANGELOG.md for a new release
 #
 
+# Print the number of the pull request that merged a commit into main.
+# Squash merges have it in the subject. Otherwise ask GitHub, using the
+# original commit for backports.
+#
+# Param: commit sha
+#
+pr_number() {
+    local subject orig
+    subject=$(git log -1 --format='%s' "${1}")
+    if [[ "${subject}" =~ \(#([0-9]+)\)$ ]]; then
+        echo "${BASH_REMATCH[1]}"
+        return
+    fi
+    orig=$(git log -1 --format='%B' "${1}" | sed -nE 's/^\(cherry picked from commit ([0-9a-f]+)\)$/\1/p' | tail -1)
+    gh api "repos/timescale/timescaledb/commits/${orig:-${1}}/pulls" \
+        --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].number // empty' \
+        2> /dev/null | grep -E '^[0-9]+$' || true
+}
+
+# Print the entries of one changelog section.
+#
+# Param: section title
+# Param: commit trailer key
+# Param: key used in .unreleased files
+#
 echo_changelog() {
     echo "${1}"
-    # skip the template and release notes files
-    grep -i "${2}" .unreleased/* | \
-        cut -d: -f3- | sort | uniq | sed -e 's/^[[:space:]]*//' -e 's/^/* /' -e 's!#\([0-9][0-9]*\)![#\1](https://github.com/timescale/timescaledb/pull/\1)!g'
+    {
+        # Entries from commit trailers. The value is a list of issue numbers,
+        # optionally followed by a description that replaces the commit subject.
+        # Without issue numbers, or with "PR", the entry references the pull
+        # request.
+        # Skip commits already in CHANGELOG.md, such as backports released in
+        # an earlier patch release.
+        git log --no-merges --format='%H' "${RELEASE_PREVIOUS}..${RELEASE_BRANCH}" | while read -r sha; do
+            subject=$(git log -1 --format='%s' "${sha}" | sed -E 's/[[:space:]]*\(#[0-9]+\)$//')
+            git log -1 --format="%(trailers:key=${2},unfold)" "${sha}" | while IFS= read -r line; do
+                [ -z "${line}" ] && continue
+                value=$(sed -E 's/^[^:]*:[[:space:]]*//; s/^PR[[:space:]]*$//' <<< "${line}")
+                case "${2}" in
+                    Thanks|Setting)
+                        entry="${value}"
+                        text="${value}"
+                        ;;
+                    *)
+                        issues=$(sed -E 's/^((#[0-9]+[[:space:]]*)*).*/\1/; s/[[:space:]]*$//' <<< "${value}")
+                        text=$(sed -E 's/^(#[0-9]+[[:space:]]*)*//' <<< "${value}")
+                        text="${text:-${subject}}"
+                        if [ -z "${issues}" ] && ! grep -Fq -- "${text}" CHANGELOG.md; then
+                            issues=$(pr_number "${sha}")
+                            issues="${issues:+#${issues}}"
+                        fi
+                        entry="${issues:+${issues} }${text}"
+                        ;;
+                esac
+                if [ -n "${text}" ] && ! grep -Fq -- "${text}" CHANGELOG.md; then
+                    echo "${entry}"
+                fi
+            done
+        done
+
+        # Entries from .unreleased files left from before the switch to
+        # commit trailers.
+        if compgen -G '.unreleased/*' > /dev/null; then
+            grep -ih "^${3}:" .unreleased/* | cut -d: -f2- | while IFS= read -r value; do
+                text=$(sed -E 's/^[[:space:]]*(#[0-9]+[[:space:]]*)*//' <<< "${value}")
+                if [ -n "${text}" ] && ! grep -Fq -- "${text}" CHANGELOG.md; then
+                    echo "${value}"
+                fi
+            done
+        fi
+    } | sed -e 's/^[[:space:]]*//' -e '/^$/d' | sort -u | \
+        sed -e 's/^/* /' -e 's!#\([0-9][0-9]*\)![#\1](https://github.com/timescale/timescaledb/pull/\1)!g'
     echo
 }
 
@@ -41,15 +109,15 @@ echo "Building CHANGELOG"
     echo "* "
     echo ""
     if [[ "${RELEASE_NEXT}" == *.0 ]]; then
-        echo_changelog '**Loader Changes**' '^Loader:'
+        echo_changelog '**Loader Changes**' 'Loader' 'Loader'
     fi
-    echo_changelog '**Backward-Incompatible Changes**' '^Backward-Incompatible Change:'
-    echo_changelog '**Features**' '^Implements:'
-    echo_changelog '**Bugfixes**' '^Fixes:'
-    echo_changelog '**New Settings**' '^Setting:'
+    echo_changelog '**Backward-Incompatible Changes**' 'Backward-Incompatible' 'Backward-Incompatible Change'
+    echo_changelog '**Features**' 'Implements' 'Implements'
+    echo_changelog '**Bugfixes**' 'Fixes' 'Fixes'
+    echo_changelog '**New Settings**' 'Setting' 'Setting'
     echo_gucs $RELEASE_PREVIOUS $RELEASE_BRANCH
     echo "" 
-    echo_changelog '**Thanks**' '^Thanks:' 
+    echo_changelog '**Thanks**' 'Thanks' 'Thanks'
 } > CHANGELOG_next.md
 
 RELEASE_NOTE_START=$(grep -n $RELEASE_PREVIOUS CHANGELOG.md | cut -d ':' -f 1 | head -1)
@@ -63,9 +131,7 @@ CHANGELOG_ENTRIES=$((CHANGELOG_LENGTH-CHANGELOG_HEADER_LINES))
 tail -n "$CHANGELOG_ENTRIES" CHANGELOG.md.tmp >> CHANGELOG.md
 rm -f CHANGELOG.md.tmp CHANGELOG_next.md
 
-# Remove the CHANGELOG generating
-# Fresh start for next version
-echo "Deleting all .unreleased files"
-rm -f .unreleased/*
+# Remove the .unreleased files left from before the switch to commit trailers
+git rm -r -q --ignore-unmatch .unreleased
 
 echo "done."

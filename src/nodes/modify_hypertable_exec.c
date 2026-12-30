@@ -67,6 +67,7 @@
 #include <optimizer/optimizer.h>
 #include <optimizer/plancat.h>
 #include <parser/parsetree.h>
+#include <rewrite/rewriteHandler.h>
 #include <storage/lmgr.h>
 #include <utils/builtins.h>
 #include <utils/lsyscache.h>
@@ -2711,58 +2712,24 @@ ExecModifyTable(CustomScanState *cs_node, PlanState *pstate)
 		if (TupIsNull(context.planSlot))
 			break;
 
-		/*
-		 * Only route tuples that get inserted: plain INSERTs and MERGE tuples
-		 * not matched by target (those have a NULL row identity). Routing a
-		 * matched or NOT MATCHED BY SOURCE tuple projects the INSERT over a
-		 * NULL source, putting a NULL into the partitioning column.
-		 */
-		bool route_insert = operation == CMD_INSERT;
-		if (operation == CMD_MERGE && (node->mt_merge_subcommands & MERGE_INSERT))
-		{
-			bool isNull = true;
-			if (AttributeNumberIsValid(resultRelInfo->ri_RowIdAttNo))
-				ExecGetJunkAttribute(context.planSlot, resultRelInfo->ri_RowIdAttNo, &isNull);
-			route_insert = isNull;
-		}
-
-		if (route_insert)
+		/* MERGE routes its INSERT actions in ExecMergeNotMatched */
+		if (operation == CMD_INSERT)
 		{
 			TupleTableSlot *hypertable_slot = context.planSlot;
-			if (operation == CMD_MERGE)
-			{
-#if PG17_GE
-				List *actionStates = ctr->root_rri->ri_MergeActions[MERGE_WHEN_NOT_MATCHED_BY_TARGET];
-#else
-				List *actionStates = ctr->root_rri->ri_notMatchedMergeAction;
-#endif
-				ListCell *l;
-				foreach (l, actionStates)
-				{
-					MergeActionState *action = (MergeActionState *) lfirst(l);
-					CmdType commandType = action->mas_action->commandType;
-					if (commandType == CMD_INSERT)
-					{
-						action->mas_proj->pi_exprContext->ecxt_innertuple = hypertable_slot;
-						hypertable_slot = ExecProject(action->mas_proj);
-						break;
-					}
-				}
-			}
 
 			/* do tuple routing in short lived memory context */
 			MemoryContext oldctx = MemoryContextSwitchTo(estate->es_per_tuple_exprcontext->ecxt_per_tuple_memory);
-			Point *point = ts_hyperspace_calculate_point(ctr->hypertable->space, hypertable_slot);
+			Point *point = ts_hyperspace_calculate_point(ctr->hypertable->space, ts_chunk_tuple_routing_hypertable_slot(ctr, hypertable_slot));
 
 			/* Find or create the insert state matching the point */
 			ctr->cis = ts_chunk_tuple_routing_find_chunk(ctr, point);
 			error_on_compressed_unique_conflict_update(ctr);
 			bool update_counter = ctr->cis->onConflictAction == ONCONFLICT_UPDATE;
-			ts_chunk_tuple_routing_decompress_for_insert(ctr->cis, ctr->root_rri, hypertable_slot, ctr->estate, update_counter);
+			ts_chunk_tuple_routing_decompress_for_insert(ctr, ctr->cis, hypertable_slot, update_counter);
 			MemoryContextSwitchTo(oldctx);
 
 			/* ON CONFLICT DO NOTHING optimization for columnstore */
-			if (operation == CMD_INSERT && ctr->cis->skip_current_tuple)
+			if (ctr->cis->skip_current_tuple)
 			{
 				ctr->cis->skip_current_tuple = false;
 				if (node->ps.instrument)
@@ -2771,7 +2738,7 @@ ExecModifyTable(CustomScanState *cs_node, PlanState *pstate)
 			}
 
 			/* direct compress */
-			if (operation == CMD_INSERT && ht_state->columnstore_insert)
+			if (ht_state->columnstore_insert)
 			{
 				ctr->cis->columnstore_insert = true;
 				/* Flush on chunk change */
@@ -2877,15 +2844,6 @@ ExecModifyTable(CustomScanState *cs_node, PlanState *pstate)
 				}
 				continue;
 			}
-
-			if (operation == CMD_MERGE)
-#if PG17_GE
-				ctr->cis->result_relation_info->ri_MergeActions[MERGE_WHEN_NOT_MATCHED_BY_TARGET] =
-					resultRelInfo->ri_MergeActions[MERGE_WHEN_NOT_MATCHED_BY_TARGET];
-#else
-				ctr->cis->result_relation_info->ri_notMatchedMergeAction = resultRelInfo->ri_notMatchedMergeAction;
-#endif
-
 		}
 
 		/*
@@ -3266,9 +3224,10 @@ static void checkDMLOnFrozenChunk(ResultRelInfo *resultRelInfo)
 }
 
 /*
- * Find a column changed by the ON CONFLICT DO UPDATE SET clause that is part of
- * a unique constraint, or InvalidAttrNumber when none changes. The result only
- * depends on the statement, not on the routed row.
+ * Find a column changed by the ON CONFLICT DO UPDATE SET clause, directly or
+ * through a generated column, that is part of a unique constraint, or
+ * InvalidAttrNumber when none changes. The result only depends on the
+ * statement, not on the routed row.
  */
 static AttrNumber
 conflict_update_changed_unique_col(ModifyTable *mt, Relation rel)
@@ -3285,6 +3244,7 @@ conflict_update_changed_unique_col(ModifyTable *mt, Relation rel)
 	 */
 	ListCell *col_cell = list_head(mt->onConflictCols);
 	ListCell *set_cell;
+	Bitmapset *changed_columns = NULL;
 	foreach (set_cell, mt->onConflictSet)
 	{
 		TargetEntry *tle = lfirst_node(TargetEntry, set_cell);
@@ -3296,9 +3256,6 @@ conflict_update_changed_unique_col(ModifyTable *mt, Relation rel)
 
 		AttrNumber attno = lfirst_int(col_cell);
 		col_cell = lnext(mt->onConflictCols, col_cell);
-
-		if (!bms_is_member(attno, unique_columns))
-			continue;
 
 		/*
 		 * Allow the no-op "SET col = excluded.col". Planning rewrites the
@@ -3315,7 +3272,25 @@ conflict_update_changed_unique_col(ModifyTable *mt, Relation rel)
 				continue;
 		}
 
-		return attno;
+		if (bms_is_member(attno, unique_columns))
+			return attno;
+
+		changed_columns =
+			bms_add_member(changed_columns, attno - FirstLowInvalidHeapAttributeNumber);
+	}
+
+	/* A generated column changes when one of its input columns changes. */
+	TupleDesc tupdesc = RelationGetDescr(rel);
+	int attno = -1;
+	while ((attno = bms_next_member(unique_columns, attno)) >= 0)
+	{
+		if (!TupleDescAttr(tupdesc, attno - 1)->attgenerated)
+			continue;
+
+		Bitmapset *inputs = NULL;
+		pull_varattnos(build_column_default(rel, attno), 1, &inputs);
+		if (bms_overlap(inputs, changed_columns))
+			return attno;
 	}
 
 	return InvalidAttrNumber;
@@ -3402,6 +3377,7 @@ ExecMergeMatched(ModifyTableContext *context, ResultRelInfo *resultRelInfo, Item
 	ListCell *l;
 #if PG17_GE
 	List *actionStates;
+	bool epq_rechecked = false;
 #endif
 
 	TupleTableSlot *rslot = NULL;
@@ -3456,7 +3432,14 @@ lmerge_matched:;
 										   resultRelInfo->ri_oldTupleSlot))
 		elog(ERROR, "failed to fetch the target tuple");
 #if PG17_GE
-	if (ExecQual(resultRelInfo->ri_MergeJoinCondition, econtext))
+	bool joined = ExecQual(resultRelInfo->ri_MergeJoinCondition, econtext);
+
+	/* A row that stopped matching after a concurrent update is not matched */
+	if (epq_rechecked && !joined)
+		*matched = false;
+	epq_rechecked = false;
+
+	if (*matched && joined)
 		actionStates = resultRelInfo->ri_MergeActions[MERGE_WHEN_MATCHED];
 	else
 		actionStates = resultRelInfo->ri_MergeActions[MERGE_WHEN_NOT_MATCHED_BY_SOURCE];
@@ -3745,25 +3728,45 @@ lmerge_matched:;
 				switch (result)
 				{
 					case TM_Ok:
-						// TODO: update this to match PG17
-						epqslot = EvalPlanQual(epqstate,
-											   resultRelationDesc,
-											   resultRelInfo->ri_RangeTableIndex,
-											   inputslot);
+					{
+						bool was_matched = true;
+#if PG17_GE
+						/* NOT MATCHED BY SOURCE actions rerun without rechecking the join */
+						was_matched = relaction->mas_action->matchKind == MERGE_WHEN_MATCHED;
+#endif
+						if (was_matched)
+						{
+							epqslot = EvalPlanQual(epqstate,
+												   resultRelationDesc,
+												   resultRelInfo->ri_RangeTableIndex,
+												   inputslot);
 
-						/*
-						 * If we got no tuple, or the tuple
-						 * we get has a NULL ctid, go back to
-						 * caller: this one is not a MATCHED
-						 * tuple anymore, so they can retry
-						 * with NOT MATCHED actions.
-						 */
-						if (TupIsNull(epqslot))
-							return NULL;
+							/*
+							 * If we got no tuple, or the tuple
+							 * we get has a NULL ctid, go back to
+							 * caller: this one is not a MATCHED
+							 * tuple anymore, so they can retry
+							 * with NOT MATCHED actions.
+							 */
+							if (TupIsNull(epqslot))
+								return NULL;
 
-						(void) ExecGetJunkAttribute(epqslot, resultRelInfo->ri_RowIdAttNo, &isNull);
-						if (isNull)
-							return NULL;
+							/*
+							 * A NULL ctid means the join no longer matches. On
+							 * PG17+ loop back to run the NOT MATCHED BY SOURCE
+							 * actions on the new row version first.
+							 */
+							(void) ExecGetJunkAttribute(epqslot,
+														resultRelInfo->ri_RowIdAttNo,
+														&isNull);
+							if (isNull)
+							{
+								*matched = false;
+#if PG17_LT
+								return NULL;
+#endif
+							}
+						}
 
 						/*
 						 * When a tuple was updated and
@@ -3783,12 +3786,9 @@ lmerge_matched:;
 											"partition due to concurrent update")));
 
 						/*
-						 * A non-NULL ctid means that we are
-						 * still dealing with MATCHED case.
-						 * Restart the loop so that we apply
-						 * all the MATCHED rules again, to
-						 * ensure that the first qualifying
-						 * WHEN MATCHED action is executed.
+						 * Restart the loop on the new row
+						 * version so that the first
+						 * qualifying action is executed.
 						 *
 						 * Update tupleid to that of the new
 						 * tuple, for the refetch we do at
@@ -3796,7 +3796,11 @@ lmerge_matched:;
 						 */
 						Ensure(tupleid != NULL, "matched tupleid during merge cannot be null");
 						ItemPointerCopy(&context->tmfd.ctid, tupleid);
+#if PG17_GE
+						epq_rechecked = was_matched;
+#endif
 						goto lmerge_matched;
+					}
 
 					case TM_Deleted:
 
@@ -3904,6 +3908,25 @@ lmerge_matched:;
 }
 
 /*
+ * Route a MERGE INSERT tuple in hypertable format to its chunk.
+ */
+static void
+merge_route_insert(EState *estate, ChunkTupleRouting *ctr, TupleTableSlot *hypertable_slot)
+{
+	MemoryContext oldctx = MemoryContextSwitchTo(estate->es_per_tuple_exprcontext->ecxt_per_tuple_memory);
+	Point *point = ts_hyperspace_calculate_point(ctr->hypertable->space,
+												 ts_chunk_tuple_routing_hypertable_slot(ctr, hypertable_slot));
+
+	ctr->cis = ts_chunk_tuple_routing_find_chunk(ctr, point);
+	error_on_compressed_unique_conflict_update(ctr);
+	ts_chunk_tuple_routing_decompress_for_insert(ctr,
+												 ctr->cis,
+												 hypertable_slot,
+												 ctr->cis->onConflictAction == ONCONFLICT_UPDATE);
+	MemoryContextSwitchTo(oldctx);
+}
+
+/*
  * Execute the first qualifying NOT MATCHED action.
  */
 static TupleTableSlot *
@@ -3924,7 +3947,12 @@ ExecMergeNotMatched(ModifyTableContext *context, ResultRelInfo *resultRelInfo,
 	 *
 	 * XXX does this mean that we can avoid creating copies of
 	 * actionStates on partitioned tables, for not-matched actions?
+	 *
+	 * Use the hypertable's actions so INSERT projects a hypertable-format
+	 * tuple, even when a matched chunk row was concurrently deleted.
 	 */
+	if (ctr)
+		resultRelInfo = ctr->root_rri;
 #if PG17_GE
 	actionStates = resultRelInfo->ri_MergeActions[MERGE_WHEN_NOT_MATCHED_BY_TARGET];
 #else
@@ -3973,6 +4001,8 @@ ExecMergeNotMatched(ModifyTableContext *context, ResultRelInfo *resultRelInfo,
 #else
 				context->relaction = action;
 #endif
+				if (ctr)
+					merge_route_insert(context->estate, ctr, newslot);
 				rslot = ExecInsert(context, resultRelInfo, ctr, newslot, canSetTag);
 				mtstate->mt_merge_inserted = 1;
 				break;

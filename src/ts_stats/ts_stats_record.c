@@ -257,37 +257,6 @@ ts_stats_chunk_record_decompression(TsStatsRelids relids, const CompressionStats
 	ts_stats_chunk_segment_finish_upsert(seg, slot_idx, relids.compressed_relid);
 }
 
-bool
-ts_stats_chunk_lookup(Oid compressed_relid, TsStatsChunk *out)
-{
-	if (!OidIsValid(compressed_relid) || out == NULL)
-	{
-		return false;
-	}
-
-	TsStatsChunkSegment *seg = ts_get_stats_chunk_segment();
-	if (seg == NULL)
-	{
-		return false;
-	}
-
-	int32 slot_idx = ts_stats_chunk_segment_lookup(seg, compressed_relid);
-
-	if (slot_idx == TS_STATS_INVALID_IDX)
-	{
-		return false;
-	}
-	Assert(slot_idx >= 0 && slot_idx < (int32) seg->num_slots);
-
-	/* get the base pointers for the chunk */
-	TsStatsChunk *slot_base = ts_stats_chunk_slots(seg);
-	TsStatsChunk *slot = &slot_base[slot_idx];
-
-	/* dumb memcpy, hoping the data is still consistent */
-	memcpy(out, slot, sizeof(TsStatsChunk));
-	return true;
-}
-
 void
 ts_stats_chunk_evict(Oid compressed_relid)
 {

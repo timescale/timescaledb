@@ -575,4 +575,43 @@ COPY test_check(a,b) FROM STDIN (delimiter ',', null 'N');
 \.
 \set ON_ERROR_STOP 1
 
+-- COPY alternating between a chunk with its own BEFORE ROW trigger and
+-- chunks without one, with a single open chunk per insert
+CREATE TABLE copy_chunk_trigger(time int NOT NULL, value int);
+SELECT table_name FROM create_hypertable('copy_chunk_trigger', 'time', chunk_time_interval => 10);
+INSERT INTO copy_chunk_trigger VALUES (5, 0), (15, 0), (25, 0);
+CREATE FUNCTION copy_chunk_trigger_fn() RETURNS trigger LANGUAGE plpgsql AS
+$$ BEGIN NEW.value := NEW.value + 100; RETURN NEW; END; $$;
+SELECT pg_catalog.format('CREATE TRIGGER chunk_trg BEFORE INSERT ON %s FOR EACH ROW EXECUTE FUNCTION copy_chunk_trigger_fn()', ch)
+FROM show_chunks('copy_chunk_trigger') ch ORDER BY ch LIMIT 1 \gexec
+SET timescaledb.max_open_chunks_per_insert = 1;
+COPY copy_chunk_trigger FROM STDIN DELIMITER ',';
+15,1
+5,2
+25,3
+6,4
+16,5
+7,6
+26,7
+8,8
+\.
+RESET timescaledb.max_open_chunks_per_insert;
+SELECT * FROM copy_chunk_trigger ORDER BY time, value;
 
+-- Dropping a chunk with buffered COPY rows must fail
+CREATE TABLE copy_chunk_drop(time int NOT NULL, a int, b int8, c text);
+SELECT table_name FROM create_hypertable('copy_chunk_drop', 'time', chunk_time_interval => 10);
+INSERT INTO copy_chunk_drop VALUES (5, 0, 0, 'x');
+ALTER TABLE copy_chunk_drop DROP COLUMN a;
+CREATE FUNCTION copy_chunk_drop_fn(t int) RETURNS bool LANGUAGE plpgsql VOLATILE AS
+$$ BEGIN IF t = 25 THEN PERFORM drop_chunks('copy_chunk_drop', older_than => 10); END IF; RETURN true; END; $$;
+SET timescaledb.max_open_chunks_per_insert = 1;
+\set ON_ERROR_STOP 0
+COPY copy_chunk_drop(time, b, c) FROM STDIN DELIMITER ',' WHERE copy_chunk_drop_fn(time);
+5,1,y
+15,2,y
+25,3,y
+\.
+\set ON_ERROR_STOP 1
+RESET timescaledb.max_open_chunks_per_insert;
+SELECT * FROM copy_chunk_drop ORDER BY time;

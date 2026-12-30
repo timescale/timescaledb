@@ -22,7 +22,6 @@
 
 #include "compat/compat.h"
 #include "cache.h"
-#include "estimate.h"
 #include "extension.h"
 #include "func_cache.h"
 #include "sort_transform.h"
@@ -141,69 +140,6 @@ time_bucket_tz_sort_transform(FuncExpr *func)
 	return do_sort_transform(func);
 }
 
-/* For time_bucket this estimate currently works by seeing how many possible
- * buckets there will be if the data spans the entire hypertable. Note that
- * this is an overestimate.
- * */
-static double
-time_bucket_group_estimate(PlannerInfo *root, FuncExpr *expr, double path_rows)
-{
-	Node *first_arg = eval_const_expressions(root, linitial(expr->args));
-	Expr *second_arg = lsecond(expr->args);
-	Const *c;
-	double period;
-
-	if (!IsA(first_arg, Const))
-	{
-		return INVALID_ESTIMATE;
-	}
-
-	c = (Const *) first_arg;
-	switch (c->consttype)
-	{
-		case INT2OID:
-			period = (double) DatumGetInt16(c->constvalue);
-			break;
-		case INT4OID:
-			period = (double) DatumGetInt32(c->constvalue);
-			break;
-		case INT8OID:
-			period = (double) DatumGetInt64(c->constvalue);
-			break;
-		case INTERVALOID:
-			period = (double) ts_get_interval_period_approx(DatumGetIntervalP(c->constvalue));
-			break;
-		default:
-			return INVALID_ESTIMATE;
-	}
-	return ts_estimate_group_expr_interval(root, second_arg, period);
-}
-
-/* For date_trunc this estimate currently works by seeing how many possible
- * buckets there will be if the data spans the entire hypertable. Note that
- * this is an overestimate.
- * */
-static double
-date_trunc_group_estimate(PlannerInfo *root, FuncExpr *expr, double path_rows)
-{
-	Node *first_arg = eval_const_expressions(root, linitial(expr->args));
-	Expr *second_arg = lsecond(expr->args);
-	Const *c;
-	text *interval;
-
-	if (!IsA(first_arg, Const))
-	{
-		return INVALID_ESTIMATE;
-	}
-
-	c = (Const *) first_arg;
-	interval = DatumGetTextPP(c->constvalue);
-
-	return ts_estimate_group_expr_interval(root,
-										   second_arg,
-										   (double) ts_date_trunc_interval_period_approx(interval));
-}
-
 typedef struct FuncEntry
 {
 	Oid funcid;
@@ -219,7 +155,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 2,
 		.arg_types = { INTERVALOID, TIMESTAMPOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	/* Interval Bucket with origin */
@@ -230,7 +165,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 3,
 		.arg_types = { INTERVALOID, TIMESTAMPOID, TIMESTAMPOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	/* Interval Bucket with offset */
@@ -241,7 +175,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 3,
 		.arg_types = { INTERVALOID, TIMESTAMPOID, INTERVALOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	{
@@ -251,7 +184,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 2,
 		.arg_types = { INTERVALOID, TIMESTAMPTZOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	/* Interval Bucket with origin */
@@ -262,7 +194,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 3,
 		.arg_types = { INTERVALOID, TIMESTAMPTZOID, TIMESTAMPTZOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	/* Interval Bucket with offset */
@@ -273,7 +204,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 3,
 		.arg_types = { INTERVALOID, TIMESTAMPTZOID, INTERVALOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	{
@@ -283,7 +213,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 2,
 		.arg_types = { INTERVALOID, UUIDOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	/* Interval Bucket with origin */
@@ -294,7 +223,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 3,
 		.arg_types = { INTERVALOID, UUIDOID, TIMESTAMPTZOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	/* Interval Bucket with offset */
@@ -305,7 +233,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 3,
 		.arg_types = { INTERVALOID, UUIDOID, INTERVALOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	{
@@ -315,7 +242,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 2,
 		.arg_types = { INTERVALOID, DATEOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	/* Interval Bucket with origin */
@@ -326,7 +252,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 3,
 		.arg_types = { INTERVALOID, DATEOID, DATEOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	/* Interval Bucket with offset */
@@ -337,7 +262,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 3,
 		.arg_types = { INTERVALOID, DATEOID, INTERVALOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	{
@@ -347,7 +271,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 2,
 		.arg_types = { INT2OID, INT2OID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	/* Int2 Bucket with offset */
@@ -358,7 +281,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 3,
 		.arg_types = { INT2OID, INT2OID, INT2OID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	{
@@ -368,7 +290,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 2,
 		.arg_types = { INT4OID, INT4OID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	/* Int4 Bucket with offset */
@@ -379,7 +300,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 3,
 		.arg_types = { INT4OID, INT4OID, INT4OID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	{
@@ -389,7 +309,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 2,
 		.arg_types = { INT8OID, INT8OID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	/* Int8 Bucket with offset */
@@ -400,7 +319,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 3,
 		.arg_types = { INT8OID, INT8OID, INT8OID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_sort_transform,
 	},
 	{
@@ -410,7 +328,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket",
 		.nargs = 5,
 		.arg_types = { INTERVALOID, TIMESTAMPTZOID, TEXTOID, TIMESTAMPTZOID, INTERVALOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_tz_sort_transform,
 	},
 	{
@@ -420,7 +337,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket_gapfill",
 		.nargs = 4,
 		.arg_types = { INTERVALOID, TIMESTAMPOID, TIMESTAMPOID, TIMESTAMPOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_gapfill_sort_transform,
 	},
 	{
@@ -430,7 +346,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket_gapfill",
 		.nargs = 4,
 		.arg_types = { INTERVALOID, TIMESTAMPTZOID, TIMESTAMPTZOID, TIMESTAMPTZOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_gapfill_sort_transform,
 	},
 	{
@@ -440,7 +355,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket_gapfill",
 		.nargs = 5,
 		.arg_types = { INTERVALOID, TIMESTAMPTZOID, TEXTOID, TIMESTAMPTZOID, TIMESTAMPTZOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_gapfill_sort_transform,
 	},
 	{
@@ -450,7 +364,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket_gapfill",
 		.nargs = 4,
 		.arg_types = { INTERVALOID, DATEOID, DATEOID, DATEOID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_gapfill_sort_transform,
 	},
 	{
@@ -460,7 +373,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket_gapfill",
 		.nargs = 4,
 		.arg_types = { INT2OID, INT2OID, INT2OID, INT2OID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_gapfill_sort_transform,
 	},
 	{
@@ -470,7 +382,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket_gapfill",
 		.nargs = 4,
 		.arg_types = { INT4OID, INT4OID, INT4OID, INT4OID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_gapfill_sort_transform,
 	},
 	{
@@ -480,7 +391,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "time_bucket_gapfill",
 		.nargs = 4,
 		.arg_types = { INT8OID, INT8OID, INT8OID, INT8OID },
-		.group_estimate = time_bucket_group_estimate,
 		.sort_transform = time_bucket_gapfill_sort_transform,
 	},
 
@@ -491,7 +401,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "first",
 		.nargs = 2,
 		.arg_types = { ANYELEMENTOID, ANYOID },
-		.group_estimate = NULL,
 		.sort_transform = NULL,
 	},
 	{
@@ -501,7 +410,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "last",
 		.nargs = 2,
 		.arg_types = { ANYELEMENTOID, ANYOID },
-		.group_estimate = NULL,
 		.sort_transform = NULL,
 	},
 
@@ -513,7 +421,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "locf",
 		.nargs = 3,
 		.arg_types = { ANYELEMENTOID, ANYELEMENTOID, BOOLOID },
-		.group_estimate = NULL,
 		.sort_transform = NULL,
 	},
 	{
@@ -523,7 +430,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "interpolate",
 		.nargs = 3,
 		.arg_types = { INT2OID, RECORDOID, RECORDOID },
-		.group_estimate = NULL,
 		.sort_transform = NULL,
 	},
 	{
@@ -533,7 +439,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "interpolate",
 		.nargs = 3,
 		.arg_types = { INT4OID, RECORDOID, RECORDOID },
-		.group_estimate = NULL,
 		.sort_transform = NULL,
 	},
 	{
@@ -543,7 +448,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "interpolate",
 		.nargs = 3,
 		.arg_types = { INT8OID, RECORDOID, RECORDOID },
-		.group_estimate = NULL,
 		.sort_transform = NULL,
 	},
 	{
@@ -553,7 +457,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "interpolate",
 		.nargs = 3,
 		.arg_types = { FLOAT4OID, RECORDOID, RECORDOID },
-		.group_estimate = NULL,
 		.sort_transform = NULL,
 	},
 	{
@@ -563,7 +466,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "interpolate",
 		.nargs = 3,
 		.arg_types = { FLOAT8OID, RECORDOID, RECORDOID },
-		.group_estimate = NULL,
 		.sort_transform = NULL,
 	},
 
@@ -574,7 +476,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "date_trunc",
 		.nargs = 2,
 		.arg_types = { TEXTOID, TIMESTAMPOID },
-		.group_estimate = date_trunc_group_estimate,
 		.sort_transform = date_trunc_sort_transform,
 	},
 	{
@@ -584,7 +485,6 @@ static FuncInfo funcinfo[] = {
 		.funcname = "date_trunc",
 		.nargs = 2,
 		.arg_types = { TEXTOID, TIMESTAMPTZOID },
-		.group_estimate = date_trunc_group_estimate,
 		.sort_transform = date_trunc_sort_transform,
 	},
 };

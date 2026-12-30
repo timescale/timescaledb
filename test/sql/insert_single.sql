@@ -220,3 +220,96 @@ SELECT * FROM generated_col_ht ORDER BY time;
 
 DROP TABLE generated_col_ht;
 DROP DOMAIN nn_int;
+
+-- INSERT fails cleanly when a dimension is added while it routes rows to existing chunks
+CREATE TABLE add_dim_existing(time timestamptz NOT NULL, device int, val int);
+SELECT create_hypertable('add_dim_existing', 'time', chunk_time_interval => interval '1 day');
+INSERT INTO add_dim_existing VALUES ('2024-01-01 00:00+00', 1, 1), ('2024-01-02 00:00+00', 1, 1);
+CREATE FUNCTION add_dim_existing_fn(v int) RETURNS int LANGUAGE plpgsql AS $$
+BEGIN
+    IF v = 2 THEN
+        PERFORM add_dimension('add_dim_existing', 'device', 2);
+    END IF;
+    RETURN v;
+END
+$$;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+\set ON_ERROR_STOP 0
+INSERT INTO add_dim_existing
+SELECT t, 1, add_dim_existing_fn(v)
+FROM (VALUES ('2024-01-01 01:00+00'::timestamptz, 1), ('2024-01-02 01:00+00', 2), ('2024-01-02 02:00+00', 3)) AS v(t, v);
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM add_dim_existing;
+DROP TABLE add_dim_existing;
+DROP FUNCTION add_dim_existing_fn(int);
+
+-- INSERT does not create a chunk with too few slices when a dimension is added while it runs
+CREATE TABLE add_dim_new(time timestamptz NOT NULL, device int, val int);
+SELECT create_hypertable('add_dim_new', 'time', chunk_time_interval => interval '1 day');
+INSERT INTO add_dim_new VALUES ('2024-01-01 00:00+00', 1, 1);
+CREATE FUNCTION add_dim_new_fn(v int) RETURNS int LANGUAGE plpgsql AS $$
+BEGIN
+    IF v = 2 THEN
+        PERFORM add_dimension('add_dim_new', 'device', 2);
+    END IF;
+    RETURN v;
+END
+$$;
+\set ON_ERROR_STOP 0
+INSERT INTO add_dim_new
+SELECT t, 1, add_dim_new_fn(v)
+FROM (VALUES ('2024-01-01 01:00+00'::timestamptz, 1), ('2024-01-05 01:00+00', 2)) AS v(t, v);
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM add_dim_new;
+SELECT count(*) FROM show_chunks('add_dim_new');
+SELECT c.relid, count(ds.id) AS slices FROM _timescaledb_catalog.chunk c JOIN _timescaledb_catalog.dimension_slice ds ON ds.chunk_id = c.id WHERE c.relid IN (SELECT show_chunks('add_dim_new')) GROUP BY 1 ORDER BY 1;
+DROP TABLE add_dim_new;
+DROP FUNCTION add_dim_new_fn(int);
+
+-- SELECT fails cleanly when planning adds a dimension to the queried hypertable
+CREATE TABLE add_dim_plan(time timestamptz NOT NULL, device int, val int);
+SELECT create_hypertable('add_dim_plan', 'time', chunk_time_interval => interval '1 day');
+INSERT INTO add_dim_plan VALUES ('2024-01-01 00:00+00', 1, 1), ('2024-01-02 00:00+00', 1, 1);
+CREATE FUNCTION add_dim_plan_fn() RETURNS timestamptz LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+    PERFORM add_dimension('add_dim_plan', 'device', 2);
+    RETURN '2024-01-10 00:00+00';
+END
+$$;
+\set ON_ERROR_STOP 0
+SELECT count(*) FROM add_dim_plan WHERE time < add_dim_plan_fn();
+\set ON_ERROR_STOP 1
+SELECT count(*) FROM add_dim_plan;
+DROP TABLE add_dim_plan;
+DROP FUNCTION add_dim_plan_fn();
+
+-- INSERT works when a CHECK constraint inserts into other chunks and evicts the cached chunk
+CREATE TABLE chunk_evict(time int NOT NULL, val int);
+SELECT create_hypertable('chunk_evict', 'time', chunk_time_interval => 10);
+CREATE FUNCTION chunk_evict_ins() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_setting('test.chunk_evict', true) = 'on' THEN
+        PERFORM set_config('test.chunk_evict', 'off', true);
+        INSERT INTO chunk_evict VALUES (100, 1), (200, 1), (300, 1);
+    END IF;
+END
+$$;
+CREATE FUNCTION chunk_evict_fn(int) RETURNS bool LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+    PERFORM chunk_evict_ins();
+    RETURN true;
+END
+$$;
+ALTER TABLE chunk_evict ADD CONSTRAINT chunk_evict_check CHECK (chunk_evict_fn(1));
+SET timescaledb.max_open_chunks_per_insert = 1;
+SET timescaledb.max_cached_chunks_per_hypertable = 1;
+BEGIN;
+SELECT set_config('test.chunk_evict', 'on', true);
+INSERT INTO chunk_evict VALUES (1, 1);
+COMMIT;
+RESET timescaledb.max_cached_chunks_per_hypertable;
+RESET timescaledb.max_open_chunks_per_insert;
+SELECT * FROM chunk_evict ORDER BY time;
+DROP TABLE chunk_evict;
+DROP FUNCTION chunk_evict_fn(int);
+DROP FUNCTION chunk_evict_ins();

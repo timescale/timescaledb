@@ -1,0 +1,1 @@
+Fixes: #11288 Fix hang in job scheduling for fixed schedule jobs with negative interval parts

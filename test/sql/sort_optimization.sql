@@ -238,3 +238,38 @@ from
 
 drop table a;
 drop table b;
+
+-- The upper paths hook must not read input_rel->pathlist at the ORDERED
+-- stage, where add_path may have freed paths still in that list. Only a
+-- sanitizer build reports the use after free (#10948). The plan that
+-- reads the freed path needs the default random_page_cost.
+CREATE TABLE t10948(ts timestamptz NOT NULL, a text, b text, c text);
+SELECT create_hypertable('t10948', 'ts', chunk_time_interval => interval '7 days');
+INSERT INTO t10948(ts, a, b) VALUES ('2024-01-01', 'a', 'x'), ('2024-01-08', 'b', 'y');
+
+SET random_page_cost = 4;
+SET timescaledb.enable_chunk_append = off;
+SET parallel_setup_cost = 0;
+SET parallel_tuple_cost = 0;
+SET min_parallel_table_scan_size = 0;
+
+SELECT a, b FROM t10948 WHERE ts = (SELECT min(ts) FROM t10948) ORDER BY a COLLATE "C";
+
+RESET random_page_cost;
+RESET timescaledb.enable_chunk_append;
+RESET parallel_setup_cost;
+RESET parallel_tuple_cost;
+RESET min_parallel_table_scan_size;
+DROP TABLE t10948;
+
+-- ORDER BY a user-defined time +/- interval operator with a NULL interval
+CREATE FUNCTION ts_plus_interval(timestamptz, interval) RETURNS timestamptz
+LANGUAGE plpgsql AS $$ BEGIN RETURN $1 + $2; END $$;
+CREATE OPERATOR #+# (LEFTARG = timestamptz, RIGHTARG = interval, FUNCTION = ts_plus_interval);
+CREATE TABLE t_null_interval(time timestamptz NOT NULL, value float);
+SELECT create_hypertable('t_null_interval', 'time');
+INSERT INTO t_null_interval VALUES ('2024-01-01', 1), ('2024-01-08', 2);
+SELECT * FROM t_null_interval ORDER BY value, time #+# NULL::interval;
+DROP TABLE t_null_interval;
+DROP OPERATOR #+# (timestamptz, interval);
+DROP FUNCTION ts_plus_interval(timestamptz, interval);

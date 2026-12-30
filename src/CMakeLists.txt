@@ -17,7 +17,6 @@ set(SOURCES
     dimension.c
     dimension_slice.c
     dimension_vector.c
-    estimate.c
     event_trigger.c
     extension.c
     extension_constants.c

@@ -43,3 +43,33 @@ SET timescaledb.ordered_append = 'off';
 \o
 
 :DIFF_CMD
+
+\set ECHO all
+-- ordered append check with a join on a hypertable system column
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE sysjoin_ht(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('sysjoin_ht', 'time');
+INSERT INTO sysjoin_ht VALUES ('2020-01-01 00:00:00+00', 1);
+SELECT h.value FROM sysjoin_ht h JOIN pg_class c ON h.tableoid = c.oid ORDER BY c.oid;
+SELECT h.value FROM sysjoin_ht h JOIN (VALUES ('(0,1)'::tid)) v(t) ON h.ctid = v.t ORDER BY v.t;
+DROP TABLE sysjoin_ht;
+
+-- ordered append check with column aliases on the hypertable
+CREATE TABLE alias_ht(time timestamptz NOT NULL, t2 timestamptz);
+SELECT table_name FROM create_hypertable('alias_ht', 'time', chunk_time_interval => interval '1 day');
+CREATE INDEX ON alias_ht(t2);
+INSERT INTO alias_ht VALUES
+  ('2020-01-01 00:00:00+00', '2020-01-05 00:00:00+00'),
+  ('2020-01-02 00:00:00+00', '2020-01-04 00:00:00+00'),
+  ('2020-01-03 00:00:00+00', '2020-01-03 00:00:00+00');
+ANALYZE alias_ht;
+SET enable_seqscan TO off;
+SET enable_sort TO off;
+-- alias names another column like the time column
+EXPLAIN (costs off) SELECT h."time" FROM alias_ht AS h(t2x, "time") ORDER BY h."time";
+SELECT h."time" FROM alias_ht AS h(t2x, "time") ORDER BY h."time";
+-- alias renames the time column
+EXPLAIN (costs off) SELECT h.x FROM alias_ht AS h(x) ORDER BY h.x;
+RESET enable_seqscan;
+RESET enable_sort;
+DROP TABLE alias_ht;

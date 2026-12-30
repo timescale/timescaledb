@@ -27,6 +27,7 @@
 #include "ts_catalog/array_utils.h"
 #include "ts_catalog/continuous_agg.h"
 #include "ts_catalog/hypertable_cagg_settings.h"
+#include "utils.h"
 #include "with_clause/alter_table_with_clause.h"
 #include "with_clause/create_materialized_view_with_clause.h"
 
@@ -224,8 +225,9 @@ continuous_agg_set_granular_refresh_enabled(ContinuousAgg *agg, bool enabled)
 	 * ShareUpdateExclusiveLock is enough: it conflicts with that DDL but not
 	 * with DML.
 	 */
-	LockRelationOid(ts_hypertable_id_to_relid(agg->data.raw_hypertable_id, false),
-					ShareUpdateExclusiveLock);
+	Oid raw_relid = ts_hypertable_id_to_relid(agg->data.raw_hypertable_id, false);
+	ts_check_lock_privilege(raw_relid, ShareUpdateExclusiveLock);
+	LockRelationOid(raw_relid, ShareUpdateExclusiveLock);
 
 	/* Same lock a refresh takes, so the flag cannot flip mid-refresh. */
 	if (!ts_lock_continuous_agg_tuple(agg->data.mat_hypertable_id))

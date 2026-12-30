@@ -302,3 +302,35 @@ INSERT INTO part_time_func_null_ret VALUES (1530214157.134, 23.4, 'dev1'),
                                            (1533214157.8734, 22.3, 'dev7');
 \set ON_ERROR_STOP 1
 
+-- Partitioning functions must be plain, non-set-returning functions
+CREATE FUNCTION part_srf(int) RETURNS SETOF int LANGUAGE SQL IMMUTABLE AS 'SELECT $1';
+CREATE AGGREGATE part_agg(int) (sfunc = int4larger, stype = int);
+CREATE TABLE part_func_kind(time int, device int);
+\set ON_ERROR_STOP 0
+SELECT create_hypertable('part_func_kind', 'time', time_partitioning_func => 'pg_catalog.ntile');
+SELECT create_hypertable('part_func_kind', 'time', time_partitioning_func => 'part_agg');
+SELECT create_hypertable('part_func_kind', 'time', time_partitioning_func => 'part_srf');
+SELECT create_hypertable('part_func_kind', by_range('time', partition_func => 'pg_catalog.ntile'));
+\set ON_ERROR_STOP 1
+SELECT create_hypertable('part_func_kind', 'time', chunk_time_interval => 10);
+\set ON_ERROR_STOP 0
+SELECT add_dimension('part_func_kind', 'device', 2, partitioning_func => 'pg_catalog.ntile');
+SELECT add_dimension('part_func_kind', 'device', 2, partitioning_func => 'part_agg');
+SELECT add_dimension('part_func_kind', 'device', 2, partitioning_func => 'part_srf');
+SELECT add_dimension('part_func_kind', by_hash('device', 2, partition_func => 'pg_catalog.ntile'));
+\set ON_ERROR_STOP 1
+
+-- The dimension catalog rejects non-plain partitioning functions
+\set ON_ERROR_STOP 0
+UPDATE _timescaledb_catalog.dimension d
+SET partitioning_func_schema = 'pg_catalog', partitioning_func = 'ntile'
+FROM _timescaledb_catalog.hypertable h
+WHERE d.hypertable_id = h.id AND h.table_name = 'part_func_kind';
+UPDATE _timescaledb_catalog.dimension d
+SET partitioning_func_schema = 'public', partitioning_func = 'part_srf'
+FROM _timescaledb_catalog.hypertable h
+WHERE d.hypertable_id = h.id AND h.table_name = 'part_func_kind';
+\set ON_ERROR_STOP 1
+DROP TABLE part_func_kind;
+DROP AGGREGATE part_agg(int);
+DROP FUNCTION part_srf(int);

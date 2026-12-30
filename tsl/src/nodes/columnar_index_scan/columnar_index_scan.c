@@ -526,7 +526,7 @@ validate_entries_walker(Node *node, void *context)
 								value_child_resno,
 								ctx->uncompressed_scanrelid,
 								arg_var->varattno,
-								get_atttype(ctx->compressed_relid, value_meta_attno),
+								arg_var->vartype,
 								-1,
 								arg_var->varcollid);
 
@@ -534,7 +534,7 @@ validate_entries_walker(Node *node, void *context)
 								orderby_child_resno,
 								ctx->uncompressed_scanrelid,
 								orderby_var->varattno,
-								get_atttype(ctx->compressed_relid, orderby_meta_attno),
+								orderby_var->vartype,
 								-1,
 								orderby_var->varcollid);
 			}
@@ -575,7 +575,7 @@ validate_entries_walker(Node *node, void *context)
 								child_resno,
 								ctx->uncompressed_scanrelid,
 								arg_var->varattno,
-								get_atttype(ctx->compressed_relid, meta_attno),
+								arg_var->vartype,
 								-1,
 								arg_var->varcollid);
 			}

@@ -39,6 +39,9 @@ ColumnDef *create_sparse_index_column_def(List *attributes, const char *metadata
 int compressed_column_metadata_attno(const CompressionSettings *settings, Oid chunk_reloid,
 									 AttrNumber chunk_attno, Oid compressed_reloid,
 									 char const *metadata_type);
+int compressed_column_metadata_attno_by_name(const CompressionSettings *settings,
+											 const char *attname, Oid compressed_reloid,
+											 char const *metadata_type);
 
 /*
  * Per-orderby-column sparse-index metadata dispatch.

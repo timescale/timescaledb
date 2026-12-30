@@ -1,0 +1,1 @@
+Fixes: #11235 Fix estimate_compressed_batch_size reading statistics of relations that are not compressed chunks

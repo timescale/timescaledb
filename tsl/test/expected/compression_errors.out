@@ -897,3 +897,58 @@ SELECT indisunique FROM pg_index WHERE indexrelid::regclass::text LIKE '%ok_idx'
  t
 
 DROP TABLE i9720;
+-- decompression must not write NULL into NOT NULL columns
+CREATE TABLE decomp_nn(ts timestamptz NOT NULL, device int NOT NULL, v int NOT NULL, w int);
+SELECT create_hypertable('decomp_nn', 'ts');
+    create_hypertable    
+-------------------------
+ (22,public,decomp_nn,t)
+
+ALTER TABLE decomp_nn SET (timescaledb.compress, timescaledb.compress_segmentby = 'device', timescaledb.compress_orderby = 'ts');
+INSERT INTO decomp_nn VALUES ('2026-01-01 00:00+00', 1, 1, 1), ('2026-01-01 00:01+00', 1, 2, NULL);
+SELECT count(compress_chunk(ch)) FROM show_chunks('decomp_nn') ch;
+ count 
+-------
+     1
+
+SELECT ch AS "CHUNK", cs.compress_relid AS "COMPRESSED_CHUNK"
+FROM show_chunks('decomp_nn') ch
+JOIN _timescaledb_catalog.compression_settings cs ON cs.relid = ch \gset
+\set ON_ERROR_STOP 0
+-- NULL segmentby value
+BEGIN;
+UPDATE :COMPRESSED_CHUNK SET device = NULL;
+SELECT decompress_chunk(:'CHUNK');
+ERROR:  null value in column "device" of relation "_hyper_22_23_chunk" violates not-null constraint
+ROLLBACK;
+-- NULL compressed column without a missing default
+BEGIN;
+UPDATE :COMPRESSED_CHUNK SET v = NULL;
+SELECT decompress_chunk(:'CHUNK');
+ERROR:  null value in column "v" of relation "_hyper_22_23_chunk" violates not-null constraint
+ROLLBACK;
+-- NULL values inside a compressed batch
+BEGIN;
+UPDATE :COMPRESSED_CHUNK SET v = w;
+SELECT decompress_chunk(:'CHUNK');
+ERROR:  null value in column "v" of relation "_hyper_22_23_chunk" violates not-null constraint
+ROLLBACK;
+-- DML that decompresses the batch
+BEGIN;
+UPDATE :COMPRESSED_CHUNK SET v = w;
+UPDATE decomp_nn SET w = 5 WHERE device = 1;
+ERROR:  null value in column "v" of relation "_hyper_22_23_chunk" violates not-null constraint
+ROLLBACK;
+\set ON_ERROR_STOP 1
+SELECT count(decompress_chunk(ch)) FROM show_chunks('decomp_nn') ch;
+ count 
+-------
+     1
+
+SELECT * FROM decomp_nn ORDER BY ts;
+              ts              | device | v | w 
+------------------------------+--------+---+---
+ Wed Dec 31 16:00:00 2025 PST |      1 | 1 | 1
+ Wed Dec 31 16:01:00 2025 PST |      1 | 2 |  
+
+DROP TABLE decomp_nn;

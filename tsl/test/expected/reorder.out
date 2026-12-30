@@ -1207,3 +1207,42 @@ SELECT reorder_chunk(chunk,'i3651_attmap') from show_chunks('i3651') chunk;
 ---------------
  
 
+-- reorder_chunk runs index expressions as the table owner
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE FUNCTION reorder_owner_check(t timestamptz) RETURNS timestamptz
+LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF current_user <> 'default_perm_user' THEN
+    RAISE EXCEPTION 'index expression run as %', current_user;
+  END IF;
+  RETURN t;
+END $$;
+CREATE TABLE reorder_owner(time timestamptz NOT NULL, val int);
+SELECT table_name FROM create_hypertable('reorder_owner', 'time');
+  table_name   
+---------------
+ reorder_owner
+
+CREATE INDEX reorder_owner_expr ON reorder_owner(reorder_owner_check(time));
+INSERT INTO reorder_owner VALUES ('2000-01-01 00:00+00', 1), ('2000-01-01 01:00+00', 2);
+SELECT show_chunks('reorder_owner') AS reorder_owner_chunk \gset
+SELECT indexrelid AS reorder_owner_index FROM pg_index
+WHERE indrelid = :'reorder_owner_chunk'::regclass AND indexprs IS NOT NULL \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+SELECT reorder_chunk(:'reorder_owner_chunk', :'reorder_owner_index'::regclass);
+ reorder_chunk 
+---------------
+ 
+
+SELECT current_user;
+ current_user 
+--------------
+ super_user
+
+SELECT count(*) FROM reorder_owner;
+ count 
+-------
+     2
+
+DROP TABLE reorder_owner;
+DROP FUNCTION reorder_owner_check(timestamptz);

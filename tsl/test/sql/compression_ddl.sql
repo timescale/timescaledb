@@ -1391,3 +1391,370 @@ SELECT count(*) AS leftover_compressed_relations FROM pg_class
   WHERE oid IN (SELECT relid FROM drop_many_compressed);
 DROP TABLE drop_many_compressed;
 DROP TABLE drop_many;
+
+-- When adding a column to a hypertable, check every chunk if it has the column
+-- instead of quitting after finding the first chunk with the column
+CREATE TABLE t_addcol(time timestamptz NOT NULL, device int, v float);
+SELECT table_name FROM create_hypertable('t_addcol', 'time', chunk_time_interval => interval '1 day');
+ALTER TABLE t_addcol SET (timescaledb.compress, timescaledb.compress_orderby = 'time', timescaledb.compress_segmentby = 'device');
+INSERT INTO t_addcol VALUES ('2024-01-01 00:00:00+00', 1, 1), ('2024-01-02 00:00:00+00', 1, 1);
+
+-- table has 2 chunks
+SELECT show_chunks('t_addcol', older_than => '2024-01-02 00:00:00+00') AS "CHUNK1" \gset
+SELECT show_chunks('t_addcol', newer_than => '2024-01-02 00:00:00+00') AS "CHUNK2" \gset
+-- compress second chunk
+SELECT count(compress_chunk(:'CHUNK2'));
+SELECT compress_relid::regclass AS "COMP2" FROM _timescaledb_catalog.compression_settings WHERE relid::regclass = :'CHUNK2'::regclass \gset
+
+-- Create 1st chunk with a source table, add "newcol" column to it and compress it
+CREATE TABLE prebuilt (LIKE :COMP2);
+
+ALTER TABLE prebuilt ADD COLUMN newcol _timescaledb_internal.compressed_data;
+SELECT _timescaledb_functions.create_compressed_chunk(:'CHUNK1', 'prebuilt', 0, 0, 0, 0, 0, 0, 0, 0);
+
+-- Now add "newcol" column to the entire hypertable.
+-- Should skip 1st chunk as it already has "newcol" column, should add "newcol" to second chunk.
+ALTER TABLE t_addcol ADD COLUMN newcol int DEFAULT 42;
+SELECT count(*) AS newcol_in_chunk2_compressed FROM pg_attribute WHERE attrelid = :'COMP2'::regclass AND attname = 'newcol';
+
+-- Should not crash as all chunks have correct columns
+CALL merge_chunks(:'CHUNK1', :'CHUNK2');
+
+drop table t_addcol cascade;
+
+CREATE OR REPLACE FUNCTION test_has_proper_errcode(stmt text)
+    RETURNS boolean
+    LANGUAGE plpgsql
+AS $$
+DECLARE
+    sqlstate_code text;
+    msg          text;
+BEGIN
+    EXECUTE stmt;
+    -- statement did NOT raise: there is no error code to classify
+    RAISE NOTICE 'no error raised by: %', stmt;
+    RETURN false;
+EXCEPTION
+    WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS
+            sqlstate_code = RETURNED_SQLSTATE,
+            msg           = MESSAGE_TEXT;
+        RAISE NOTICE 'sqlstate=% message=%', sqlstate_code, msg;
+        RETURN sqlstate_code <> 'XX000';   -- TRUE = proper (non-internal) error
+END;
+$$;
+
+-- Check that adding a new column of wrong type to compressed chunk gives correct error message
+CREATE TABLE t_addcol(time timestamptz NOT NULL, device int, v float);
+SELECT table_name FROM create_hypertable('t_addcol', 'time', chunk_time_interval => interval '1 day');
+ALTER TABLE t_addcol SET (timescaledb.compress, timescaledb.compress_orderby = 'time', timescaledb.compress_segmentby = 'device');
+INSERT INTO t_addcol VALUES ('2024-01-01 00:00:00+00', 1, 1), ('2024-01-02 00:00:00+00', 1, 1);
+
+-- table has 2 chunks
+SELECT show_chunks('t_addcol', older_than => '2024-01-02 00:00:00+00') AS "CHUNK1" \gset
+SELECT show_chunks('t_addcol', newer_than => '2024-01-02 00:00:00+00') AS "CHUNK2" \gset
+-- compress second chunk
+SELECT count(compress_chunk(:'CHUNK2'));
+SELECT compress_relid::regclass AS "COMP2" FROM _timescaledb_catalog.compression_settings WHERE relid::regclass = :'CHUNK2'::regclass \gset
+
+-- Create 1st chunk with a source table, add "newcol" column of wrong type to it and compress it
+CREATE TABLE prebuilt (LIKE :COMP2);
+
+ALTER TABLE prebuilt ADD COLUMN wrongcol text;
+SELECT _timescaledb_functions.create_compressed_chunk(:'CHUNK1', 'prebuilt', 0, 0, 0, 0, 0, 0, 0, 0);
+
+-- Adding the column fails because the 1st compressed chunk has a column of wrong type
+\set ON_ERROR_STOP 0
+SELECT test_has_proper_errcode('ALTER TABLE t_addcol ADD COLUMN wrongcol int DEFAULT 42');
+ALTER TABLE t_addcol ADD COLUMN wrongcol int DEFAULT 42;
+\set ON_ERROR_STOP 1
+
+drop table t_addcol cascade;
+
+-- Check that adding new column with metadata column name produces correct error message
+CREATE TABLE t_addcol(time timestamptz NOT NULL, device int, v float);
+SELECT table_name FROM create_hypertable('t_addcol', 'time', chunk_time_interval => interval '1 day');
+ALTER TABLE t_addcol SET (timescaledb.compress, timescaledb.compress_orderby = 'time', timescaledb.compress_segmentby = 'device');
+
+INSERT INTO t_addcol VALUES ('2024-01-01', 1, 1.0);
+SELECT count(compress_chunk(c)) FROM show_chunks('t_addcol') c;
+
+ALTER TABLE t_addcol ADD COLUMN "_ts_meta_count" int DEFAULT 42;
+
+INSERT INTO t_addcol VALUES ('2024-01-01 12:00', 2, 2.0, 99);
+
+\set ON_ERROR_STOP 0
+SELECT test_has_proper_errcode(format('SELECT compress_chunk(c, recompress => true) FROM show_chunks(%L) c', 't_addcol'));
+SELECT compress_chunk(c, recompress => true) FROM show_chunks('t_addcol') c;
+\set ON_ERROR_STOP 1
+
+drop table t_addcol cascade;
+drop FUNCTION test_has_proper_errcode cascade;
+
+-- Compression rejects a columnstore table whose columns were changed in restoring mode
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE altered_cs(time timestamptz NOT NULL, device int, v int, t text, u text)
+WITH (tsdb.hypertable, tsdb.segmentby='device', tsdb.orderby='time',
+      tsdb.index='minmax(v), firstlast(u), bloom(t)');
+CREATE PROCEDURE test_altered_cs(alter_cmd text) LANGUAGE plpgsql AS $$
+DECLARE
+    chunk regclass;
+    comp regclass;
+    bloom name;
+BEGIN
+    TRUNCATE altered_cs;
+    INSERT INTO altered_cs VALUES ('2025-01-01 00:00+00', 1, 1, 'a', 'a');
+    SELECT c INTO chunk FROM show_chunks('altered_cs') c;
+    PERFORM compress_chunk(chunk);
+    SELECT compress_relid INTO comp FROM _timescaledb_catalog.compression_settings WHERE relid = chunk;
+    -- the bloom column prefix depends on the platform
+    SELECT attname INTO bloom FROM pg_attribute WHERE attrelid = comp AND attname LIKE '\_ts\_meta\_v2\_bloom%\_t';
+    IF bloom IS NOT NULL THEN
+        alter_cmd := pg_catalog.replace(alter_cmd, '_ts_meta_v2_bloomh_t', pg_catalog.quote_ident(bloom));
+    END IF;
+    PERFORM pg_catalog.set_config('timescaledb.restoring', 'on', true);
+    EXECUTE pg_catalog.format('ALTER TABLE %s %s', comp, alter_cmd);
+    PERFORM pg_catalog.set_config('timescaledb.restoring', 'off', true);
+    INSERT INTO altered_cs VALUES ('2025-01-01 00:01+00', 1, 2, 'b', 'b');
+    BEGIN
+        PERFORM compress_chunk(chunk);
+        RAISE NOTICE 'recompress: ok';
+    EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'recompress: %', SQLERRM;
+    END;
+    SET LOCAL timescaledb.enable_direct_compress_insert = true;
+    BEGIN
+        INSERT INTO altered_cs
+        SELECT '2025-01-01 00:02+00'::timestamptz + i * interval '1 second', 1, i, 'c', 'c'
+        FROM generate_series(1, 10) i;
+        RAISE NOTICE 'direct compress: ok';
+    EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'direct compress: %', SQLERRM;
+    END;
+END
+$$;
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CALL test_altered_cs('ALTER COLUMN _ts_meta_count TYPE bigint');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_count TYPE text');
+CALL test_altered_cs('DROP COLUMN _ts_meta_count');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_min_1 TYPE text');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_max_1 TYPE bigint USING NULL');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_min_v TYPE text');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_max_v TYPE bigint');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_first_u TYPE int USING NULL');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_last_u TYPE name');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_bloomh_t TYPE bytea USING NULL');
+CALL test_altered_cs('ALTER COLUMN _ts_meta_v2_bloomh_t TYPE int USING NULL');
+CALL test_altered_cs('ALTER COLUMN device TYPE text');
+CALL test_altered_cs('ALTER COLUMN device TYPE bigint');
+CALL test_altered_cs('ALTER COLUMN v TYPE bytea USING NULL');
+CALL test_altered_cs('DROP COLUMN v');
+CALL test_altered_cs('DROP COLUMN device');
+SELECT count(*) FROM altered_cs;
+DROP TABLE altered_cs;
+DROP PROCEDURE test_altered_cs;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+
+-- column drops cascaded from other objects
+CREATE TABLE cascade_drop(time timestamptz NOT NULL, device int, b numeric,
+    g numeric GENERATED ALWAYS AS (b * 2) STORED, v numeric GENERATED ALWAYS AS (b + 1) STORED);
+SELECT create_hypertable('cascade_drop', 'time', create_default_indexes => false);
+ALTER TABLE cascade_drop SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'g, time');
+INSERT INTO cascade_drop(time, device, b) VALUES ('2025-01-01 00:00+00', 1, 1), ('2025-01-01 00:01+00', 1, 2);
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_drop') ch;
+\set ON_ERROR_STOP 0
+-- orderby column removed through dependency
+ALTER TABLE cascade_drop DROP COLUMN b CASCADE;
+\set ON_ERROR_STOP 1
+-- non-key generated columns removed through dependency
+SELECT count(decompress_chunk(ch)) FROM show_chunks('cascade_drop') ch;
+ALTER TABLE cascade_drop SET (timescaledb.compress_orderby = 'time');
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_drop') ch;
+ALTER TABLE cascade_drop DROP COLUMN b CASCADE;
+SELECT attname FROM pg_attribute a, show_chunks('cascade_drop') ch, _timescaledb_catalog.compression_settings cs
+WHERE cs.relid = ch AND a.attrelid = cs.compress_relid AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY attname;
+ALTER TABLE cascade_drop ADD COLUMN v int8;
+DELETE FROM cascade_drop WHERE v = 1;
+SELECT count(*) FROM cascade_drop;
+DROP TABLE cascade_drop;
+
+-- column drops cascaded from DROP TYPE
+CREATE TYPE cascade_type AS ENUM ('a', 'b');
+CREATE TABLE cascade_type_drop(time timestamptz NOT NULL, device int, e cascade_type, s cascade_type);
+SELECT create_hypertable('cascade_type_drop', 'time', create_default_indexes => false);
+ALTER TABLE cascade_type_drop SET (timescaledb.compress, timescaledb.compress_segmentby = 's',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cascade_type_drop VALUES ('2025-01-01 00:00+00', 1, 'a', 'a');
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_type_drop') ch;
+\set ON_ERROR_STOP 0
+-- segmentby column removed through DROP TYPE
+DROP TYPE cascade_type CASCADE;
+\set ON_ERROR_STOP 1
+-- segmentby column of a compressed chunk removed through DROP TYPE
+ALTER TABLE cascade_type_drop SET (timescaledb.compress_segmentby = 'device');
+\set ON_ERROR_STOP 0
+DROP TYPE cascade_type CASCADE;
+\set ON_ERROR_STOP 1
+SELECT count(decompress_chunk(ch)) FROM show_chunks('cascade_type_drop') ch;
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_type_drop') ch;
+DROP TYPE cascade_type CASCADE;
+SELECT attname FROM pg_attribute a, show_chunks('cascade_type_drop') ch, _timescaledb_catalog.compression_settings cs
+WHERE cs.relid = ch AND a.attrelid = cs.compress_relid AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY attname;
+SELECT count(*) FROM cascade_type_drop;
+DROP TABLE cascade_type_drop;
+
+-- ADD COLUMN IF NOT EXISTS on an existing orderby column
+CREATE TABLE cascade_ine(time timestamptz NOT NULL, device int, v int);
+SELECT create_hypertable('cascade_ine', 'time', create_default_indexes => false);
+ALTER TABLE cascade_ine SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cascade_ine VALUES ('2025-01-01 00:00+00', 1, 1);
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_ine') ch;
+ALTER TABLE cascade_ine ADD COLUMN IF NOT EXISTS time int;
+ALTER TABLE cascade_ine ADD COLUMN IF NOT EXISTS device text;
+DROP TABLE cascade_ine;
+
+-- hypertable dropped together with the type of one of its columns
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE SCHEMA cascade_schema;
+CREATE TYPE cascade_schema.comp AS (a int);
+CREATE TABLE cascade_schema.ht(time timestamptz NOT NULL, device int, c cascade_schema.comp);
+SELECT create_hypertable('cascade_schema.ht', 'time', create_default_indexes => false);
+ALTER TABLE cascade_schema.ht SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cascade_schema.ht VALUES ('2025-01-01 00:00+00', 1, ROW(1));
+SELECT count(compress_chunk(ch)) FROM show_chunks('cascade_schema.ht') ch;
+DROP SCHEMA cascade_schema CASCADE;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+
+-- column changes on columnstore relations are blocked
+CREATE TABLE cs_alter(time timestamptz NOT NULL, device text, v int);
+SELECT create_hypertable('cs_alter', 'time', create_default_indexes => false);
+ALTER TABLE cs_alter SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cs_alter VALUES ('2025-01-01 00:00+00', 'd1', 1);
+SELECT count(compress_chunk(ch)) FROM show_chunks('cs_alter') ch;
+SELECT cs.compress_relid AS cs_alter_rel FROM _timescaledb_catalog.compression_settings cs, show_chunks('cs_alter') ch
+WHERE cs.relid = ch \gset
+\set ON_ERROR_STOP 0
+ALTER TABLE :cs_alter_rel ALTER COLUMN device TYPE bigint USING 1;
+ALTER TABLE :cs_alter_rel ALTER COLUMN _ts_meta_count TYPE bigint;
+ALTER TABLE :cs_alter_rel DROP COLUMN device;
+ALTER TABLE :cs_alter_rel ADD COLUMN x int;
+ALTER TABLE :cs_alter_rel RENAME COLUMN v TO device2;
+ALTER TYPE :cs_alter_rel RENAME ATTRIBUTE v TO device2;
+\set ON_ERROR_STOP 1
+ALTER TABLE :cs_alter_rel ALTER COLUMN device SET STATISTICS 100;
+SELECT * FROM cs_alter WHERE device = 'd1';
+DROP TABLE cs_alter;
+
+-- columnstore relations cannot be dropped through a dependency cascade
+CREATE TABLE cs_cascade(time timestamptz NOT NULL, device text, v int);
+SELECT create_hypertable('cs_cascade', 'time', create_default_indexes => false);
+ALTER TABLE cs_cascade SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cs_cascade VALUES ('2025-01-01 00:00+00', 'd1', 1);
+SELECT count(compress_chunk(ch)) FROM show_chunks('cs_cascade') ch;
+SELECT cs.compress_relid AS cs_cascade_rel FROM _timescaledb_catalog.compression_settings cs, show_chunks('cs_cascade') ch
+WHERE cs.relid = ch \gset
+SELECT relname AS cs_cascade_relname FROM pg_class WHERE oid = :'cs_cascade_rel'::regclass \gset
+\c :TEST_DBNAME :ROLE_SUPERUSER
+CREATE SCHEMA cs_cascade_schema AUTHORIZATION :ROLE_DEFAULT_PERM_USER;
+CREATE SCHEMA cs_assoc_schema AUTHORIZATION :ROLE_DEFAULT_PERM_USER;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+ALTER TABLE :cs_cascade_rel SET SCHEMA cs_cascade_schema;
+\set ON_ERROR_STOP 0
+DROP SCHEMA cs_cascade_schema CASCADE;
+\set ON_ERROR_STOP 1
+SELECT * FROM cs_cascade;
+\c :TEST_DBNAME :ROLE_SUPERUSER
+ALTER TABLE cs_cascade_schema.:cs_cascade_relname SET SCHEMA _timescaledb_internal;
+DROP SCHEMA cs_cascade_schema;
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+SELECT count(decompress_chunk(ch)) FROM show_chunks('cs_cascade') ch;
+SELECT * FROM cs_cascade;
+DROP TABLE cs_cascade;
+
+-- dropping a schema with both the chunk and its columnstore relation works
+CREATE TABLE cs_assoc(time timestamptz NOT NULL, device text, v int);
+SELECT create_hypertable('cs_assoc', 'time', associated_schema_name => 'cs_assoc_schema',
+    create_default_indexes => false);
+ALTER TABLE cs_assoc SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cs_assoc VALUES ('2025-01-01 00:00+00', 'd1', 1);
+SELECT count(compress_chunk(ch)) FROM show_chunks('cs_assoc') ch;
+DROP SCHEMA cs_assoc_schema CASCADE;
+SELECT count(*) FROM show_chunks('cs_assoc');
+SELECT count(*) FROM _timescaledb_catalog.compression_settings cs
+WHERE NOT EXISTS (SELECT FROM pg_class c WHERE c.oid = cs.relid);
+SELECT * FROM cs_assoc;
+DROP TABLE cs_assoc;
+
+-- compressing a chunk that is in use in the same session fails
+CREATE TABLE cs_inuse(time timestamptz NOT NULL, device text, v int);
+SELECT create_hypertable('cs_inuse', 'time', create_default_indexes => false);
+ALTER TABLE cs_inuse SET (timescaledb.compress, timescaledb.compress_segmentby = 'device',
+    timescaledb.compress_orderby = 'time');
+INSERT INTO cs_inuse VALUES ('2025-01-01 00:00+00', 'd1', 1), ('2025-01-01 01:00+00', 'd1', 2);
+SELECT show_chunks('cs_inuse') AS cs_inuse_chunk \gset
+CREATE FUNCTION cs_inuse_compress() RETURNS bool LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM compress_chunk(ch) FROM show_chunks('cs_inuse') ch;
+    RETURN true;
+END $$;
+\set ON_ERROR_STOP 0
+BEGIN;
+DECLARE cs_inuse_cur CURSOR FOR SELECT * FROM :cs_inuse_chunk FOR UPDATE;
+FETCH 1 FROM cs_inuse_cur;
+SELECT compress_chunk(:'cs_inuse_chunk');
+ROLLBACK;
+DELETE FROM cs_inuse WHERE cs_inuse_compress();
+CREATE FUNCTION cs_inuse_trig() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+CREATE CONSTRAINT TRIGGER cs_inuse_deferred AFTER UPDATE ON cs_inuse
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cs_inuse_trig();
+BEGIN;
+UPDATE cs_inuse SET v = v;
+SELECT compress_chunk(:'cs_inuse_chunk');
+ROLLBACK;
+DROP TRIGGER cs_inuse_deferred ON cs_inuse;
+DROP FUNCTION cs_inuse_trig();
+\set ON_ERROR_STOP 1
+SELECT * FROM cs_inuse ORDER BY time;
+-- deleting the rows keeps the storage, so it works
+BEGIN;
+SET LOCAL timescaledb.compress_truncate_behaviour = truncate_disabled;
+DECLARE cs_inuse_cur CURSOR FOR SELECT * FROM :cs_inuse_chunk FOR UPDATE;
+FETCH 1 FROM cs_inuse_cur;
+SELECT count(compress_chunk(:'cs_inuse_chunk'));
+CLOSE cs_inuse_cur;
+SELECT * FROM cs_inuse ORDER BY time;
+ROLLBACK;
+BEGIN;
+SET LOCAL timescaledb.compress_truncate_behaviour = truncate_or_delete;
+DECLARE cs_inuse_cur CURSOR FOR SELECT * FROM :cs_inuse_chunk FOR UPDATE;
+FETCH 1 FROM cs_inuse_cur;
+SELECT count(compress_chunk(:'cs_inuse_chunk'));
+CLOSE cs_inuse_cur;
+SELECT * FROM cs_inuse ORDER BY time;
+ROLLBACK;
+SELECT count(compress_chunk(ch)) FROM show_chunks('cs_inuse') ch;
+SELECT * FROM cs_inuse ORDER BY time;
+DROP TABLE cs_inuse;
+DROP FUNCTION cs_inuse_compress();
+-- SET NOT NULL on a column that got its default after it was added
+CREATE TABLE test_notnull_default(time timestamptz NOT NULL, value int) WITH (tsdb.hypertable, tsdb.orderby='time');
+INSERT INTO test_notnull_default VALUES ('2025-01-01 00:00:00+00', 1);
+SELECT count(compress_chunk(c)) FROM show_chunks('test_notnull_default') c;
+ALTER TABLE test_notnull_default ADD COLUMN c1 int;
+ALTER TABLE test_notnull_default ALTER COLUMN c1 SET DEFAULT 5;
+\set ON_ERROR_STOP 0
+ALTER TABLE test_notnull_default ALTER COLUMN c1 SET NOT NULL;
+\set ON_ERROR_STOP 1
+ALTER TABLE test_notnull_default ADD COLUMN c2 int DEFAULT 7;
+ALTER TABLE test_notnull_default ALTER COLUMN c2 SET NOT NULL;
+SELECT count(decompress_chunk(c)) FROM show_chunks('test_notnull_default') c;
+SELECT value, c1, c2 FROM test_notnull_default;
+DROP TABLE test_notnull_default;

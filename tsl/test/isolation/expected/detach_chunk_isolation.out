@@ -186,3 +186,19 @@ step s1c: COMMIT;
 step s4_detach: <... completed>
 ERROR:  chunk not found
 step s4c: COMMIT;
+
+starting permutation: s1b s1_detach s2_show_num_rows s1c s2_show_num_chunks
+step s1b: BEGIN;
+step s1_detach: CALL detach_chunk('chunk_to_detach');
+step s2_show_num_rows: SELECT count(*) FROM detach_test; <waiting ...>
+step s1c: COMMIT;
+step s2_show_num_rows: <... completed>
+count
+-----
+    0
+
+step s2_show_num_chunks: SELECT count(*) FROM show_chunks('detach_test');
+count
+-----
+    0
+

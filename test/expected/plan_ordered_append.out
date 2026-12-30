@@ -557,3 +557,66 @@ ORDER BY time DESC;
 
 --generate the results into two different files
 \set ECHO errors
+-- ordered append check with a join on a hypertable system column
+\c :TEST_DBNAME :ROLE_DEFAULT_PERM_USER
+CREATE TABLE sysjoin_ht(time timestamptz NOT NULL, value int);
+SELECT table_name FROM create_hypertable('sysjoin_ht', 'time');
+ table_name 
+------------
+ sysjoin_ht
+
+INSERT INTO sysjoin_ht VALUES ('2020-01-01 00:00:00+00', 1);
+SELECT h.value FROM sysjoin_ht h JOIN pg_class c ON h.tableoid = c.oid ORDER BY c.oid;
+ value 
+-------
+     1
+
+SELECT h.value FROM sysjoin_ht h JOIN (VALUES ('(0,1)'::tid)) v(t) ON h.ctid = v.t ORDER BY v.t;
+ value 
+-------
+     1
+
+DROP TABLE sysjoin_ht;
+-- ordered append check with column aliases on the hypertable
+CREATE TABLE alias_ht(time timestamptz NOT NULL, t2 timestamptz);
+SELECT table_name FROM create_hypertable('alias_ht', 'time', chunk_time_interval => interval '1 day');
+ table_name 
+------------
+ alias_ht
+
+CREATE INDEX ON alias_ht(t2);
+INSERT INTO alias_ht VALUES
+  ('2020-01-01 00:00:00+00', '2020-01-05 00:00:00+00'),
+  ('2020-01-02 00:00:00+00', '2020-01-04 00:00:00+00'),
+  ('2020-01-03 00:00:00+00', '2020-01-03 00:00:00+00');
+ANALYZE alias_ht;
+SET enable_seqscan TO off;
+SET enable_sort TO off;
+-- alias names another column like the time column
+EXPLAIN (costs off) SELECT h."time" FROM alias_ht AS h(t2x, "time") ORDER BY h."time";
+--- QUERY PLAN ---
+ Merge Append
+   Sort Key: h."time"
+   ->  Index Only Scan using _hyper_10_57_chunk_alias_ht_t2_idx on _hyper_10_57_chunk h_1
+   ->  Index Only Scan using _hyper_10_58_chunk_alias_ht_t2_idx on _hyper_10_58_chunk h_2
+   ->  Index Only Scan using _hyper_10_59_chunk_alias_ht_t2_idx on _hyper_10_59_chunk h_3
+
+SELECT h."time" FROM alias_ht AS h(t2x, "time") ORDER BY h."time";
+             time             
+------------------------------
+ Thu Jan 02 16:00:00 2020 PST
+ Fri Jan 03 16:00:00 2020 PST
+ Sat Jan 04 16:00:00 2020 PST
+
+-- alias renames the time column
+EXPLAIN (costs off) SELECT h.x FROM alias_ht AS h(x) ORDER BY h.x;
+--- QUERY PLAN ---
+ Custom Scan (ChunkAppend) on alias_ht h
+   Order: h.x
+   ->  Index Only Scan Backward using _hyper_10_57_chunk_alias_ht_time_idx on _hyper_10_57_chunk h_1
+   ->  Index Only Scan Backward using _hyper_10_58_chunk_alias_ht_time_idx on _hyper_10_58_chunk h_2
+   ->  Index Only Scan Backward using _hyper_10_59_chunk_alias_ht_time_idx on _hyper_10_59_chunk h_3
+
+RESET enable_seqscan;
+RESET enable_sort;
+DROP TABLE alias_ht;

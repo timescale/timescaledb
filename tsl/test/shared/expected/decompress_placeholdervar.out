@@ -103,14 +103,12 @@ FROM
   generate_series(1, 20) i,
   generate_series(1, 40) j;
 SELECT
-  substr(compress_chunk(tableoid::REGCLASS)::TEXT, 1, 29)
+  count(compress_chunk(c))
 FROM
-  tickers
-GROUP BY
-  tableoid;
-            substr             
--------------------------------
- _timescaledb_internal._hyper_
+  show_chunks('tickers') c;
+ count 
+-------
+     1
 
 SELECT
   *

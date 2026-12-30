@@ -16,7 +16,6 @@ extern TSDLLEXPORT Datum ts_metadata_get_value(const char *metadata_key, Oid val
 											   bool *isnull);
 extern TSDLLEXPORT Datum ts_metadata_insert(const char *metadata_key, Datum metadata_value,
 											Oid value_type, bool include_in_telemetry);
-extern TSDLLEXPORT void ts_metadata_drop(const char *metadata_key);
 extern TSDLLEXPORT Datum ts_metadata_get_uuid(void);
 extern Datum ts_metadata_get_exported_uuid(void);
 extern Datum ts_metadata_get_install_timestamp(void);

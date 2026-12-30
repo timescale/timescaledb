@@ -1,26 +1,19 @@
-name: Check for changelog entry file
+name: Check for changelog entry
 "on":
   pull_request:
     types: [opened, synchronize, reopened, edited]
     branches:
       - main
 jobs:
-  # Check if the PR creates a separate file with changelog entry in the
-  # ".unreleased"  folder
+  # Check that a commit of the PR has a changelog trailer. The format is
+  # described in scripts/changelog/template.rfc822.
   #
   # This check can be disabled by adding the following line in the PR text
   #
   # Disable-check: force-changelog-file
-  #
-  # The file having the changelog entry is expected to have lines in the
-  # following format
-  #
-  # Fixes: #NNNN <bug description> (mandatory in case of bugfixes)
-  # Thanks: @name <thank you note> (optional)
-  # Implements: #NNNN <feature description> (mandatory in case of new features)
   check_changelog_file:
-    name: Check for file with CHANGELOG entry
-    runs-on: timescaledb-runner-arm64
+    name: Check for CHANGELOG entry
+    runs-on: runs-on/fleet=linux-2cpu/env=ue1
     steps:
       - name: Setup Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -37,16 +30,18 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
 
-      - name: Check if the pull request adds file in ".unreleased" folder
+      - name: Check if the pull request has a changelog trailer
         shell: bash --norc --noprofile {0}
         env:
           BODY: ${{ github.event.pull_request.body }}
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
 
-          folder=".unreleased"
+          keys='Fixes|Implements|Backward-Incompatible|Loader|Setting|Thanks'
 
           # Get the list of modified files as a bash array. Exclude the
           # development-related files because they don't require a changelog.
@@ -57,20 +52,34 @@ jobs:
                 | not)] | .[]')
           echo "Modified files: ${modified_files[*]}"
 
-          # Get the changelog files as a bash array
-          mapfile -t changelog_files < <(gh pr view "$PR_NUMBER" --json files --jq "
-            [.files.[].path | select(startswith(\"${folder}\"))] | .[]")
-          echo "Changelog files: ${changelog_files[*]}"
+          # Collect the changelog trailers of all commits in the PR. A key
+          # outside the trailer block is an error because the changelog
+          # generation would miss it.
+          entries="$(mktemp)"
+          for sha in $(git log --no-merges --format=%H "$BASE_SHA..$HEAD_SHA"); do
+            trailers="$(git log -1 --format='%(trailers:only,unfold)' "$sha" | grep -E "^($keys):" || true)"
+            in_message="$(git log -1 --format=%B "$sha" | grep -cE "^($keys):" || true)"
+            in_trailers="$(grep -cE "^($keys):" <<< "$trailers" || true)"
+            if [ "$in_message" != "$in_trailers" ]; then
+              echo "Commit $sha has changelog keys outside the trailer block."
+              echo "Put them in the last paragraph of the commit message."
+              exit 1
+            fi
+            if [ -n "$trailers" ]; then
+              echo "$trailers" >> "$entries"
+            fi
+          done
+          echo "Changelog trailers:"
+          cat "$entries"
 
           if echo "$BODY" | grep -E -qsi "Disable-check:[[:space:]]*force-changelog-file"
           then
             # skip changelog checks if forced
             :
-          elif (( ${#modified_files[@]} > 0 && ${#changelog_files[@]} == 0 ))
+          elif (( ${#modified_files[@]} > 0 )) && [ ! -s "$entries" ]
           then
-            # if no changelog files found, and the PR does not have the force disable check option
-            echo "PR does not add a change log file in .unreleased/ folder"
-            echo "Check .unreleased/template.rfc822 for the format of the change log file."
+            echo "No commit in the PR has a changelog trailer."
+            echo "Check scripts/changelog/template.rfc822 for the format."
             echo
             echo "To disable changelog updated check, add this trailer to pull request message:"
             echo
@@ -80,14 +89,8 @@ jobs:
             echo "before field name and the check is case-insensitive for"
             echo "both the field name and the field body."
             exit 1
-          else
-            # check the format of the files in .unreleased folder
-            for file in "${changelog_files[@]}"
-            do
-              if ! scripts/check_changelog_format.py "${file}"
-              then
-                echo "Invalid CHANGELOG entries in ${file}."
-                exit 1
-              fi
-            done
+          elif [ -s "$entries" ] && ! scripts/check_changelog_format.py "$entries"
+          then
+            echo "Invalid CHANGELOG trailers."
+            exit 1
           fi

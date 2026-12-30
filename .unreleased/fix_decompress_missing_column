@@ -1,0 +1,1 @@
+Fixes: #11237 Report an error instead of crashing when a compressed chunk misses an expected column

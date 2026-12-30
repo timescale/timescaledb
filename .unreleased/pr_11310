@@ -1,0 +1,1 @@
+Fixes: #11310 Fix repeated catalog update when changing granular refresh offsets

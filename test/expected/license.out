@@ -78,3 +78,15 @@ ERROR:  function "refresh_continuous_aggregate" is not supported under the curre
 HINT:  Upgrade your license to 'timescale' to use this free community feature.
 DROP MATERIALIZED VIEW metrics_hourly;
 DROP TABLE metrics;
+SELECT _timescaledb_functions.estimate_compressed_batch_size('pg_class');
+ERROR:  function "estimate_compressed_batch_size" is not supported under the current "apache" license
+HINT:  Upgrade your license to 'timescale' to use this free community feature.
+CREATE FUNCTION bytea_to_compressed_data(bytea) RETURNS _timescaledb_internal.compressed_data
+    LANGUAGE internal IMMUTABLE STRICT AS 'byteasend';
+SELECT _timescaledb_functions.compressed_data_info(bytea_to_compressed_data('\x00'));
+ERROR:  function "compressed_data_info" is not supported under the current "apache" license
+HINT:  Upgrade your license to 'timescale' to use this free community feature.
+SELECT _timescaledb_functions.compressed_data_has_nulls(bytea_to_compressed_data('\x00'));
+ERROR:  function "compressed_data_has_nulls" is not supported under the current "apache" license
+HINT:  Upgrade your license to 'timescale' to use this free community feature.
+DROP FUNCTION bytea_to_compressed_data(bytea);

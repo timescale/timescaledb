@@ -116,3 +116,17 @@ REVOKE ALL ON ALL TABLES  IN SCHEMA public FROM :ROLE_DEFAULT_PERM_USER_2;
 CREATE SCHEMA test_grant;
 GRANT ALL ON ALL TABLES IN SCHEMA test_grant TO :ROLE_DEFAULT_PERM_USER_2;
 REVOKE ALL ON ALL TABLES IN SCHEMA test_grant FROM :ROLE_DEFAULT_PERM_USER_2;
+
+-- GRANT/REVOKE on a hypertable together with an unqualified chunk name
+GRANT SELECT ON measurements, _hyper_2_8_chunk TO :ROLE_DEFAULT_PERM_USER_2;
+\z public.*chunk
+REVOKE SELECT ON _hyper_2_8_chunk, measurements FROM :ROLE_DEFAULT_PERM_USER_2;
+\z public.*chunk
+\set ON_ERROR_STOP 0
+-- unqualified chunk name that does not resolve
+GRANT SELECT ON conditions, _hyper_1_1_chunk TO :ROLE_DEFAULT_PERM_USER_2;
+-- non-owner gets a permission error
+SET ROLE :ROLE_DEFAULT_PERM_USER;
+GRANT SELECT ON measurements, _hyper_2_8_chunk TO :ROLE_DEFAULT_PERM_USER_2;
+RESET ROLE;
+\set ON_ERROR_STOP 1

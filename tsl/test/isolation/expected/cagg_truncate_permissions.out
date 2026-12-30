@@ -1,0 +1,21 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_begin s1_lock_cagg s2_truncate_cagg s1_commit s1_count
+step s1_begin: BEGIN;
+step s1_lock_cagg: LOCK TABLE cagg_truncate_cagg IN ACCESS SHARE MODE;
+step s2_truncate_cagg: TRUNCATE cagg_truncate_cagg;
+ERROR:  permission denied for view cagg_truncate_cagg
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) FROM cagg_truncate_cagg;
+count
+-----
+    2
+
+
+starting permutation: s3_truncate_cagg s1_count
+step s3_truncate_cagg: TRUNCATE cagg_truncate_cagg;
+step s1_count: SELECT count(*) FROM cagg_truncate_cagg;
+count
+-----
+    0
+

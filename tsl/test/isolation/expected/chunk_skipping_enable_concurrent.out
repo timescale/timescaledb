@@ -1,0 +1,110 @@
+Parsed test spec with 4 sessions
+
+starting permutation: s1_begin s1_enable s2_enable s1_commit s2_count
+step s1_begin: BEGIN;
+step s1_enable: SELECT enabled FROM enable_chunk_skipping('skip_ht', 'val');
+enabled
+-------
+t      
+
+step s2_enable: SELECT enabled FROM enable_chunk_skipping('skip_ht', 'val', if_not_exists => true); <waiting ...>
+step s1_commit: COMMIT;
+s2: NOTICE:  already enabled for column "val", skipping
+step s2_enable: <... completed>
+enabled
+-------
+t      
+
+step s2_count: 
+  SELECT count(*) FROM _timescaledb_catalog.chunk_column_stats
+  WHERE chunk_id IS NULL AND column_name = 'val';
+
+count
+-----
+    1
+
+
+starting permutation: s4_lock_catalog s2_enable s3_split s4_commit s2_count s3_count_chunks
+step s4_lock_catalog: BEGIN; LOCK TABLE _timescaledb_catalog.chunk_column_stats IN SHARE MODE;
+step s2_enable: SELECT enabled FROM enable_chunk_skipping('skip_ht', 'val', if_not_exists => true); <waiting ...>
+step s3_split: 
+  DO $$ BEGIN EXECUTE pg_catalog.format('CALL split_chunk(%L, split_at => 5)', (SELECT show_chunks('skip_ht') LIMIT 1)); END $$;
+
+step s4_commit: COMMIT;
+step s2_enable: <... completed>
+enabled
+-------
+t      
+
+step s2_count: 
+  SELECT count(*) FROM _timescaledb_catalog.chunk_column_stats
+  WHERE chunk_id IS NULL AND column_name = 'val';
+
+count
+-----
+    1
+
+step s3_count_chunks: SELECT count(*) FROM show_chunks('skip_ht');
+count
+-----
+    3
+
+
+starting permutation: s4_lock_catalog s2_enable s3_merge s4_commit s2_count s3_count_chunks
+step s4_lock_catalog: BEGIN; LOCK TABLE _timescaledb_catalog.chunk_column_stats IN SHARE MODE;
+step s2_enable: SELECT enabled FROM enable_chunk_skipping('skip_ht', 'val', if_not_exists => true); <waiting ...>
+step s3_merge: 
+  DO $$ BEGIN EXECUTE pg_catalog.format('CALL merge_chunks(%L)', (SELECT array_agg(c) FROM show_chunks('skip_ht') c)); END $$;
+ <waiting ...>
+step s4_commit: COMMIT;
+step s2_enable: <... completed>
+enabled
+-------
+t      
+
+step s3_merge: <... completed>
+step s2_count: 
+  SELECT count(*) FROM _timescaledb_catalog.chunk_column_stats
+  WHERE chunk_id IS NULL AND column_name = 'val';
+
+count
+-----
+    1
+
+step s3_count_chunks: SELECT count(*) FROM show_chunks('skip_ht');
+count
+-----
+    1
+
+
+starting permutation: s1_enable s4_lock_catalog s2_disable s3_split s4_commit s2_count s3_count_chunks
+step s1_enable: SELECT enabled FROM enable_chunk_skipping('skip_ht', 'val');
+enabled
+-------
+t      
+
+step s4_lock_catalog: BEGIN; LOCK TABLE _timescaledb_catalog.chunk_column_stats IN SHARE MODE;
+step s2_disable: SELECT disabled FROM disable_chunk_skipping('skip_ht', 'val'); <waiting ...>
+step s3_split: 
+  DO $$ BEGIN EXECUTE pg_catalog.format('CALL split_chunk(%L, split_at => 5)', (SELECT show_chunks('skip_ht') LIMIT 1)); END $$;
+ <waiting ...>
+step s4_commit: COMMIT;
+step s2_disable: <... completed>
+disabled
+--------
+t       
+
+step s3_split: <... completed>
+step s2_count: 
+  SELECT count(*) FROM _timescaledb_catalog.chunk_column_stats
+  WHERE chunk_id IS NULL AND column_name = 'val';
+
+count
+-----
+    0
+
+step s3_count_chunks: SELECT count(*) FROM show_chunks('skip_ht');
+count
+-----
+    3
+

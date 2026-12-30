@@ -50,11 +50,11 @@ jobs:
 
           BRANCH="release/${{ github.event.release.tag_name }}-main"
           git checkout -b $BRANCH
-          git add version.config sql/updates/*.sql sql/CMakeLists.txt .unreleased/* CHANGELOG.md
+          git add version.config sql/updates/*.sql sql/CMakeLists.txt CHANGELOG.md
           git commit -m "forward port release artefacts of ${{ github.event.release.tag_name }} to main"
           git push origin $BRANCH
 
-          printf -v BODY '%b' '- CHANGELOG\n- set previous_version in version.config\n- adjust CMakeList.txt with up & down grade files\n- removed .unreleased files'
+          printf -v BODY '%b' '- CHANGELOG\n- set previous_version in version.config\n- adjust CMakeList.txt with up & down grade files'
 
           PR_URL=$(gh pr create \
             --title "Forwardport ${{ github.event.release.tag_name }}" \

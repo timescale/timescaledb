@@ -222,7 +222,7 @@ job_add(PG_FUNCTION_ARGS)
 		validate_check_signature(check);
 	}
 
-	ts_bgw_job_run_config_check(check, 0, config);
+	ts_bgw_job_run_config_check(check, 0, owner, config);
 
 	job_id = ts_bgw_job_insert_relation(&application_name,
 										schedule_interval,
@@ -308,7 +308,11 @@ job_run(PG_FUNCTION_ARGS)
 
 	ts_bgw_job_permission_check(job, "run");
 
-	job_execute(job);
+	/* Transaction control is only allowed in a top-level CALL outside a transaction block */
+	bool atomic = !(fcinfo->context && IsA(fcinfo->context, CallContext) &&
+					!castNode(CallContext, fcinfo->context)->atomic);
+
+	job_execute_in_context(job, atomic);
 
 	PG_RETURN_VOID();
 }
@@ -399,6 +403,18 @@ job_alter(PG_FUNCTION_ARGS)
 
 	ts_bgw_job_permission_check(job, "alter");
 
+	/* The background worker runs the check function as the job owner, so only the
+	 * job owner can change it */
+	if (!PG_ARGISNULL(ALTER_JOB_ARG_CHECK_CONFIG) && !has_privs_of_role(GetUserId(), job->fd.owner))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+				 errmsg("insufficient permissions to change the config check function of job %d",
+						job_id),
+				 errdetail("Only the owner of job %d can change its config check function.",
+						   job_id)));
+	}
+
 	if (!PG_ARGISNULL(ALTER_JOB_ARG_SCHEDULE_INTERVAL))
 	{
 		job->fd.schedule_interval = *PG_GETARG_INTERVAL_P(ALTER_JOB_ARG_SCHEDULE_INTERVAL);
@@ -460,7 +476,7 @@ job_alter(PG_FUNCTION_ARGS)
 						 errmsg("function with OID %d does not exist", check)));
 			}
 
-			if (object_aclcheck(ProcedureRelationId, check, GetUserId(), ACL_EXECUTE) !=
+			if (object_aclcheck(ProcedureRelationId, check, job->fd.owner, ACL_EXECUTE) !=
 				ACLCHECK_OK)
 			{
 				ereport(ERROR,
@@ -498,7 +514,8 @@ job_alter(PG_FUNCTION_ARGS)
 	 * There is probably a better place to do this, but we choose to do this here since we need
 	 * access to the job_id, which we don't have inside the `policy_check` function called above.
 	 */
-	if (namestrcmp(&job->fd.proc_name, POLICY_REFRESH_CAGG_PROC_NAME) == 0)
+	if (namestrcmp(&job->fd.proc_schema, FUNCTIONS_SCHEMA_NAME) == 0 &&
+		namestrcmp(&job->fd.proc_name, POLICY_REFRESH_CAGG_PROC_NAME) == 0)
 	{
 		int32 materialization_id =
 			policy_continuous_aggregate_get_mat_hypertable_id(job->fd.config);
@@ -629,7 +646,8 @@ job_alter(PG_FUNCTION_ARGS)
 			/* last finish time plus schedule interval */
 			BgwJobStat *stat = ts_bgw_job_stat_find(job->fd.id);
 
-			if (stat != NULL)
+			/* Keep the wait stored after a crash */
+			if (stat != NULL && stat->fd.consecutive_crashes == 0)
 			{
 				next_start_calculated = DatumGetTimestampTz(
 					DirectFunctionCall2(timestamptz_pl_interval,
@@ -750,6 +768,48 @@ get_hypertable_from_oid(Cache **hcache, Oid table_oid)
 	return hypertable;
 }
 
+/* Error if the hypertable already has a job of a policy that allows one job per hypertable */
+static void
+check_single_policy_job(BgwJob *job, int32 hypertable_id)
+{
+	static const char *const single_policies[] = {
+		POLICY_RETENTION_PROC_NAME,
+		POLICY_COMPRESSION_PROC_NAME,
+		POLICY_COMPACTION_PROC_NAME,
+		"policy_reorder",
+	};
+
+	if (namestrcmp(&job->fd.proc_schema, FUNCTIONS_SCHEMA_NAME) != 0)
+	{
+		return;
+	}
+
+	for (size_t i = 0; i < lengthof(single_policies); i++)
+	{
+		ListCell *lc;
+
+		if (namestrcmp(&job->fd.proc_name, single_policies[i]) != 0)
+		{
+			continue;
+		}
+
+		foreach (lc,
+				 ts_bgw_job_find_by_proc_and_hypertable_id(single_policies[i],
+														   FUNCTIONS_SCHEMA_NAME,
+														   hypertable_id))
+		{
+			BgwJob *other = lfirst(lc);
+
+			if (other->fd.id != job->fd.id)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_DUPLICATE_OBJECT),
+						 errmsg("hypertable already has a job for \"%s\"", single_policies[i])));
+			}
+		}
+	}
+}
+
 Datum
 job_alter_set_hypertable_id(PG_FUNCTION_ARGS)
 {
@@ -771,6 +831,7 @@ job_alter_set_hypertable_id(PG_FUNCTION_ARGS)
 	{
 		ht = get_hypertable_from_oid(&hcache, table_oid);
 		ts_hypertable_permissions_check(ht->main_table_relid, GetUserId());
+		check_single_policy_job(job, ht->fd.id);
 	}
 
 	job->fd.hypertable_id = (ht != NULL ? ht->fd.id : 0);

@@ -181,39 +181,6 @@ ts_metadata_insert(const char *metadata_key, Datum metadata_value, Oid type,
 	return metadata_value;
 }
 
-static ScanTupleResult
-metadata_tuple_delete(TupleInfo *ti, void *data)
-{
-	ts_catalog_delete_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti));
-
-	return SCAN_CONTINUE;
-}
-
-void
-ts_metadata_drop(const char *metadata_key)
-{
-	ScanKeyData scankey[1];
-	Catalog *catalog = ts_catalog_get();
-	ScannerCtx scanctx = {
-		.table = catalog_get_table_id(catalog, METADATA),
-		.index = catalog_get_index(catalog, METADATA, METADATA_PKEY_IDX),
-		.nkeys = 1,
-		.scankey = scankey,
-		.tuple_found = metadata_tuple_delete,
-		.data = NULL,
-		.lockmode = RowExclusiveLock,
-		.scandirection = ForwardScanDirection,
-	};
-
-	ScanKeyInit(&scankey[0],
-				Anum_metadata_key,
-				BTEqualStrategyNumber,
-				F_NAMEEQ,
-				CStringGetDatum(metadata_key));
-
-	ts_scanner_scan(&scanctx);
-}
-
 static Datum
 get_uuid_by_key(const char *key)
 {

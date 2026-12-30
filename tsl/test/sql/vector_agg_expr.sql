@@ -326,3 +326,27 @@ select sum(case when i > 10 then i else (random() * 0)::int end) from aggexpr gr
 
 reset timescaledb.enable_columnarindexscan;
 reset timescaledb.enable_decompression_sorted_merge;
+
+-- Polymorphic functions with by-reference and 8-byte result types.
+set timescaledb.enable_columnarindexscan = off;
+set timescaledb.enable_decompression_sorted_merge to off;
+set timescaledb.debug_require_vector_agg = 'require';
+select count(*), count(any_value_transfn(x, x)) from aggexpr;
+select count(*), any_value_transfn(x, x) from aggexpr group by 2 order by 1 desc, 2 limit 10;
+select sum(any_value_transfn(i::int8, i::int8)), max(any_value_transfn(v::float8, v::float8)) from aggexpr;
+select count(*), length(any_value_transfn(x, x)) from aggexpr group by 2 order by 1 desc, 2 limit 10;
+reset timescaledb.debug_require_vector_agg;
+reset timescaledb.enable_columnarindexscan;
+reset timescaledb.enable_decompression_sorted_merge;
+
+-- Polymorphic function that resolves its argument type at runtime.
+create function poly_id(anyelement) returns anyelement
+    language plpgsql immutable strict as 'begin return $1; end';
+set timescaledb.enable_columnarindexscan = off;
+set timescaledb.enable_decompression_sorted_merge to off;
+set timescaledb.debug_require_vector_agg = 'require';
+select sum(poly_id(i)), count(poly_id(x)) from aggexpr;
+reset timescaledb.debug_require_vector_agg;
+reset timescaledb.enable_columnarindexscan;
+reset timescaledb.enable_decompression_sorted_merge;
+drop function poly_id(anyelement);

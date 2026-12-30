@@ -945,7 +945,7 @@ ORDER BY lowest_modified_value;
 
 -- Refresh a window that covers the untracked write but not the
 -- tracked one, so the flush persists the tracking row but not consumes its invalidation.
-CALL refresh_continuous_aggregate('relabel_hourly', '2025-01-10 11:00:00+00', '2025-01-10 12:00:00+00');
+CALL refresh_continuous_aggregate('relabel_hourly', '2025-01-10 10:00:00+00', '2025-01-10 12:00:00+00');
 
 -- The tenant ids here are sensor_id values.
 SELECT tenant_id, seqnum
@@ -1033,7 +1033,7 @@ ORDER BY bucket, sensor_id;
 -- those in the invalidation logs of that hypertable (2 in this case)
 INSERT INTO relabel VALUES ('2025-01-08 18:00:00+00', 'sensor_e', 'north', 3);
 INSERT INTO relabel VALUES ('2025-01-10 11:45:00+00', 'sensor_d', 'south', 4);
-CALL refresh_continuous_aggregate('relabel_hourly', '2025-01-10 11:00:00+00', '2025-01-10 12:00:00+00');
+CALL refresh_continuous_aggregate('relabel_hourly', '2025-01-10 10:00:00+00', '2025-01-10 12:00:00+00');
 
 -- The tenant ids are region values now. The seqnum is one above the highest
 -- the logs still hold, so it cannot collide with the invalidation's seqnums
@@ -1073,7 +1073,7 @@ ALTER MATERIALIZED VIEW relabel_hourly SET (timescaledb.enable_granular_refresh 
 
 INSERT INTO relabel VALUES ('2025-01-08 21:00:00+00', 'sensor_g', 'east', 6);
 INSERT INTO relabel VALUES ('2025-01-10 11:50:00+00', 'sensor_h', 'south', 7);
-CALL refresh_continuous_aggregate('relabel_hourly', '2025-01-10 11:00:00+00', '2025-01-10 12:00:00+00');
+CALL refresh_continuous_aggregate('relabel_hourly', '2025-01-10 10:00:00+00', '2025-01-10 12:00:00+00');
 
 -- Check the new trackings. The seqnum of the hypertable invalidation log counts too:
 -- the new seqnum should be above that too.

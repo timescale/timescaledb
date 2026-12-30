@@ -93,7 +93,12 @@ ts_chunk_scan_by_chunk_ids(const Hyperspace *hs, const List *chunk_ids, unsigned
 		ts_chunk_scan_iterator_set_chunk_id(&chunk_it, chunk_id);
 		ts_scan_iterator_start_or_restart_scan(&chunk_it);
 		ti = ts_scan_iterator_next(&chunk_it);
-		Assert(ti != NULL);
+		if (ti == NULL)
+		{
+			/* Chunk was detached while we waited for the lock */
+			UnlockRelationOid(chunk_reloid, AccessShareLock);
+			continue;
+		}
 		Chunk *chunk = MemoryContextAllocZero(orig_mcxt, sizeof(Chunk));
 
 		ts_chunk_formdata_fill(&chunk->fd, ti);
@@ -140,7 +145,13 @@ ts_chunk_scan_by_chunk_ids(const Hyperspace *hs, const List *chunk_ids, unsigned
 			MemoryContext oldctx = MemoryContextSwitchTo(orig_mcxt);
 			DimensionSlice *slice = ts_dimension_slice_from_tuple(slice_ti);
 			MemoryContextSwitchTo(oldctx);
-			Assert(cube->capacity > cube->num_slices);
+			if (cube->num_slices >= cube->capacity)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+						 errmsg("dimensions of hypertable \"%s\" changed during the statement",
+								get_rel_name(hs->main_table_relid))));
+			}
 			cube->slices[cube->num_slices++] = slice;
 		}
 

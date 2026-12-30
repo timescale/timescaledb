@@ -244,7 +244,6 @@ void
 invalidation_hyper_log_add_entry(int32 hyper_id, int64 start, int64 end, int32 seqnum)
 {
 	Relation rel = open_cagg_table(HYPER_INVALIDATION_LOG, RowExclusiveLock);
-	CatalogSecurityContext sec_ctx;
 	Datum values[Natts_continuous_aggs_hypertable_invalidation_log];
 	bool nulls[Natts_continuous_aggs_hypertable_invalidation_log] = { false };
 
@@ -269,9 +268,7 @@ invalidation_hyper_log_add_entry(int32 hyper_id, int64 start, int64 end, int32 s
 			Int32GetDatum(seqnum);
 	}
 
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 	ts_catalog_insert_values(rel, RelationGetDescr(rel), values, nulls);
-	ts_catalog_restore_user(&sec_ctx);
 	table_close(rel, NoLock);
 	elog(DEBUG1,
 		 "hypertable log for hypertable %d added entry [" INT64_FORMAT ", " INT64_FORMAT "]",
@@ -331,7 +328,6 @@ static bool
 write_cagg_invalidation_entry(Relation cagg_log_rel, const Invalidation *invalidation,
 							  ItemPointer update_tid)
 {
-	CatalogSecurityContext sec_ctx;
 	HeapTuple tup;
 
 	if (!IsValidInvalidation(invalidation))
@@ -344,7 +340,6 @@ write_cagg_invalidation_entry(Relation cagg_log_rel, const Invalidation *invalid
 									   invalidation->lowest_modified_value,
 									   invalidation->greatest_modified_value,
 									   invalidation->seqnum);
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 	if (ItemPointerIsValid(update_tid))
 	{
 		ts_catalog_update_tid_only(cagg_log_rel, update_tid, tup);
@@ -353,7 +348,6 @@ write_cagg_invalidation_entry(Relation cagg_log_rel, const Invalidation *invalid
 	{
 		ts_catalog_insert_only(cagg_log_rel, tup);
 	}
-	ts_catalog_restore_user(&sec_ctx);
 	heap_freetuple(tup);
 
 	return true;
@@ -763,6 +757,17 @@ invalidation_entry_try_merge(Invalidation *entry, const Invalidation *newentry, 
 		entry->is_modified = true;
 	}
 
+	/*
+	 * A merge that ignored seqnums could have combined entries tracked under different
+	 * seqnums, or a tracked entry with an untracked one. This happens if granular
+	 * refresh was disabled. Reset seqnum to 0 to prevent invalid merged entries.
+	 */
+	if (!seqnum_aware && entry->seqnum != 0)
+	{
+		entry->seqnum = 0;
+		entry->is_modified = true;
+	}
+
 	return true;
 }
 
@@ -857,14 +862,10 @@ move_invalidations_from_hyper_to_cagg_log(const HypertableInvalidationState *sta
 
 			if (cagg_hyper_id == last_cagg_hyper_id)
 			{
-				CatalogSecurityContext sec_ctx;
-
 				/* The invalidation has been processed for all caggs, so the
 				 * only thing left is to delete it from the source hypertable
 				 * invalidation log. */
-				ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 				ts_catalog_delete_tid_only(ti->scanrel, &logentry.tid);
-				ts_catalog_restore_user(&sec_ctx);
 			}
 
 			MemoryContextSwitchTo(oldmctx);
@@ -1059,7 +1060,8 @@ process_cagg_invalidations_for_refresh(const ContinuousAggInvalidationState *sta
 		invalidation_entry_set_from_cagg_invalidation(&logentry,
 													  ti,
 													  state->cagg->partition_type,
-													  state->cagg->bucket_function);
+													  ts_continuous_agg_bucket_function(
+														  state->cagg));
 
 		/* Skip entries completely before the refresh window — nothing to do */
 		if (logentry.greatest_modified_value < refresh_window->start)
@@ -1166,10 +1168,8 @@ hypertable_invalidation_state_cleanup(const HypertableInvalidationState *state)
  * started in an older generation and commits later. Its tracking rows are gone
  * by then, so that range takes a full refresh instead of a granular one.
  *
- * TODO: this assumes a single granular-tracking cagg per hypertable, so the
- * refreshing cagg's own log settles liveness for the per-hypertable tracking
- * rows. With several such caggs liveness has to be established across all of
- * their logs -- otherwise this cagg's GC deletes rows a sibling still needs.
+ * Tracking rows are per hypertable, so a seqnum stays alive while the log of
+ * any granular-refresh cagg on the hypertable still references it.
  */
 void
 invalidation_garbage_collect_tenant_tracking(const ContinuousAgg *cagg)
@@ -1191,17 +1191,20 @@ invalidation_garbage_collect_tenant_tracking(const ContinuousAgg *cagg)
 		"   WHERE hypertable_id = $1) d"
 		" WHERE d.seqnum <= (SELECT max(seqnum)"
 		"    FROM _timescaledb_catalog.continuous_aggs_tenant_tracking"
-		"   WHERE hypertable_id = $1) - $3"
+		"   WHERE hypertable_id = $1) - $2"
 		" AND NOT EXISTS ("
 		"  SELECT 1"
-		"    FROM _timescaledb_catalog.continuous_aggs_materialization_invalidation_log"
-		"   WHERE materialization_id = $2 AND seqnum = d.seqnum)"
+		"    FROM _timescaledb_catalog.continuous_aggs_materialization_invalidation_log l"
+		"    JOIN _timescaledb_catalog.continuous_agg c"
+		"      ON c.mat_hypertable_id = l.materialization_id"
+		"   WHERE c.raw_hypertable_id = $1 AND c.granular_refresh_enabled"
+		"     AND l.seqnum = d.seqnum)"
 		" AND NOT EXISTS ("
 		"  SELECT 1"
 		"    FROM _timescaledb_catalog.continuous_aggs_hypertable_invalidation_log"
 		"   WHERE hypertable_id = $1 AND seqnum = d.seqnum)";
-	Oid argtypes[3] = { INT4OID, INT4OID, INT4OID };
-	Datum args[3];
+	Oid argtypes[2] = { INT4OID, INT4OID };
+	Datum args[2];
 	int32 hypertable_id = cagg->data.raw_hypertable_id;
 	MemoryContext caller_cxt = CurrentMemoryContext;
 	int32 *dead;
@@ -1210,10 +1213,11 @@ invalidation_garbage_collect_tenant_tracking(const ContinuousAgg *cagg)
 
 	/*
 	 * Only a cagg doing granular refresh has tracking rows to reclaim, and only
-	 * its own log can keep them alive. A cagg that does not opt in does not consult
-	 * the tracker. (if it was enabled before, the cagg could have entries stamped with
-	 * seqnum > 0. But it is disabled, these seqnums are no longer useful. So we
-	 * safely delete entries by consulting only caggs that have granular refresh enabled
+	 * the logs of such caggs can keep them alive. A cagg that does not opt in does
+	 * not consult the tracker. (if it was enabled before, the cagg could have entries
+	 * stamped with seqnum > 0. But it is disabled, these seqnums are no longer useful.
+	 * So we safely delete entries by consulting only caggs that have granular refresh
+	 * enabled
 	 */
 	if (!cagg->data.granular_refresh_enabled)
 	{
@@ -1221,8 +1225,7 @@ invalidation_garbage_collect_tenant_tracking(const ContinuousAgg *cagg)
 	}
 
 	args[0] = Int32GetDatum(hypertable_id);
-	args[1] = Int32GetDatum(cagg->data.mat_hypertable_id);
-	args[2] = Int32GetDatum(TRACKING_CLEANUP_HEADROOM);
+	args[1] = Int32GetDatum(TRACKING_CLEANUP_HEADROOM);
 
 	if (SPI_connect() != SPI_OK_CONNECT)
 	{
@@ -1232,13 +1235,13 @@ invalidation_garbage_collect_tenant_tracking(const ContinuousAgg *cagg)
 	/*
 	 * read_only = false so SPI advances the command counter and takes a fresh
 	 * snapshot. This is required, not incidental: the caller has just moved the
-	 * hypertable log into this cagg's log in the very same transaction, and we want
+	 * hypertable log into the cagg logs in the very same transaction, and we want
 	 * to include those invalidations in determining a seqnum's liveness.
 	 *
 	 * A seqnum of 0 or NULL in the log matches nothing here, which is right: no
 	 * tracking row carries either, so neither can keep one alive.
 	 */
-	if (SPI_execute_with_args(sql, 3, argtypes, args, NULL, false /* read_only */, 0) !=
+	if (SPI_execute_with_args(sql, 2, argtypes, args, NULL, false /* read_only */, 0) !=
 		SPI_OK_SELECT)
 	{
 		elog(ERROR, "could not scan for reclaimable tenant tracking");
@@ -1518,7 +1521,7 @@ invalidation_cagg_has_invalidations(ContinuousAgg *cagg)
 		invalidation_entry_set_from_cagg_invalidation(&logentry,
 													  ti,
 													  cagg->partition_type,
-													  cagg->bucket_function);
+													  ts_continuous_agg_bucket_function(cagg));
 		/* Entries which cannot be invalidations */
 		if (logentry.greatest_modified_value == INVAL_NEG_INFINITY ||
 			logentry.lowest_modified_value >= watermark)

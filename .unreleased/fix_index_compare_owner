@@ -1,0 +1,1 @@
+Fixes: #11228 Compare chunk indexes as the table owner

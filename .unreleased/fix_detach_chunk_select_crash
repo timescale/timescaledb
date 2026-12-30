@@ -1,0 +1,1 @@
+Fixes: #11301 Fix crash when a SELECT on a hypertable waits for a chunk that is being detached

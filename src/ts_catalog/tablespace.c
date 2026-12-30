@@ -366,13 +366,10 @@ tablespace_tuple_delete(TupleInfo *ti, void *data)
 {
 	TablespaceScanInfo *info = data;
 	bool should_free;
-	CatalogSecurityContext sec_ctx;
 	HeapTuple tuple = ts_scanner_fetch_heap_tuple(ti, false, &should_free);
 	FormData_tablespace *form = (FormData_tablespace *) GETSTRUCT(tuple);
 
-	ts_catalog_database_info_become_owner(info->database_info, &sec_ctx);
 	ts_catalog_delete_tid_only(ti->scanrel, ts_scanner_get_tuple_tid(ti));
-	ts_catalog_restore_user(&sec_ctx);
 	info->hypertables = lappend_int(info->hypertables, form->hypertable_id);
 
 	if (should_free)
@@ -549,7 +546,6 @@ ts_tablespace_attach_internal(Name tspcname, Oid hypertable_oid, bool if_not_att
 	Oid tspc_oid;
 	Oid ownerid;
 	AclResult aclresult;
-	CatalogSecurityContext sec_ctx;
 
 	if (NULL == tspcname)
 	{
@@ -626,9 +622,7 @@ ts_tablespace_attach_internal(Name tspcname, Oid hypertable_oid, bool if_not_att
 	}
 	else
 	{
-		ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
 		tablespace_insert(ht->fd.id, NameStr(*tspcname));
-		ts_catalog_restore_user(&sec_ctx);
 	}
 
 	ts_cache_release(&hcache);
@@ -814,8 +808,6 @@ ts_tablespace_show(PG_FUNCTION_ARGS)
 
 	if (SRF_IS_FIRSTCALL())
 	{
-		MemoryContext oldcontext;
-
 		if (!OidIsValid(hypertable_oid))
 		{
 			ereport(ERROR,
@@ -823,16 +815,14 @@ ts_tablespace_show(PG_FUNCTION_ARGS)
 		}
 
 		funcctx = SRF_FIRSTCALL_INIT();
-		oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
-		funcctx->user_fctx = ts_hypertable_cache_pin();
-		MemoryContextSwitchTo(oldcontext);
 	}
 
 	funcctx = SRF_PERCALL_SETUP();
-	hcache = funcctx->user_fctx;
-	ht = ts_hypertable_cache_get_entry(hcache, hypertable_oid, CACHE_FLAG_NONE);
 
+	/* Pin only within this call so no pin outlives it */
+	ht = ts_hypertable_cache_get_cache_and_entry(hypertable_oid, CACHE_FLAG_NONE, &hcache);
 	tspcs = ts_tablespace_scan(ht->fd.id);
+	ts_cache_release(&hcache);
 
 	if (NULL != tspcs && funcctx->call_cntr < (uint64) tspcs->num_tablespaces)
 	{
@@ -847,7 +837,6 @@ ts_tablespace_show(PG_FUNCTION_ARGS)
 	}
 	else
 	{
-		ts_cache_release(&hcache);
 		SRF_RETURN_DONE(funcctx);
 	}
 }

@@ -1,0 +1,1 @@
+Fixes: #11279 Incorrect chunk index creation on attach_chunk() table with invalid index

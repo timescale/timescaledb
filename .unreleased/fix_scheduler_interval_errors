@@ -1,0 +1,1 @@
+Fixes: #11288 Keep the job scheduler running when job intervals cannot be added to a timestamp

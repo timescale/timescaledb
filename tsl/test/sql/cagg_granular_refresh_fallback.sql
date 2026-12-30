@@ -305,6 +305,69 @@ FROM _timescaledb_functions.hypertable_get_tenant_tracking_info('readings'::regc
 -- Every group is materialized correctly across the disable and re-enable.
 SELECT sensor_id, avg FROM readings_daily ORDER BY sensor_id;
 
+-- ============================================================================
+-- A partial refresh after granular refresh is disabled can merge invalidations
+-- having different seqnums. Reset it to 0 in this case to ensure entries
+-- remain valid.
+-- ============================================================================
+
+CREATE VIEW readings_daily_invlog AS
+SELECT _timescaledb_functions.to_timestamp(lowest_modified_value) AS "start",
+       _timescaledb_functions.to_timestamp(greatest_modified_value) AS "end",
+       seqnum
+FROM _timescaledb_catalog.continuous_aggs_materialization_invalidation_log
+WHERE materialization_id = (
+    SELECT mat_hypertable_id FROM _timescaledb_catalog.continuous_agg
+    WHERE user_view_name = 'readings_daily')
+  AND lowest_modified_value > _timescaledb_functions.get_internal_time_min('timestamptz'::regtype)
+  AND greatest_modified_value < _timescaledb_functions.get_internal_time_max('timestamptz'::regtype)
+ORDER BY 1, 3;
+
+INSERT INTO readings
+SELECT day, sensor_id, 1
+FROM generate_series('2022-09-01 00:00+00'::timestamptz, '2022-09-08 00:00+00', interval '1 day') day,
+     (VALUES ('sensor_x'), ('sensor_y'), ('sensor_z')) AS s(sensor_id);
+CALL refresh_continuous_aggregate('readings_daily', NULL, '2023-01-01 00:00+00');
+
+-- Refreshing an unrelated window after each insert moves it to the cagg inv log
+-- and starts a new generation, so the three entries get different seqnums.
+INSERT INTO readings VALUES
+  ('2022-09-01 00:00+00', 'sensor_z', 3),
+  ('2022-09-02 00:00+00', 'sensor_z', 3);
+CALL refresh_continuous_aggregate('readings_daily', '2022-09-20 00:00+00', '2022-09-21 00:00+00');
+INSERT INTO readings VALUES
+  ('2022-09-05 00:00+00', 'sensor_x', 3),
+  ('2022-09-07 00:00+00', 'sensor_x', 3);
+CALL refresh_continuous_aggregate('readings_daily', '2022-09-20 00:00+00', '2022-09-21 00:00+00');
+INSERT INTO readings VALUES
+  ('2022-09-06 00:00+00', 'sensor_y', 3),
+  ('2022-09-07 00:00+00', 'sensor_y', 3);
+CALL refresh_continuous_aggregate('readings_daily', '2022-09-20 00:00+00', '2022-09-21 00:00+00');
+INSERT INTO readings VALUES
+  ('2022-09-09 00:00+00', 'sensor_v', 3),
+  ('2022-09-10 00:00+00', 'sensor_v', 3);
+CALL refresh_continuous_aggregate('readings_daily', '2022-09-20 00:00+00', '2022-09-21 00:00+00');
+
+SELECT * FROM readings_daily_invlog;
+
+ALTER MATERIALIZED VIEW readings_daily SET (timescaledb.enable_granular_refresh = false);
+
+-- The partial refresh should merge invalidations with different trackings,
+-- even if not in the refresh range, and set the merged entry's seqnum to 0.
+-- entries that are not merged with anything keep the existing seqnum
+CALL refresh_continuous_aggregate('readings_daily', '2022-09-02 00:00+00', '2022-09-07 00:00+00');
+
+SELECT * FROM readings_daily_invlog;
+
+-- untracked seqnums can also be merged with tracked seqnums, those should also get seqnum 0
+INSERT INTO readings VALUES
+  ('2022-09-11 00:00+00', 'sensor_w', 3),
+  ('2022-09-12 00:00+00', 'sensor_w', 3);
+CALL refresh_continuous_aggregate('readings_daily', '2022-09-10 00:00+00', '2022-09-12 00:00+00');
+SELECT * FROM readings_daily_invlog;
+
+DROP VIEW readings_daily_invlog;
+
 DROP MATERIALIZED VIEW readings_daily;
 DROP TABLE readings;
 

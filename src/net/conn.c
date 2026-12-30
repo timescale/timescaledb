@@ -27,6 +27,7 @@ connection_internal_create(ConnectionType type, ConnOps *ops)
 	}
 
 	memset(conn, 0, ops->size);
+	conn->sock = PGINVALID_SOCKET;
 	conn->ops = ops;
 	conn->type = type;
 

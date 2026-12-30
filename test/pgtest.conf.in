@@ -1,3 +1,6 @@
 # postgresql.conf settings for PostgreSQL test suite
 shared_preload_libraries=timescaledb
 @TELEMETRY_DEFAULT_SETTING@
+# No background jobs. A job running during test_setup keeps VACUUM from
+# marking the tables all-visible, which changes the plans of later tests.
+timescaledb.max_background_workers=0

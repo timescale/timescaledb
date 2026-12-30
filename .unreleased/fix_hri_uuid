@@ -1,0 +1,1 @@
+Fixes: #11295 Fix rows outside a filter on a UUIDv7 time column being returned

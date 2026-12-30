@@ -371,10 +371,17 @@ init_decompress_state_for_insert(ChunkInsertState *cis, TupleTableSlot *slot)
 
 		CompressionSettings *compression_settings =
 			ts_compression_settings_get(RelationGetRelid(cis->rel));
-		Assert(compression_settings && OidIsValid(compression_settings->fd.compress_relid));
+		if (!compression_settings || !OidIsValid(compression_settings->fd.compress_relid))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("chunk \"%s\" has no columnstore settings",
+							RelationGetRelationName(cis->rel))));
+		}
 		cdst->compression_settings = compression_settings;
 
 		Relation in_rel = relation_open(compression_settings->fd.compress_relid, RowExclusiveLock);
+		validate_compressed_chunk_columns(compression_settings, cis->rel, in_rel);
 
 		Bitmapset *columns_with_null_check = NULL;
 		Bitmapset *key_columns = constraints->key_columns;
@@ -582,9 +589,8 @@ decompress_batches_for_insert(ChunkInsertState *cis, TupleTableSlot *slot)
  * updated.
  */
 static Expr *
-find_update_set_expr(ModifyTable *mt, AttrNumber target_attno)
+find_update_set_expr(ModifyTable *mt, List *update_colnos, AttrNumber target_attno)
 {
-	List *update_colnos = linitial(mt->updateColnosLists);
 	List *subplan_tlist = outerPlan(mt)->targetlist;
 	ListCell *col_cell = list_head(update_colnos);
 	ListCell *tl_cell;
@@ -621,29 +627,53 @@ find_update_set_expr(ModifyTable *mt, AttrNumber target_attno)
  * The column must be a segmentby column or have minmax sparse index.
  */
 static OpExpr *
-build_changed_key_filter(CompressionSettings *settings, Relation rel, Oid chunk_relid,
-						 AttrNumber attno, ModifyTable *mt, PlannerInfo *root)
+build_changed_key_filter(CompressionSettings *settings, Oid chunk_relid, AttrNumber chunk_attno,
+						 ModifyTable *mt, List *update_colnos, Oid index_collation,
+						 PlannerInfo *root)
 {
-	char *colname = get_attname(RelationGetRelid(rel), attno, false);
-	AttrNumber chunk_attno = get_attnum(chunk_relid, colname);
+	char *colname = get_attname(chunk_relid, chunk_attno, false);
+	bool is_segmentby = ts_array_is_member(settings->fd.segmentby, colname);
 
-	if (!ts_array_is_member(settings->fd.segmentby, colname) &&
-		(compressed_column_metadata_attno(settings,
-										  chunk_relid,
-										  chunk_attno,
-										  settings->fd.compress_relid,
-										  "min") == InvalidAttrNumber ||
-		 compressed_column_metadata_attno(settings,
-										  chunk_relid,
-										  chunk_attno,
-										  settings->fd.compress_relid,
-										  "max") == InvalidAttrNumber))
+	if (!is_segmentby && (compressed_column_metadata_attno(settings,
+														   chunk_relid,
+														   chunk_attno,
+														   settings->fd.compress_relid,
+														   "min") == InvalidAttrNumber ||
+						  compressed_column_metadata_attno(settings,
+														   chunk_relid,
+														   chunk_attno,
+														   settings->fd.compress_relid,
+														   "max") == InvalidAttrNumber))
 	{
 		return NULL;
 	}
 
+	Oid typid;
+	int32 typmod;
+	Oid chunk_att_collation;
+	get_atttypetypmodcoll(chunk_relid, chunk_attno, &typid, &typmod, &chunk_att_collation);
+
+	/* Bail out if key column has non-deterministic collation different from the index collation */
+	if (!collation_is_deterministic(chunk_att_collation) && chunk_att_collation != index_collation)
+	{
+		return NULL;
+	}
+
+	/*
+	 * Index collation is non-deterministic and min/max collation is not the same:
+	 * it may not bound/differentiate the batches that a non-deterministic unique collation
+	 * treats as equal.
+	 */
+	if (!is_segmentby && !collation_is_deterministic(index_collation))
+	{
+		if (chunk_att_collation != index_collation)
+		{
+			return NULL;
+		}
+	}
+
 	/* The new value has to be derivable before the scan. */
-	Expr *setexpr = find_update_set_expr(mt, attno);
+	Expr *setexpr = find_update_set_expr(mt, update_colnos, chunk_attno);
 	if (setexpr == NULL)
 	{
 		return NULL;
@@ -669,14 +699,15 @@ build_changed_key_filter(CompressionSettings *settings, Relation rel, Oid chunk_
 		return NULL;
 	}
 
-	Var *var = makeVar(1, chunk_attno, value->consttype, value->consttypmod, value->constcollid, 0);
+	/* Index collation should be used to correctly check for uniqueness */
+	Var *var = makeVar(1, chunk_attno, value->consttype, value->consttypmod, index_collation, 0);
 	OpExpr *op = (OpExpr *) make_opclause(eq_opr,
 										  BOOLOID,
 										  false,
 										  (Expr *) var,
 										  (Expr *) value,
 										  InvalidOid,
-										  value->constcollid);
+										  index_collation);
 	op->opfuncid = get_opcode(eq_opr);
 	return op;
 }
@@ -709,17 +740,23 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 
 	ModifyTableState *mtstate =
 		linitial_node(ModifyTableState, castNode(CustomScanState, ht_state)->custom_ps);
-	ResultRelInfo *relinfo = mtstate->resultRelInfo;
+	Oid chunk_relid = chunk->fd.relid;
+
+	/* Indexes and column numbers can differ between chunks, so use this chunk's result relation. */
+	ResultRelInfo *relinfo = ExecLookupResultRelByOid(mtstate, chunk_relid, true, false);
+	Ensure(relinfo != NULL,
+		   "chunk \"%s\" is not a result relation of the UPDATE",
+		   get_rel_name(chunk_relid));
+	List *update_colnos = list_nth(mt->updateColnosLists, relinfo - mtstate->resultRelInfo);
 	Relation rel = relinfo->ri_RelationDesc;
-	Bitmapset *updated_columns = ExecGetUpdatedCols(relinfo, estate);
+	Bitmapset *updated_columns = ExecGetAllUpdatedCols(relinfo, estate);
 
 	if (bms_is_empty(updated_columns))
 	{
 		return false;
 	}
 
-	CompressionSettings *settings = ts_compression_settings_get(chunk->fd.relid);
-	Oid chunk_relid = chunk->fd.relid;
+	CompressionSettings *settings = ts_compression_settings_get(chunk_relid);
 	bool batches_decompressed = false;
 
 	/*
@@ -765,10 +802,16 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 			key_updated = true;
 			if (changed_col == NULL)
 			{
-				changed_col = get_attname(RelationGetRelid(rel), attno, false);
+				changed_col = get_attname(chunk_relid, attno, false);
 			}
 
-			OpExpr *filter = build_changed_key_filter(settings, rel, chunk_relid, attno, mt, &root);
+			OpExpr *filter = build_changed_key_filter(settings,
+													  chunk_relid,
+													  attno,
+													  mt,
+													  update_colnos,
+													  index_rel->rd_indcollation[i],
+													  &root);
 			if (filter != NULL)
 			{
 				predicates = lappend(predicates, filter);
@@ -783,6 +826,11 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 		Bitmapset *referenced = NULL;
 		pull_varattnos((Node *) RelationGetIndexExpressions(index_rel), 1, &referenced);
 		pull_varattnos((Node *) RelationGetIndexPredicate(index_rel), 1, &referenced);
+		/* A whole-row reference depends on every column. */
+		if (bms_is_member(0 - FirstLowInvalidHeapAttributeNumber, referenced))
+		{
+			referenced = bms_add_members(referenced, updated_columns);
+		}
 		bool expr_or_pred_updated = bms_overlap(referenced, updated_columns);
 
 		index_close(index_rel, AccessShareLock);
@@ -799,7 +847,7 @@ decompress_unique_update_conflict_batches(ModifyHypertableState *ht_state, Chunk
 			{
 				AttrNumber off = bms_next_member(bms_intersect(referenced, updated_columns), -1) +
 								 FirstLowInvalidHeapAttributeNumber;
-				changed_col = get_attname(RelationGetRelid(rel), off, false);
+				changed_col = get_attname(chunk_relid, off, false);
 			}
 			ereport(ERROR,
 					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
@@ -938,6 +986,7 @@ decompress_batches_for_update_delete(ModifyHypertableState *ht_state, Chunk *chu
 
 	chunk_rel = table_open(chunk->fd.relid, RowExclusiveLock);
 	comp_chunk_rel = table_open(settings->fd.compress_relid, RowExclusiveLock);
+	validate_compressed_chunk_columns(settings, chunk_rel, comp_chunk_rel);
 
 	if (index_filters)
 	{
@@ -1450,10 +1499,14 @@ decompress_batches_scan(Relation in_rel, Relation out_rel, Relation index_rel,
 			/* Track time range for continuous aggregate invalidation if needed */
 			if (invalidation_ctx)
 			{
-				Datum min_time_datum = decompressor.compressed_datums[AttrNumberGetAttrOffset(
-					invalidation_ctx->min_time_attno)];
-				Datum max_time_datum = decompressor.compressed_datums[AttrNumberGetAttrOffset(
-					invalidation_ctx->max_time_attno)];
+				const int min_time_offset =
+					AttrNumberGetAttrOffset(invalidation_ctx->min_time_attno);
+				const int max_time_offset =
+					AttrNumberGetAttrOffset(invalidation_ctx->max_time_attno);
+				CheckCompressedData(!decompressor.compressed_is_nulls[min_time_offset]);
+				CheckCompressedData(!decompressor.compressed_is_nulls[max_time_offset]);
+				Datum min_time_datum = decompressor.compressed_datums[min_time_offset];
+				Datum max_time_datum = decompressor.compressed_datums[max_time_offset];
 				int64 batch_min =
 					ts_time_value_to_internal(min_time_datum, invalidation_ctx->time_type_oid);
 				int64 batch_max =
@@ -1852,10 +1905,25 @@ decompress_chunk_plan_walker(Plan *plan, EState *estate, struct decompress_chunk
 			predicates = list_union(((BitmapHeapScan *) plan)->bitmapqualorig, plan->qual);
 			needs_decompression = true;
 			break;
+		case T_TidScan:
+		{
+			/* tidquals is an implicitly OR'ed list */
+			List *tidquals = ((TidScan *) plan)->tidquals;
+
+			if (list_length(tidquals) > 1)
+			{
+				tidquals = list_make1(make_orclause(list_copy(tidquals)));
+			}
+			predicates = list_union(tidquals, plan->qual);
+			needs_decompression = true;
+			break;
+		}
+		case T_TidRangeScan:
+			predicates = list_union(((TidRangeScan *) plan)->tidrangequals, plan->qual);
+			needs_decompression = true;
+			break;
 		case T_SeqScan:
 		case T_SampleScan:
-		case T_TidScan:
-		case T_TidRangeScan:
 			predicates = list_copy(plan->qual);
 			needs_decompression = true;
 			break;
@@ -2097,6 +2165,44 @@ get_batch_keys_for_unique_constraints(Relation relation)
 	return constraints;
 }
 
+static bool
+is_int_type(Oid typid)
+{
+	return typid == INT2OID || typid == INT4OID || typid == INT8OID;
+}
+
+/* Convert an integer datum to another integer type, truncating out of range values */
+static Datum
+int_datum_as_type(Datum value, Oid from_type, Oid to_type)
+{
+	int64 v;
+
+	switch (from_type)
+	{
+		case INT2OID:
+			v = DatumGetInt16(value);
+			break;
+		case INT4OID:
+			v = DatumGetInt32(value);
+			break;
+		default:
+			Assert(from_type == INT8OID);
+			v = DatumGetInt64(value);
+			break;
+	}
+
+	switch (to_type)
+	{
+		case INT2OID:
+			return Int16GetDatum((int16) v);
+		case INT4OID:
+			return Int32GetDatum((int32) v);
+		default:
+			Assert(to_type == INT8OID);
+			return Int64GetDatum(v);
+	}
+}
+
 /*
  * This method will evaluate the predicates, extract
  * left and right operands, check if any of the operands
@@ -2228,27 +2334,30 @@ process_predicates(Chunk *ch, CompressionSettings *settings, List *predicates,
 
 				/*
 				 * Collect equality predicates for the post-loop
-				 * bloom filter matching pass.
+				 * bloom filter matching pass. The constant is hashed with the
+				 * column type's hash, so only accept types it handles correctly.
+				 * The bloom filter hashes bytes and cannot match a case or
+				 * accent variant.
 				 */
 				if (op_strategy == BTEqualStrategyNumber && !arg_value->constisnull &&
-					ts_guc_enable_dml_bloom_filter)
+					ts_guc_enable_dml_bloom_filter &&
+					bloom1_hash_accepts_type(arg_value->consttype, var->vartype) &&
+					collation_is_deterministic(collation))
 				{
 					EqualityPredicate *ep = palloc(sizeof(EqualityPredicate));
 					ep->attno = var->varattno;
-#ifdef USE_FLOAT8_BYVAL
-					ep->constvalue = arg_value->constvalue;
-#else
-					if (arg_value->constbyval)
+					if (arg_value->consttype != var->vartype && is_int_type(arg_value->consttype) &&
+						is_int_type(var->vartype))
 					{
-						ep->constvalue = Int64GetDatum(arg_value->constvalue);
+						/* Convert integer constant to the column's integer type */
+						ep->constvalue = int_datum_as_type(arg_value->constvalue,
+														   arg_value->consttype,
+														   var->vartype);
 					}
 					else
 					{
-						ep->constvalue = datumCopy(arg_value->constvalue,
-												   arg_value->constbyval,
-												   arg_value->constlen);
+						ep->constvalue = arg_value->constvalue;
 					}
-#endif
 
 					eq_preds = lappend(eq_preds, ep);
 				}

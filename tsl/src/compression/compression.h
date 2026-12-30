@@ -416,7 +416,8 @@ extern Name compression_get_algorithm_name(CompressionAlgorithm alg);
 extern CompressionStorage compression_get_toast_storage(CompressionAlgorithm algo);
 extern CompressionAlgorithm compression_get_default_algorithm(Oid typeoid);
 
-extern CompressionStats compress_chunk(Oid in_table, Oid out_table, int insert_options);
+extern CompressionStats compress_chunk(Oid in_table, Oid out_table, int insert_options,
+									   int caller_refcnt);
 extern void decompress_chunk(Oid in_table, Oid out_table);
 
 extern DecompressionIterator *(*tsl_get_decompression_iterator_init(
@@ -476,6 +477,8 @@ extern BulkWriter *bulk_writer_alloc(Relation out_rel, int insert_options);
 extern void bulk_writer_close(BulkWriter *writer);
 extern RowDecompressor build_decompressor(const TupleDesc in_desc, const TupleDesc out_desc,
 										  Oid in_oid, Oid out_oid);
+extern void validate_compressed_chunk_columns(const CompressionSettings *settings,
+											  Relation chunk_rel, Relation compressed_rel);
 
 extern void row_decompressor_set_compressed_tuple(RowDecompressor *decompressor,
 												  HeapTuple compressed_tuple);

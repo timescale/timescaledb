@@ -38,8 +38,6 @@ ts_test_conn(PG_FUNCTION_ARGS)
 	/* Check that delays on the socket are properly handled */
 	conn = ts_connection_create(CONNECTION_PLAIN);
 
-	ts_connection_set_timeout_millis(conn, 200);
-
 	/* This is a brittle assert function because we might not necessarily have */
 	/* connectivity on the server running this test? */
 	ret = ts_connection_connect(conn, host, NULL, port);
@@ -48,6 +46,8 @@ ts_test_conn(PG_FUNCTION_ARGS)
 	{
 		elog(ERROR, "%s", ts_connection_get_and_clear_error(conn));
 	}
+
+	ts_connection_set_timeout_millis(conn, 200);
 
 	/* should timeout */
 	ret = ts_connection_read(conn, response, 1);
@@ -64,14 +64,14 @@ ts_test_conn(PG_FUNCTION_ARGS)
 	/* Now test ssl_ops */
 	conn = ts_connection_create(CONNECTION_SSL);
 
-	ts_connection_set_timeout_millis(conn, 200);
-
 	ret = ts_connection_connect(conn, host, NULL, ssl_port);
 
 	if (ret < 0)
 	{
 		elog(ERROR, "%s", ts_connection_get_and_clear_error(conn));
 	}
+
+	ts_connection_set_timeout_millis(conn, 200);
 
 	ret = ts_connection_read(conn, response, 1);
 

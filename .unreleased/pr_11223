@@ -1,0 +1,1 @@
+Fixes: #11223 Run SET NOT NULL validation on compressed chunks as the table owner

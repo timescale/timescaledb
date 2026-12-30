@@ -67,6 +67,8 @@ session "S2"
 step "s2_refresh" {
    CALL refresh_continuous_aggregate('cagg_2', '2020-01-01 00:00:00', '2025-01-01 00:00:00');
 }
+# Empty step: S2 cannot run it until s2_refresh is reported as done.
+step "s2_noop" { }
 
 session "S3"
 
@@ -108,5 +110,7 @@ step "s3_after" {
 }
 
 # Check that processing the hypertable and refreshing the associated
-# continuous aggerates do not lead to deadlock.
-permutation s3_show_thresholds s3_before s1_refresh s2_refresh s3_release s3_after
+# continuous aggerates do not lead to deadlock. The refreshes can briefly
+# wait on each other after s3_release; report s2_refresh after
+# s1_refresh, and use s2_noop to wait for both before s3_after.
+permutation s3_show_thresholds s3_before s1_refresh s2_refresh(s1_refresh) s3_release s2_noop s3_after

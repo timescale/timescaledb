@@ -1,0 +1,1 @@
+Fixes: #11324 Reject window and aggregate functions as integer now functions

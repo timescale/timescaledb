@@ -1,0 +1,1 @@
+Fixes: #11295 Fix rows hidden by a time range filter being returned when the query also compares time with a value outside the range

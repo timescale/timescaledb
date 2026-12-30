@@ -18,6 +18,7 @@ typedef enum EventTriggerDropType
 	EVENT_TRIGGER_DROP_SCHEMA,
 	EVENT_TRIGGER_DROP_TRIGGER,
 	EVENT_TRIGGER_DROP_FOREIGN_SERVER,
+	EVENT_TRIGGER_DROP_TABLE_COLUMN,
 } EventTriggerDropType;
 
 typedef struct EventTriggerDropObject
@@ -40,6 +41,13 @@ typedef struct EventTriggerDropRelation
 	const char *name;
 	const char *schema;
 } EventTriggerDropRelation;
+
+typedef struct EventTriggerDropTableColumn
+{
+	EventTriggerDropObject obj;
+	Oid relid;
+	const char *column;
+} EventTriggerDropTableColumn;
 
 typedef struct EventTriggerDropView
 {

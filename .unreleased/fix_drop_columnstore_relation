@@ -1,0 +1,1 @@
+Fixes: #11241 Block dropping a columnstore relation while its chunk exists

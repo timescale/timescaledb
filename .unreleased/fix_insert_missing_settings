@@ -1,0 +1,1 @@
+Fixes: #11321 Fix crash when inserting into a compressed chunk whose columnstore settings were removed during the insert

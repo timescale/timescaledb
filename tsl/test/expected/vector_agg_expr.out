@@ -2377,3 +2377,60 @@ select sum(case when i > 10 then i else (random() * 0)::int end) from aggexpr gr
 
 reset timescaledb.enable_columnarindexscan;
 reset timescaledb.enable_decompression_sorted_merge;
+-- Polymorphic functions with by-reference and 8-byte result types.
+set timescaledb.enable_columnarindexscan = off;
+set timescaledb.enable_decompression_sorted_merge to off;
+set timescaledb.debug_require_vector_agg = 'require';
+select count(*), count(any_value_transfn(x, x)) from aggexpr;
+ count | count 
+-------+-------
+  9892 |  5422
+
+select count(*), any_value_transfn(x, x) from aggexpr group by 2 order by 1 desc, 2 limit 10;
+ count | any_value_transfn 
+-------+-------------------
+  4470 | $
+  1493 | 2
+  1487 | 12
+   742 | 13
+   640 | 0
+   320 | 3
+     1 | 1410
+     1 | 14100
+     1 | 141000
+     1 | 141002
+
+select sum(any_value_transfn(i::int8, i::int8)), max(any_value_transfn(v::float8, v::float8)) from aggexpr;
+  sum  | max  
+-------+------
+ 41783 | 1499
+
+select count(*), length(any_value_transfn(x, x)) from aggexpr group by 2 order by 1 desc, 2 limit 10;
+ count | length 
+-------+--------
+  4470 |      $
+  2453 |      1
+  2229 |      2
+   450 |      5
+   241 |      6
+    45 |      4
+     4 |      3
+
+reset timescaledb.debug_require_vector_agg;
+reset timescaledb.enable_columnarindexscan;
+reset timescaledb.enable_decompression_sorted_merge;
+-- Polymorphic function that resolves its argument type at runtime.
+create function poly_id(anyelement) returns anyelement
+    language plpgsql immutable strict as 'begin return $1; end';
+set timescaledb.enable_columnarindexscan = off;
+set timescaledb.enable_decompression_sorted_merge to off;
+set timescaledb.debug_require_vector_agg = 'require';
+select sum(poly_id(i)), count(poly_id(x)) from aggexpr;
+  sum  | count 
+-------+-------
+ 41783 |  5422
+
+reset timescaledb.debug_require_vector_agg;
+reset timescaledb.enable_columnarindexscan;
+reset timescaledb.enable_decompression_sorted_merge;
+drop function poly_id(anyelement);

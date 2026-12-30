@@ -57,8 +57,8 @@ typedef void (*reorder_func)(Oid tableOid, Oid indexOid, bool verbose, Oid wait_
 /* Functions exposed only for testing */
 extern bool policy_reorder_execute(int32 job_id, Jsonb *config);
 extern bool policy_retention_execute(int32 job_id, Jsonb *config);
-extern bool policy_refresh_cagg_execute(int32 job_id, Jsonb *config);
-extern bool policy_recompression_execute(int32 job_id, Jsonb *config);
+extern bool policy_refresh_cagg_execute(int32 job_id, Jsonb *config, bool atomic);
+extern bool policy_recompression_execute(int32 job_id, Jsonb *config, bool atomic);
 extern void policy_reorder_read_and_validate_config(Jsonb *config, PolicyReorderData *policy_data);
 extern void policy_retention_read_and_validate_config(Jsonb *config,
 													  PolicyRetentionData *policy_data);
@@ -69,3 +69,4 @@ extern void policy_compression_read_and_validate_config(Jsonb *config,
 extern void policy_recompression_read_and_validate_config(Jsonb *config,
 														  PolicyCompressionData *policy_data);
 extern bool job_execute(BgwJob *job);
+extern bool job_execute_in_context(BgwJob *job, bool atomic);

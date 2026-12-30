@@ -1,0 +1,71 @@
+Parsed test spec with 4 sessions
+
+starting permutation: s1_begin s1_update_id s2_merge s4_merge_plain s1_commit s3_select
+step s1_begin: BEGIN;
+step s1_update_id: UPDATE hyper SET id = 'z' WHERE id = 'a'; UPDATE plain SET id = 'z' WHERE id = 'a';
+step s2_merge: 
+  MERGE INTO hyper h USING (VALUES ('a', '2026-10-29 10:00'::timestamp, 5)) s(id, ts, val) ON h.id = s.id
+  WHEN MATCHED THEN UPDATE SET val = s.val
+  WHEN NOT MATCHED BY SOURCE THEN UPDATE SET val = h.val + 100
+  WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.ts, s.val);
+ <waiting ...>
+step s4_merge_plain: 
+  MERGE INTO plain h USING (VALUES ('a', '2026-10-29 10:00'::timestamp, 5)) s(id, ts, val) ON h.id = s.id
+  WHEN MATCHED THEN UPDATE SET val = s.val
+  WHEN NOT MATCHED BY SOURCE THEN UPDATE SET val = h.val + 100
+  WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.ts, s.val);
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_merge: <... completed>
+step s4_merge_plain: <... completed>
+step s3_select: SELECT * FROM hyper ORDER BY id; SELECT * FROM plain ORDER BY id;
+id|ts                      |val
+--+------------------------+---
+a |Thu Oct 29 10:00:00 2026|  5
+z |Tue Oct 27 08:53:48 2026|101
+
+id|ts                      |val
+--+------------------------+---
+a |Thu Oct 29 10:00:00 2026|  5
+z |Tue Oct 27 08:53:48 2026|101
+
+
+starting permutation: s1_begin s1_update_id s2_merge_returning s4_merge_returning_plain s1_commit s3_select
+step s1_begin: BEGIN;
+step s1_update_id: UPDATE hyper SET id = 'z' WHERE id = 'a'; UPDATE plain SET id = 'z' WHERE id = 'a';
+step s2_merge_returning: 
+  MERGE INTO hyper h USING (VALUES ('a', '2026-10-29 10:00'::timestamp, 5)) s(id, ts, val) ON h.id = s.id
+  WHEN MATCHED THEN UPDATE SET val = s.val
+  WHEN NOT MATCHED BY SOURCE THEN DELETE
+  WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.ts, s.val)
+  RETURNING merge_action(), h.*;
+ <waiting ...>
+step s4_merge_returning_plain: 
+  MERGE INTO plain h USING (VALUES ('a', '2026-10-29 10:00'::timestamp, 5)) s(id, ts, val) ON h.id = s.id
+  WHEN MATCHED THEN UPDATE SET val = s.val
+  WHEN NOT MATCHED BY SOURCE THEN DELETE
+  WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.ts, s.val)
+  RETURNING merge_action(), h.*;
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_merge_returning: <... completed>
+merge_action|id|ts                      |val
+------------+--+------------------------+---
+DELETE      |z |Tue Oct 27 08:53:48 2026|  1
+INSERT      |a |Thu Oct 29 10:00:00 2026|  5
+
+step s4_merge_returning_plain: <... completed>
+merge_action|id|ts                      |val
+------------+--+------------------------+---
+DELETE      |z |Tue Oct 27 08:53:48 2026|  1
+INSERT      |a |Thu Oct 29 10:00:00 2026|  5
+
+step s3_select: SELECT * FROM hyper ORDER BY id; SELECT * FROM plain ORDER BY id;
+id|ts                      |val
+--+------------------------+---
+a |Thu Oct 29 10:00:00 2026|  5
+
+id|ts                      |val
+--+------------------------+---
+a |Thu Oct 29 10:00:00 2026|  5
+

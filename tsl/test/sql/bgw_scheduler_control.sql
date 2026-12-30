@@ -105,7 +105,7 @@ INSERT INTO _timescaledb_catalog.bgw_job(
 	INTERVAL '1s',		--retry_period
 	'public',		--proc_schema
 	'bgw_test_job_1',	--proc_name
-	CURRENT_ROLE::regrole,	--owner
+	:'ROLE_DEFAULT_PERM_USER'::regrole,	--owner
 	TRUE,			--scheduled
 	FALSE			--fixed_schedule
 ) RETURNING id AS job_id \gset

@@ -186,3 +186,11 @@ INNER JOIN _timescaledb_catalog.hypertable h ON(h.id = ca.mat_hypertable_id)
 WHERE user_view_name = 'cagg1'
 \gset
 
+-- Cagg which groups on a column not in SELECT
+CREATE MATERIALIZED VIEW cagg_junktarget
+WITH (timescaledb.continuous, timescaledb.materialized_only = FALSE) AS
+SELECT city,
+   AVG(temperature) AS avg
+FROM conditions
+GROUP BY city, time_bucket(INTERVAL '1 day', day)
+ORDER BY city, avg;

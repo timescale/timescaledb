@@ -1,0 +1,1 @@
+Fixes: #11266 Block ALTER TYPE changes that would alter the columns of a typed hypertable

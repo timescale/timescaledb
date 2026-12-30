@@ -763,17 +763,18 @@ ts_chunk_inherit_outbound_fk_by_oid(const Chunk *chunk, Oid parent_fk_oid)
 		return;
 	}
 
-	CatalogSecurityContext sec_ctx;
-
-	/* Become DB owner so the ALTER TABLE in constraint_clone succeeds when
+	/* Become chunk owner so the ALTER TABLE in constraint_clone succeeds when
 	 * the calling user doesn't own the chunk. */
-	ts_catalog_database_info_become_owner(ts_catalog_database_info_get(), &sec_ctx);
+	Oid owner = ts_rel_get_owner(chunk->fd.relid);
+	TSSecurityContext secctx;
+
+	ts_security_context_enter(owner, 0, &secctx);
 	ts_process_utility_set_expect_chunk_modification(true);
 	CatalogInternalCall2(DDL_CONSTRAINT_CLONE,
 						 ObjectIdGetDatum(parent_fk_oid),
 						 ObjectIdGetDatum(chunk->fd.relid));
 	ts_process_utility_set_expect_chunk_modification(false);
-	ts_catalog_restore_user(&sec_ctx);
+	ts_security_context_exit(&secctx);
 	CommandCounterIncrement();
 }
 
@@ -841,7 +842,46 @@ ts_fk_referenced_check(PG_FUNCTION_ARGS)
 		elog(ERROR, "\"ts_fk_referenced_check\" was not called by trigger manager");
 	}
 
+	if (!TRIGGER_FIRED_AFTER(trigdata->tg_event) || !TRIGGER_FIRED_FOR_ROW(trigdata->tg_event))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED),
+				 errmsg("function \"%s\" must be fired AFTER ROW", "fk_referenced_check")));
+	}
+
+	if (!TRIGGER_FIRED_BY_INSERT(trigdata->tg_event) &&
+		!TRIGGER_FIRED_BY_UPDATE(trigdata->tg_event))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED),
+				 errmsg("function \"%s\" must be fired for INSERT or UPDATE",
+						"fk_referenced_check")));
+	}
+
 	Relation fk_rel = trigdata->tg_relation;
+	Oid conoid = trigdata->tg_trigger->tgconstraint;
+	HeapTuple contup = SearchSysCache1(CONSTROID, ObjectIdGetDatum(conoid));
+	if (!HeapTupleIsValid(contup))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_OBJECT_DEFINITION),
+				 errmsg("no pg_constraint entry for trigger \"%s\" on table \"%s\"",
+						trigdata->tg_trigger->tgname,
+						RelationGetRelationName(fk_rel))));
+	}
+
+	Form_pg_constraint con = (Form_pg_constraint) GETSTRUCT(contup);
+
+	/* Only a foreign key on the trigger's own table has a usable row slot. */
+	if (con->contype != CONSTRAINT_FOREIGN || con->conrelid != RelationGetRelid(fk_rel))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_OBJECT_DEFINITION),
+				 errmsg("trigger \"%s\" on table \"%s\" is not a foreign key check",
+						trigdata->tg_trigger->tgname,
+						RelationGetRelationName(fk_rel))));
+	}
+
 	TupleTableSlot *newslot;
 
 	if (TRIGGER_FIRED_BY_UPDATE(trigdata->tg_event))
@@ -856,17 +896,10 @@ ts_fk_referenced_check(PG_FUNCTION_ARGS)
 	/* Skip if the candidate row is no longer live. Mirrors RI_FKey_check. */
 	if (!table_tuple_satisfies_snapshot(fk_rel, newslot, SnapshotSelf))
 	{
+		ReleaseSysCache(contup);
 		return PointerGetDatum(NULL);
 	}
 
-	Oid conoid = trigdata->tg_trigger->tgconstraint;
-	HeapTuple contup = SearchSysCache1(CONSTROID, ObjectIdGetDatum(conoid));
-	if (!HeapTupleIsValid(contup))
-	{
-		elog(ERROR, "cache lookup failed for constraint %u", conoid);
-	}
-
-	Form_pg_constraint con = (Form_pg_constraint) GETSTRUCT(contup);
 	Oid pk_relid = con->confrelid;
 	char confmatchtype = con->confmatchtype;
 	NameData conname = con->conname;
@@ -950,22 +983,18 @@ ts_fk_referenced_check(PG_FUNCTION_ARGS)
 	for (int i = 0; i < numfks; i++)
 	{
 		char *pkattname = get_attname(pk_relid, confkey[i], false);
-		HeapTuple optup = SearchSysCache1(OPEROID, ObjectIdGetDatum(conpfeqop[i]));
-		if (!HeapTupleIsValid(optup))
-		{
-			elog(ERROR, "cache lookup failed for operator %u", conpfeqop[i]);
-		}
-		Form_pg_operator opform = (Form_pg_operator) GETSTRUCT(optup);
-		char *opnsp = get_namespace_name(opform->oprnamespace);
+		Oid pkatttype = get_atttype(pk_relid, confkey[i]);
+		char paramname[16];
 
-		appendStringInfo(&querybuf,
-						 " %s %s OPERATOR(%s.%s) $%d",
-						 querysep,
-						 quote_identifier(pkattname),
-						 quote_identifier(opnsp),
-						 NameStr(opform->oprname),
-						 i + 1);
-		ReleaseSysCache(optup);
+		snprintf(paramname, sizeof(paramname), "$%d", i + 1);
+		appendStringInfo(&querybuf, " %s ", querysep);
+		/* Casts operands to the operator's input types so the parser picks conpfeqop. */
+		generate_operator_clause(&querybuf,
+								 quote_identifier(pkattname),
+								 pkatttype,
+								 conpfeqop[i],
+								 paramname,
+								 argtypes[i]);
 		querysep = "AND";
 	}
 
@@ -980,8 +1009,7 @@ ts_fk_referenced_check(PG_FUNCTION_ARGS)
 	 * Run the lookup as the referenced table's owner with RLS disabled, so it
 	 * ignores the caller's permissions and row security. Mirrors ri_PerformCheck.
 	 */
-	Oid save_userid;
-	int save_sec_context;
+	TSSecurityContext secctx;
 	Oid pkowner;
 	HeapTuple reltup = SearchSysCache1(RELOID, ObjectIdGetDatum(pk_relid));
 	if (!HeapTupleIsValid(reltup))
@@ -996,9 +1024,7 @@ ts_fk_referenced_check(PG_FUNCTION_ARGS)
 		elog(ERROR, "SPI_connect failed");
 	}
 
-	GetUserIdAndSecContext(&save_userid, &save_sec_context);
-	SetUserIdAndSecContext(pkowner,
-						   save_sec_context | SECURITY_LOCAL_USERID_CHANGE | SECURITY_NOFORCE_RLS);
+	ts_security_context_enter(pkowner, SECURITY_NOFORCE_RLS, &secctx);
 
 	int ret = SPI_execute_with_args(querybuf.data,
 									numfks,
@@ -1008,7 +1034,7 @@ ts_fk_referenced_check(PG_FUNCTION_ARGS)
 									false /* read_only */,
 									1 /* count */);
 
-	SetUserIdAndSecContext(save_userid, save_sec_context);
+	ts_security_context_exit(&secctx);
 
 	if (ret != SPI_OK_SELECT)
 	{

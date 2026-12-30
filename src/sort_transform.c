@@ -100,6 +100,13 @@ transform_time_op_const_interval(OpExpr *op)
 	 *
 	 * Sort of ts + 1 minute fulfilled by sort of ts
 	 */
+
+	/* Only built-in operators are known to preserve sort order */
+	if (op->opno >= FirstNormalObjectId)
+	{
+		return (Expr *) op;
+	}
+
 	if (list_length(op->args) == 2 && IsA(lsecond(op->args), Const))
 	{
 		Oid left = exprType((Node *) linitial(op->args));
@@ -109,7 +116,14 @@ transform_time_op_const_interval(OpExpr *op)
 			(left == TIMESTAMPTZOID && right == INTERVALOID) ||
 			(left == DATEOID && right == INTERVALOID))
 		{
-			Interval *interval = DatumGetIntervalP((lsecond_node(Const, op->args))->constvalue);
+			Const *c = lsecond_node(Const, op->args);
+
+			if (c->constisnull)
+			{
+				return (Expr *) op;
+			}
+
+			Interval *interval = DatumGetIntervalP(c->constvalue);
 			if (interval->month != 0 || interval->day != 0)
 			{
 				return (Expr *) op;
@@ -134,7 +148,7 @@ transform_time_op_const_interval(OpExpr *op)
 static inline Expr *
 transform_int_op_const(OpExpr *op)
 {
-	/* We cannot be sure of behaviour of custom-defined operators for +/- etc. */
+	/* Only built-in operators are known to preserve sort order */
 	if (op->opno > FirstNormalObjectId)
 	{
 		return (Expr *) op;

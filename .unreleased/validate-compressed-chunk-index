@@ -1,0 +1,1 @@
+Fixes: #0000 Check the compressed chunk index layout before using it for recompression and compaction

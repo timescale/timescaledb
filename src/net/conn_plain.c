@@ -209,11 +209,18 @@ plain_read(Connection *conn, char *buf, size_t buflen)
 void
 ts_plain_close(Connection *conn)
 {
+	/* Only close a socket this connection opened */
+	if (conn->sock == PGINVALID_SOCKET)
+	{
+		return;
+	}
+
 #ifdef WIN32
 	closesocket(conn->sock);
 #else
 	close(conn->sock);
 #endif
+	conn->sock = PGINVALID_SOCKET;
 }
 
 int
@@ -275,6 +282,7 @@ static ConnOps plain_ops = {
 	.close = ts_plain_close,
 	.write = plain_write,
 	.read = plain_read,
+	.set_timeout = ts_plain_set_timeout,
 	.errmsg = ts_plain_errmsg,
 };
 

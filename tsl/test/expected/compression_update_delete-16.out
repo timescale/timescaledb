@@ -3783,3 +3783,115 @@ SELECT count(*) FROM cagg_inval_no_minmax WHERE gauge = 1;
 
 RESET timescaledb.auto_sparse_indexes;
 RESET
+-- DELETE with ctid conditions must not delete whole compressed batches
+CREATE TABLE delete_tid(time timestamptz NOT NULL, device int, value float)
+  WITH (tsdb.hypertable, tsdb.segmentby='device', tsdb.orderby='time');
+NOTICE:  using column "time" as partitioning column
+HINT:  Use "timescaledb.partition_column" to specify a different column to use as partitioning column.
+CREATE TABLE
+INSERT INTO delete_tid
+SELECT '2025-01-01 00:00:00+00'::timestamptz + (i * interval '1 minute'), i % 2, i
+FROM generate_series(1, 100) i;
+INSERT 0 100
+SELECT count(compress_chunk(c)) FROM show_chunks('delete_tid') c;
+ count 
+-------
+     1
+
+SET enable_seqscan = off;
+SET
+BEGIN;
+BEGIN
+:EXPLAIN DELETE FROM delete_tid WHERE ctid = '(0,1)';
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 2
+   Batches decompressed: 2
+   Tuples decompressed: 100
+   ->  Delete on delete_tid (actual rows=0.00 loops=1)
+         Delete on _hyper_32_57_chunk delete_tid_1
+         ->  Tid Scan on _hyper_32_57_chunk delete_tid_1 (actual rows=1.00 loops=1)
+               TID Cond: (ctid = '(0,1)'::tid)
+
+SELECT count(*) FROM delete_tid;
+ count 
+-------
+    99
+
+ROLLBACK;
+ROLLBACK
+BEGIN;
+BEGIN
+:EXPLAIN DELETE FROM delete_tid WHERE ctid = ANY(ARRAY['(0,1)', '(0,2)']::tid[]);
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 2
+   Batches decompressed: 2
+   Tuples decompressed: 100
+   ->  Delete on delete_tid (actual rows=0.00 loops=1)
+         Delete on _hyper_32_57_chunk delete_tid_1
+         ->  Tid Scan on _hyper_32_57_chunk delete_tid_1 (actual rows=0.00 loops=1)
+               TID Cond: (ctid = ANY ('{"(0,1)","(0,2)"}'::tid[]))
+
+SELECT count(*) FROM delete_tid;
+ count 
+-------
+   100
+
+ROLLBACK;
+ROLLBACK
+BEGIN;
+BEGIN
+:EXPLAIN DELETE FROM delete_tid WHERE ctid = '(0,1)' OR ctid = '(0,2)';
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 2
+   Batches decompressed: 2
+   Tuples decompressed: 100
+   ->  Delete on delete_tid (actual rows=0.00 loops=1)
+         Delete on _hyper_32_57_chunk delete_tid_1
+         ->  Tid Scan on _hyper_32_57_chunk delete_tid_1 (actual rows=0.00 loops=1)
+               TID Cond: ((ctid = '(0,1)'::tid) OR (ctid = '(0,2)'::tid))
+
+SELECT count(*) FROM delete_tid;
+ count 
+-------
+   100
+
+ROLLBACK;
+ROLLBACK
+BEGIN;
+BEGIN
+:EXPLAIN DELETE FROM delete_tid WHERE ctid < '(1,0)';
+--- QUERY PLAN ---
+ Custom Scan (ModifyHypertable) (actual rows=0.00 loops=1)
+   Batches scanned: 2
+   Batches decompressed: 2
+   Tuples decompressed: 100
+   ->  Delete on delete_tid (actual rows=0.00 loops=1)
+         Delete on _hyper_32_57_chunk delete_tid_1
+         ->  Tid Range Scan on _hyper_32_57_chunk delete_tid_1 (actual rows=0.00 loops=1)
+               TID Cond: (ctid < '(1,0)'::tid)
+
+SELECT count(*) FROM delete_tid;
+ count 
+-------
+   100
+
+ROLLBACK;
+ROLLBACK
+BEGIN;
+BEGIN
+DELETE FROM delete_tid WHERE ctid = '(0,1)' AND device = 1;
+DELETE 0
+SELECT count(*) FROM delete_tid;
+ count 
+-------
+   100
+
+ROLLBACK;
+ROLLBACK
+RESET enable_seqscan;
+RESET
+DROP TABLE delete_tid;
+DROP TABLE

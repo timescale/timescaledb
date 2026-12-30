@@ -57,24 +57,39 @@ hypercube_to_jsonb_value(Hypercube *hc, Hyperspace *hs, JsonbInState *state)
 {
 	int i;
 
-	Assert(hs->num_dimensions == hc->num_slices);
+	if (hs->num_dimensions != hc->num_slices)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("dimensions of hypertable changed during the statement")));
+	}
 
 	pushJsonbValueCompat(state, WJB_BEGIN_OBJECT, NULL);
 
 	for (i = 0; i < hc->num_slices; i++)
 	{
 		JsonbValue k, v;
-		char *dim_name = NameStr(hs->dimensions[i].fd.column_name);
-		Datum range_start =
-			DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_start));
-		Datum range_end =
-			DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_end));
+		const Dimension *dim =
+			ts_hyperspace_get_dimension_by_id(hs, hc->slices[i]->fd.dimension_id);
+		const char *dim_name;
+		Datum range_start;
+		Datum range_end;
 
-		Assert(hs->dimensions[i].fd.id == hc->slices[i]->fd.dimension_id);
+		if (dim == NULL)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("dimensions of hypertable changed during the statement")));
+		}
+
+		dim_name = NameStr(dim->fd.column_name);
+		range_start =
+			DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_start));
+		range_end = DirectFunctionCall1(int8_numeric, Int64GetDatum(hc->slices[i]->fd.range_end));
 
 		k.type = jbvString;
 		k.val.string.len = strlen(dim_name);
-		k.val.string.val = dim_name;
+		k.val.string.val = (char *) dim_name;
 
 		pushJsonbValueCompat(state, WJB_KEY, &k);
 		pushJsonbValueCompat(state, WJB_BEGIN_ARRAY, NULL);
@@ -219,6 +234,14 @@ hypercube_from_jsonb(Jsonb *json, const Hyperspace *hs, const char **parse_error
 			goto out_err;
 		}
 
+		if (range[0] > range[1])
+		{
+			err = psprintf("start of range for dimension \"%s\" should be less or equal than end "
+						   "of range",
+						   name);
+			goto out_err;
+		}
+
 		ts_hypercube_add_slice_from_range(hc, dim->fd.id, range[0], range[1]);
 	}
 
@@ -321,12 +344,80 @@ chunk_show(PG_FUNCTION_ARGS)
 	PG_RETURN_DATUM(HeapTupleGetDatum(tuple));
 }
 
+/* Collect common validations and privilege checks in one method used both in create_chunk() and
+ * attach_chunk() */
 static void
-check_privileges_for_creating_chunk(Oid hyper_relid)
+validate_and_check_privileges_for_creating_chunk(Oid hyper_relid, Oid chunk_table_relid,
+												 Jsonb *slices, bool for_attach_chunk)
 {
-	AclResult acl_result;
+	if (NULL == slices)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid dimension slices argument"),
+				 errhint("Provide a json-formatted definition of dimensional constraints for the "
+						 "chunk partition.")));
+	}
 
-	acl_result = pg_class_aclcheck(hyper_relid, GetUserId(), ACL_INSERT);
+	if (OidIsValid(chunk_table_relid))
+	{
+		if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(chunk_table_relid)))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_TABLE),
+					 errmsg("relation with OID %u does not exist", chunk_table_relid)));
+		}
+
+		if (chunk_table_relid == hyper_relid)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("chunk relation cannot be the same as hypertable relation")));
+		}
+
+		if (is_inheritance_child(chunk_table_relid))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+					 errmsg("cannot %s chunk that is already a child of another table",
+							(for_attach_chunk ? "attach" : "create chunk with a"))));
+		}
+
+		if (ts_is_hypertable(chunk_table_relid))
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+					 errmsg("cannot %s hypertable as a chunk",
+							(for_attach_chunk ? "attach" : "create chunk with a"))));
+		}
+
+		/* Check that the chunk_table object is a table (i.e. RELATION) */
+		char relkind = get_rel_relkind(chunk_table_relid);
+		if (relkind != RELKIND_RELATION)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("relation \"%s\" is not a valid chunk",
+							get_rel_name(chunk_table_relid)),
+					 errdetail_relkind_not_supported(relkind)));
+		}
+
+		/* only owner is allowed */
+		if (!object_ownercheck(RelationRelationId, chunk_table_relid, GetUserId()))
+		{
+			aclcheck_error(ACLCHECK_NOT_OWNER,
+						   OBJECT_TABLE /* only table is allowed */,
+						   get_rel_name(chunk_table_relid));
+		}
+
+		/* Like ATTACH PARTITION, require ownership of the hypertable too */
+		if (!object_ownercheck(RelationRelationId, hyper_relid, GetUserId()))
+		{
+			aclcheck_error(ACLCHECK_NOT_OWNER, OBJECT_TABLE, get_rel_name(hyper_relid));
+		}
+	}
+
+	AclResult acl_result = pg_class_aclcheck(hyper_relid, GetUserId(), ACL_INSERT);
 	if (acl_result != ACLCHECK_OK)
 	{
 		ereport(ERROR,
@@ -384,23 +475,11 @@ chunk_create(PG_FUNCTION_ARGS)
 
 	Assert(NULL != ht);
 	Assert(OidIsValid(ht->main_table_relid));
-	check_privileges_for_creating_chunk(hypertable_relid);
-	/* check whether the table referenced by the "chunk_table_relid"
-	 * can inherit the hypertable, otherwise bail out */
-	if (OidIsValid(chunk_table_relid))
-	{
-		if (!object_ownercheck(RelationRelationId, chunk_table_relid, GetUserId()))
-		{
-			aclcheck_error(ACLCHECK_NOT_OWNER,
-						   get_relkind_objtype(get_rel_relkind(chunk_table_relid)),
-						   get_rel_name(chunk_table_relid));
-		}
-	}
 
-	if (NULL == slices)
-	{
-		ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid slices")));
-	}
+	validate_and_check_privileges_for_creating_chunk(hypertable_relid,
+													 chunk_table_relid,
+													 slices,
+													 /* for_attach_chunk = */ false);
 
 	if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
 	{
@@ -462,6 +541,8 @@ chunk_detach(PG_FUNCTION_ARGS)
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("hypertable not found for the chunk")));
 	}
+
+	ts_check_relation_owner(ht_rel, false);
 
 	/* Take the same locks taken by PostgreSQL partitioning to be consistent */
 	LockRelationOid(ht_rel, ShareUpdateExclusiveLock);
@@ -545,59 +626,39 @@ chunk_attach(PG_FUNCTION_ARGS)
 				 errmsg("invalid hypertable relation OID")));
 	}
 
-	if (chunk_relid == ht_relid)
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("chunk relation cannot be the same as hypertable relation")));
-	}
-
-	if (NULL == slices)
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("invalid dimension slices argument"),
-				 errhint("Provide a json-formatted definition of dimensional constraints for the "
-						 "chunk partition.")));
-	}
-
 	DEBUG_WAITPOINT("chunk_attach_before_lock");
+
+	/* Reject non-hypertables before locking them */
+	const char *ht_name = get_rel_name(ht_relid);
+	if (ht_name == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_TABLE),
+				 errmsg("relation with OID %u does not exist", ht_relid)));
+	}
+
+	if (!ts_is_hypertable(ht_relid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_TS_HYPERTABLE_NOT_EXIST),
+				 errmsg("table \"%s\" is not a hypertable", ht_name)));
+	}
+
+	/* Check privileges before locking, and again after the relations are locked */
+	validate_and_check_privileges_for_creating_chunk(ht_relid,
+													 chunk_relid,
+													 slices,
+													 /* for_attach_chunk = */ true);
 
 	/* Take the same locks taken by PostgreSQL partitioning to be consistent */
 	LockRelationOid(ht_relid, ShareUpdateExclusiveLock);
 	LockRelationOid(chunk_relid, AccessExclusiveLock);
 
-	/* Only owner is allowed */
-	if (!object_ownercheck(RelationRelationId, chunk_relid, GetUserId()))
-	{
-		aclcheck_error(ACLCHECK_NOT_OWNER,
-					   get_relkind_objtype(get_rel_relkind(chunk_relid)),
-					   get_rel_name(chunk_relid));
-	}
+	validate_and_check_privileges_for_creating_chunk(ht_relid,
+													 chunk_relid,
+													 slices,
+													 /* for_attach_chunk = */ true);
 
-	if (is_inheritance_child(chunk_relid))
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-				 errmsg("cannot attach chunk that is already a child of another table")));
-	}
-
-	if (ts_is_hypertable(chunk_relid))
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-				 errmsg("cannot attach hypertable as a chunk")));
-	}
-
-	/* Check if the table still exists after taking the lock */
-	if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(chunk_relid)))
-	{
-		ereport(ERROR,
-				(errcode(ERRCODE_UNDEFINED_TABLE),
-				 errmsg("relation with OID %u does not exist", chunk_relid)));
-	}
-
-	check_privileges_for_creating_chunk(ht_relid);
 	ht = ts_hypertable_cache_get_cache_and_entry(ht_relid, CACHE_FLAG_NONE, &hcache);
 	Assert(ht != NULL);
 

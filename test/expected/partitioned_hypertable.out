@@ -250,3 +250,12 @@ SET timescaledb.enable_partitioned_hypertables = false;
 -- Cleanup
 DROP TABLE IF EXISTS metrics CASCADE;
 DROP TABLE IF EXISTS metrics_pwj CASCADE;
+-- expression partition keys are rejected
+SET timescaledb.enable_partitioned_hypertables = true;
+\set ON_ERROR_STOP 0
+CREATE TABLE part_expr(time TIMESTAMPTZ NOT NULL, value int) PARTITION BY RANGE ((value + 1)) WITH (timescaledb.hypertable);
+ERROR:  cannot use an expression as partitioning column for hypertables
+CREATE TABLE part_func(time TIMESTAMPTZ NOT NULL, value int) PARTITION BY RANGE (abs(value)) WITH (timescaledb.hypertable);
+ERROR:  cannot use an expression as partitioning column for hypertables
+\set ON_ERROR_STOP 1
+RESET timescaledb.enable_partitioned_hypertables;

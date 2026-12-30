@@ -359,3 +359,35 @@ REVOKE ALL ON ALL TABLES  IN SCHEMA public FROM :ROLE_DEFAULT_PERM_USER_2;
 CREATE SCHEMA test_grant;
 GRANT ALL ON ALL TABLES IN SCHEMA test_grant TO :ROLE_DEFAULT_PERM_USER_2;
 REVOKE ALL ON ALL TABLES IN SCHEMA test_grant FROM :ROLE_DEFAULT_PERM_USER_2;
+-- GRANT/REVOKE on a hypertable together with an unqualified chunk name
+GRANT SELECT ON measurements, _hyper_2_8_chunk TO :ROLE_DEFAULT_PERM_USER_2;
+\z public.*chunk
+                                          Access privileges
+ Schema |       Name        | Type  |        Access privileges         | Column privileges | Policies 
+--------+-------------------+-------+----------------------------------+-------------------+----------
+ public | _hyper_2_10_chunk | table | super_user=arwdDxtm/super_user  +|                   | 
+        |                   |       | default_perm_user_2=r/super_user |                   | 
+ public | _hyper_2_8_chunk  | table | super_user=arwdDxtm/super_user  +|                   | 
+        |                   |       | default_perm_user_2=r/super_user |                   | 
+ public | _hyper_2_9_chunk  | table | super_user=arwdDxtm/super_user  +|                   | 
+        |                   |       | default_perm_user_2=r/super_user |                   | 
+
+REVOKE SELECT ON _hyper_2_8_chunk, measurements FROM :ROLE_DEFAULT_PERM_USER_2;
+\z public.*chunk
+                                         Access privileges
+ Schema |       Name        | Type  |       Access privileges        | Column privileges | Policies 
+--------+-------------------+-------+--------------------------------+-------------------+----------
+ public | _hyper_2_10_chunk | table | super_user=arwdDxtm/super_user |                   | 
+ public | _hyper_2_8_chunk  | table | super_user=arwdDxtm/super_user |                   | 
+ public | _hyper_2_9_chunk  | table | super_user=arwdDxtm/super_user |                   | 
+
+\set ON_ERROR_STOP 0
+-- unqualified chunk name that does not resolve
+GRANT SELECT ON conditions, _hyper_1_1_chunk TO :ROLE_DEFAULT_PERM_USER_2;
+ERROR:  relation "_hyper_1_1_chunk" does not exist
+-- non-owner gets a permission error
+SET ROLE :ROLE_DEFAULT_PERM_USER;
+GRANT SELECT ON measurements, _hyper_2_8_chunk TO :ROLE_DEFAULT_PERM_USER_2;
+ERROR:  permission denied for table measurements
+RESET ROLE;
+\set ON_ERROR_STOP 1

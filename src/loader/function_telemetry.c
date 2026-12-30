@@ -55,7 +55,7 @@ ts_function_telemetry_shmem_startup()
 											FN_TELEMETRY_HASH_SIZE,
 #endif
 											&hash_info,
-											HASH_ELEM | HASH_BLOBS);
+											HASH_ELEM | HASH_BLOBS | HASH_FIXED_SIZE);
 	LWLockRelease(AddinShmemInitLock);
 
 	rendezvous.lock = *lock;

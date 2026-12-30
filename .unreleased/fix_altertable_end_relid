@@ -1,0 +1,1 @@
+Fixes: #11266 Use the altered relation instead of a name lookup when processing the end of ALTER TABLE

@@ -67,6 +67,7 @@
 #include "indexing.h"
 #include "reorder.h"
 #include "ts_catalog/compression_settings.h"
+#include "utils.h"
 
 static void reorder_rel(Oid tableOid, Oid indexOid, bool verbose, Oid wait_id,
 						Oid destination_tablespace, Oid index_tablespace);
@@ -167,6 +168,8 @@ tsl_move_chunk(PG_FUNCTION_ARGS)
 				 errmsg("\"%s\" is not a chunk", get_rel_name(chunk_id))));
 	}
 
+	ts_chunk_permissions_check(chunk, GetUserId());
+
 	/* If chunk is compressed move it by altering tablespace on both chunks */
 	if (ts_chunk_is_compressed(chunk))
 	{
@@ -232,7 +235,7 @@ reorder_chunk(Oid chunk_id, Oid index_id, bool verbose, Oid wait_id, Oid destina
 	ht = ts_hypertable_cache_get_cache_and_entry(chunk->hypertable_relid, CACHE_FLAG_NONE, &hcache);
 
 	/* Our check gives better error messages, but keep the original one too. */
-	ts_hypertable_permissions_check(ht->main_table_relid, GetUserId());
+	ts_chunk_permissions_check(chunk, GetUserId());
 
 	if (!object_ownercheck(RelationRelationId, ht->main_table_relid, GetUserId()))
 	{
@@ -504,8 +507,14 @@ reorder_rel(Oid tableOid, Oid indexOid, bool verbose, Oid wait_id, Oid destinati
 	/* Check heap and index are valid to cluster on */
 	check_index_is_clusterable(OldHeap, indexOid, ExclusiveLock);
 
+	/* Run index expressions as the table owner, like CLUSTER */
+	TSSecurityContext secctx;
+	ts_security_context_enter(OldHeap->rd_rel->relowner, 0, &secctx);
+
 	/* rebuild_relation does all the dirty work */
 	rebuild_relation(OldHeap, indexOid, verbose, wait_id, destination_tablespace, index_tablespace);
+
+	ts_security_context_exit(&secctx);
 
 	/* NB: rebuild_relation does table_close() on OldHeap */
 }

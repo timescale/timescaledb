@@ -5,9 +5,12 @@
  */
 #include <postgres.h>
 
+#include <access/xact.h>
 #include <commands/view.h>
 #include <storage/lmgr.h>
 #include <utils/acl.h>
+#include <utils/date.h>
+#include <utils/lsyscache.h>
 #include <utils/regproc.h>
 #include <utils/snapmgr.h>
 #include <utils/timestamp.h>
@@ -72,6 +75,7 @@ continuous_agg_validate_query(PG_FUNCTION_ARGS)
 	TupleDesc tupdesc;
 	ErrorData *edata;
 	MemoryContext oldcontext = CurrentMemoryContext;
+	ResourceOwner oldowner = CurrentResourceOwner;
 
 	/* Change $1, $2 ... placeholders to NULL constant. This is necessary to make parser happy */
 	sql = text_to_cstring(query_text);
@@ -92,6 +96,12 @@ continuous_agg_validate_query(PG_FUNCTION_ARGS)
 		elog(ERROR, "function returning record called in context that cannot accept type record");
 	}
 
+	edata = (ErrorData *) palloc0(sizeof(ErrorData));
+
+	/* Run validation in a subtransaction so errors from user code roll back cleanly */
+	BeginInternalSubTransaction(NULL);
+	MemoryContextSwitchTo(oldcontext);
+
 	PG_TRY();
 	{
 		List *tree;
@@ -99,11 +109,6 @@ continuous_agg_validate_query(PG_FUNCTION_ARGS)
 		RawStmt *rawstmt;
 		ParseState *pstate;
 		Query *query;
-
-		edata = (ErrorData *) palloc0(sizeof(ErrorData));
-		edata->message = NULL;
-		edata->detail = NULL;
-		edata->hint = NULL;
 
 		tree = pg_parse_query(sql);
 
@@ -143,12 +148,26 @@ continuous_agg_validate_query(PG_FUNCTION_ARGS)
 				is_valid_query = true;
 			}
 		}
+
+		ReleaseCurrentSubTransaction();
+		MemoryContextSwitchTo(oldcontext);
+		CurrentResourceOwner = oldowner;
 	}
 	PG_CATCH();
 	{
 		MemoryContextSwitchTo(oldcontext);
 		edata = CopyErrorData();
 		FlushErrorState();
+		RollbackAndReleaseCurrentSubTransaction();
+		MemoryContextSwitchTo(oldcontext);
+		CurrentResourceOwner = oldowner;
+
+		/* Never swallow query cancel, statement timeout or assertion failures */
+		if (edata->sqlerrcode == ERRCODE_QUERY_CANCELED ||
+			edata->sqlerrcode == ERRCODE_ASSERT_FAILURE)
+		{
+			ReThrowError(edata);
+		}
 	}
 	PG_END_TRY();
 
@@ -276,8 +295,25 @@ create_cagg_get_bucket_function_datum(TupleDesc tupdesc, ContinuousAggBucketFunc
 
 		if (!TIMESTAMP_NOT_FINITE(bf->bucket_time_origin))
 		{
-			bucket_origin = DatumGetCString(
-				DirectFunctionCall1(timestamptz_out, TimestampTzGetDatum(bf->bucket_time_origin)));
+			/* Print the origin in the type of the time column */
+			Oid *argtypes;
+			int nargs;
+			get_func_signature(bf->bucket_function, &argtypes, &nargs);
+			Datum origin = TimestampTzGetDatum(bf->bucket_time_origin);
+
+			switch (argtypes[1])
+			{
+				case DATEOID:
+					bucket_origin = DatumGetCString(
+						DirectFunctionCall1(date_out, DirectFunctionCall1(timestamp_date, origin)));
+					break;
+				case TIMESTAMPOID:
+					bucket_origin = DatumGetCString(DirectFunctionCall1(timestamp_out, origin));
+					break;
+				default:
+					bucket_origin = DatumGetCString(DirectFunctionCall1(timestamptz_out, origin));
+					break;
+			}
 		}
 
 		if (bf->bucket_time_offset != NULL)

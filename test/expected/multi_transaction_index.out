@@ -306,3 +306,29 @@ SET enable_bitmapscan TO true;
 CREATE INDEX ON partial_index_test (time) WITH (timescaledb.transaction_per_chunk, timescaledb.max_chunks='1');
 ERROR:  must be owner of hypertable "partial_index_test"
 \set ON_ERROR_STOP 1
+-- cannot create a transaction_per_chunk index from a function or DO block
+CREATE TABLE mti_func(time int NOT NULL, temp float);
+SELECT table_name FROM create_hypertable('mti_func', 'time', chunk_time_interval => 10);
+ table_name 
+------------
+ mti_func
+
+INSERT INTO mti_func VALUES (1, 1.0), (11, 2.0);
+CREATE FUNCTION mti_func_create_index() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  CREATE INDEX ON mti_func (temp) WITH (timescaledb.transaction_per_chunk);
+END
+$$;
+\set ON_ERROR_STOP 0
+SELECT mti_func_create_index();
+ERROR:  CREATE INDEX ... WITH (timescaledb.transaction_per_chunk) cannot be executed from a function
+DO $$ BEGIN CREATE INDEX ON mti_func (temp) WITH (timescaledb.transaction_per_chunk); END $$;
+ERROR:  CREATE INDEX ... WITH (timescaledb.transaction_per_chunk) cannot be executed from a function
+\set ON_ERROR_STOP 1
+SELECT * FROM test.show_indexes('mti_func');
+       Index       | Columns | Expr | Unique | Primary | Exclusion | Tablespace 
+-------------------+---------+------+--------+---------+-----------+------------
+ mti_func_time_idx | {time}  |      | f      | f       | f         | 
+
+DROP FUNCTION mti_func_create_index();
+DROP TABLE mti_func;

@@ -45,10 +45,6 @@ echo "fetching CHANGELOG"
 URL_CHANGELOG="https://raw.githubusercontent.com/timescale/timescaledb/refs/tags/${PUBLISHED_VERSION}/CHANGELOG.md"
 curl --silent --fail -o CHANGELOG.md $URL_CHANGELOG
 
-# .unreleased files
-echo "remove .unreleased files"
-#git diff ${PUBLISHED_VERSION}..main .unreleased/* | xargs rm -v
-
 # Set new previous version
 echo "Set new previous version version.config to ${PUBLISHED_VERSION}"
 sed -i '' -e "s/^previous_version = .*/previous_version = $PUBLISHED_VERSION/" version.config

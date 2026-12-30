@@ -4,6 +4,7 @@
  * LICENSE-APACHE for a copy of the license.
  */
 #include <postgres.h>
+#include <utils/lsyscache.h>
 #include <utils/memutils.h>
 
 #include "dimension.h"
@@ -31,6 +32,7 @@ typedef struct SubspaceStoreInternalNode
 typedef struct SubspaceStore
 {
 	MemoryContext mcxt;
+	Oid main_table_relid;
 	uint16 num_dimensions;
 	/* limit growth of store by  limiting number of slices in first dimension,	0 for no limit */
 	uint16 max_items;
@@ -80,12 +82,22 @@ ts_subspace_store_init(const Hyperspace *space, MemoryContext mcxt, int16 max_it
 	SubspaceStore *sst = palloc(sizeof(SubspaceStore));
 
 	sst->origin = subspace_store_internal_node_create(space->num_dimensions == 1);
+	sst->main_table_relid = space->main_table_relid;
 	sst->num_dimensions = space->num_dimensions;
 	/* max_items = 0 is treated as unlimited */
 	sst->max_items = max_items;
 	sst->mcxt = mcxt;
 	MemoryContextSwitchTo(old);
 	return sst;
+}
+
+static void
+subspace_store_dimension_mismatch(const SubspaceStore *subspace_store)
+{
+	ereport(ERROR,
+			(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+			 errmsg("dimensions of hypertable \"%s\" changed during the statement",
+					get_rel_name(subspace_store->main_table_relid))));
 }
 
 void
@@ -97,7 +109,10 @@ ts_subspace_store_add(SubspaceStore *subspace_store, const Hypercube *hypercube,
 	MemoryContext old = MemoryContextSwitchTo(subspace_store->mcxt);
 	int i;
 
-	Assert(hypercube->num_slices == subspace_store->num_dimensions);
+	if (hypercube->num_slices != subspace_store->num_dimensions)
+	{
+		subspace_store_dimension_mismatch(subspace_store);
+	}
 
 	for (i = 0; i < hypercube->num_slices; i++)
 	{
@@ -201,7 +216,10 @@ ts_subspace_store_get(const SubspaceStore *subspace_store, const Point *target)
 	DimensionVec *vec = subspace_store->origin->vector;
 	DimensionSlice *match = NULL;
 
-	Assert(target->cardinality == subspace_store->num_dimensions);
+	if (target->cardinality != subspace_store->num_dimensions)
+	{
+		subspace_store_dimension_mismatch(subspace_store);
+	}
 
 	/* The internal compressed hypertable has no dimensions as
 	 * chunks are created explicitly by compress_chunk and linked
