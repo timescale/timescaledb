@@ -1331,13 +1331,13 @@ ts_columnar_scan_generate_paths(PlannerInfo *root, RelOptInfo *chunk_rel, const 
 	if (ts_chunk_is_compressed(chunk) && ts_cm_functions->decompress_target_segments &&
 		!add_uncompressed_part)
 	{
-		for (PlannerInfo *proot = root->parent_root; proot != NULL && !add_uncompressed_part;
+		for (PlannerInfo *proot = root; proot != NULL && !add_uncompressed_part;
 			 proot = proot->parent_root)
 		{
 			/*
-			 * We could additionally check and compare that the relation involved in the subquery
-			 * and the DML target relation are one and the same. But these kinds of queries
-			 * should be rare.
+			 * We could additionally check and compare that the relation involved in the
+			 * query/subquery and the DML target relation are one and the same. But these
+			 * kinds of queries should be rare.
 			 */
 			if (proot->parse->commandType == CMD_UPDATE ||
 				proot->parse->commandType == CMD_DELETE || proot->parse->commandType == CMD_MERGE)

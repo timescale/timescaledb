@@ -3895,3 +3895,96 @@ RESET enable_seqscan;
 RESET
 DROP TABLE delete_tid;
 DROP TABLE
+-- Issue #11388: DELETE/UPDATE with self-referencing EXISTS or USING on compressed hypertable
+CREATE TABLE self_ref_dml (
+    symbol varchar(21) NOT NULL,
+    price_ts timestamptz NOT NULL,
+    granularity varchar(3) NOT NULL,
+    val double precision,
+    PRIMARY KEY (symbol, price_ts, granularity)
+);
+CREATE TABLE
+CREATE INDEX self_ref_dml_symbol_idx ON self_ref_dml (symbol);
+CREATE INDEX
+SELECT (create_hypertable('self_ref_dml', 'price_ts', chunk_time_interval => INTERVAL '1 day')).created;
+WARNING:  column type "character varying" used for "symbol" does not follow best practices
+HINT:  Use datatype TEXT instead.
+WARNING:  column type "character varying" used for "granularity" does not follow best practices
+HINT:  Use datatype TEXT instead.
+ created 
+---------
+ t
+
+ALTER TABLE self_ref_dml SET (
+    timescaledb.compress,
+    timescaledb.compress_segmentby = 'symbol',
+    timescaledb.compress_orderby = 'price_ts DESC, granularity'
+);
+ALTER TABLE
+INSERT INTO self_ref_dml (symbol, price_ts, granularity, val)
+SELECT s.sym, ts, 'M10', CASE WHEN ts = '2025-01-01 06:00:00+00'::timestamptz THEN 200.0 ELSE 100.0 END
+FROM generate_series('2025-01-01 00:00:00+00'::timestamptz, '2025-01-03 00:00:00+00'::timestamptz, INTERVAL '6 hours') AS ts
+CROSS JOIN (VALUES ('SYM_A'), ('SYM_B')) AS s(sym);
+INSERT 0 18
+SELECT count(compress_chunk(c)) FROM show_chunks('self_ref_dml') AS c;
+ count 
+-------
+     3
+
+-- UPDATE with same-segment self-referencing EXISTS (target and subquery read same segment)
+BEGIN;
+BEGIN
+UPDATE self_ref_dml AS old
+SET val = 999.0
+WHERE old.symbol = 'SYM_A'
+  AND old.val = 100.0
+  AND EXISTS (
+      SELECT 1
+      FROM self_ref_dml AS new
+      WHERE new.symbol = 'SYM_A'
+        AND new.val = 200.0
+        AND date_trunc('day', new.price_ts AT TIME ZONE 'UTC') = date_trunc('day', old.price_ts AT TIME ZONE 'UTC')
+  );
+UPDATE 3
+SELECT count(*) AS updated_cnt FROM self_ref_dml WHERE symbol = 'SYM_A' AND val = 999.0;
+ updated_cnt 
+-------------
+           3
+
+ROLLBACK;
+ROLLBACK
+-- DELETE with self-referencing EXISTS across segments
+BEGIN;
+BEGIN
+DELETE FROM self_ref_dml AS old
+WHERE old.symbol = 'SYM_A'
+  AND EXISTS (
+      SELECT 1
+      FROM self_ref_dml AS new
+      WHERE new.symbol = 'SYM_B'
+        AND new.price_ts = old.price_ts
+        AND new.granularity = old.granularity
+  );
+DELETE 9
+SELECT count(*) AS remaining_sym_a FROM self_ref_dml WHERE symbol = 'SYM_A';
+ remaining_sym_a 
+-----------------
+               0
+
+ROLLBACK;
+ROLLBACK
+-- DELETE ... USING self-join
+DELETE FROM self_ref_dml AS old
+USING self_ref_dml AS new
+WHERE old.symbol = 'SYM_A'
+  AND new.symbol = 'SYM_B'
+  AND new.price_ts = old.price_ts
+  AND new.granularity = old.granularity;
+DELETE 9
+SELECT count(*) AS remaining_sym_a_using FROM self_ref_dml WHERE symbol = 'SYM_A';
+ remaining_sym_a_using 
+-----------------------
+                     0
+
+DROP TABLE self_ref_dml;
+DROP TABLE
