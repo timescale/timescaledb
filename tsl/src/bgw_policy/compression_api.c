@@ -191,6 +191,12 @@ policy_compression_add_internal(Oid user_rel_oid, Datum compress_after_datum,
 														   hypertable->fd.id);
 
 	dim = hyperspace_get_open_dimension(hypertable->space, 0);
+	if (dim == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("hypertable with ID %d has no open dimension", hypertable->fd.id)));
+	}
 	Oid partitioning_type = ts_dimension_get_partition_type(dim);
 
 	if (jobs != NIL)

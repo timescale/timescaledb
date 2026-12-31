@@ -190,7 +190,12 @@ policy_reorder_add(PG_FUNCTION_ARGS)
 	 * default schedule interval
 	 */
 	dim = hyperspace_get_open_dimension(ht->space, 0);
-	Assert(dim);
+	if (dim == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("hypertable with ID %d has no open dimension", ht->fd.id)));
+	}
 
 	partitioning_type = ts_dimension_get_partition_type(dim);
 	if (IS_TIMESTAMP_TYPE(partitioning_type))

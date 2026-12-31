@@ -104,7 +104,12 @@ static int
 get_chunk_id_to_reorder(int32 job_id, Hypertable *ht)
 {
 	const Dimension *time_dimension = hyperspace_get_open_dimension(ht->space, 0);
-	Assert(time_dimension != NULL);
+	if (time_dimension == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("hypertable with ID %d has no open dimension", ht->fd.id)));
+	}
 
 	return ts_dimension_slice_oldest_valid_chunk_for_reorder(job_id,
 															 time_dimension->fd.id,
@@ -356,6 +361,12 @@ policy_retention_read_and_validate_config(Jsonb *config, PolicyRetentionData *po
 		Oid partition_type;
 
 		open_dim = hyperspace_get_open_dimension(hypertable->space, 0);
+		if (open_dim == NULL)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("hypertable with ID %d has no open dimension", hypertable->fd.id)));
+		}
 		partition_type = ts_dimension_get_partition_type(open_dim);
 		if (!IS_INTEGER_TYPE(partition_type))
 		{
@@ -478,6 +489,12 @@ policy_refresh_cagg_execute(int32 job_id, Jsonb *config, bool atomic)
 		TS_HYPERTABLE_HAS_COMPRESSION_ENABLED(mat_ht))
 	{
 		const Dimension *dim = hyperspace_get_open_dimension(mat_ht->space, 0);
+		if (dim == NULL)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("hypertable with ID %d has no open dimension", mat_ht->fd.id)));
+		}
 
 		StrategyNumber start_strategy = InvalidStrategy;
 		int64 start_value = -1;
@@ -683,6 +700,13 @@ policy_recompression_execute(int32 job_id, Jsonb *config, bool atomic)
 	policy_recompression_read_and_validate_config(config, &policy_data);
 	ts_hypertable_permissions_check(policy_data.hypertable->main_table_relid, GetUserId());
 	dim = hyperspace_get_open_dimension(policy_data.hypertable->space, 0);
+	if (dim == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("hypertable with ID %d has no open dimension",
+						policy_data.hypertable->fd.id)));
+	}
 	/* we want the chunk id list to survive across transactions. So alloc in
 	 * a different context
 	 */
