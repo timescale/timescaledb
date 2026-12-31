@@ -5,6 +5,7 @@
  */
 
 #include <postgres.h>
+#include <access/tableam.h>
 #include <access/xact.h>
 #include <miscadmin.h>
 #include <storage/lmgr.h>
@@ -60,14 +61,38 @@ ts_cagg_jobs_refresh_ranges_insert(int32 materialization_id, int64 start_range, 
 	table_close(rel, NoLock);
 }
 
+static ScanFilterResult
+filter_by_pid(const TupleInfo *ti, void *data)
+{
+	int32 target_pid = *(int32 *) data;
+	bool isnull;
+	Datum pid_datum =
+		slot_getattr(ti->slot, Anum_continuous_aggs_jobs_refresh_ranges_pid, &isnull);
+
+	Assert(!isnull);
+
+	return DatumGetInt32(pid_datum) == target_pid ? SCAN_INCLUDE : SCAN_EXCLUDE;
+}
+
 TSDLLEXPORT void
 ts_cagg_jobs_refresh_ranges_delete_by_mat_hypertable_id(int32 materialization_id)
 {
+	/*
+	 * Lock each row before deleting it so a concurrent refresh cleanup
+	 * (delete_by_pid) or stale-row cleanup (lock_and_register) cannot cause
+	 * "tuple concurrently deleted".
+	 */
+	static const ScanTupLock tuplock = {
+		.lockmode = LockTupleExclusive,
+		.waitpolicy = LockWaitBlock,
+		.lockflags = TUPLE_LOCK_FLAG_FIND_LAST_VERSION,
+	};
 	ScanIterator iterator = ts_scan_iterator_create(CONTINUOUS_AGGS_JOBS_REFRESH_RANGES,
 													RowExclusiveLock,
 													CurrentMemoryContext);
 
 	init_scan_by_materialization_id(&iterator, materialization_id);
+	iterator.ctx.tuplock = &tuplock;
 
 	/*
 	 * We can have multiple entries for the same materialization_id. Find
@@ -77,6 +102,11 @@ ts_cagg_jobs_refresh_ranges_delete_by_mat_hypertable_id(int32 materialization_id
 	{
 		TupleInfo *ti = ts_scan_iterator_tuple_info(&iterator);
 
+		if (ti->lockresult == TM_Deleted || ti->lockresult == TM_SelfModified)
+		{
+			continue;
+		}
+
 		ts_catalog_delete_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti));
 	}
 	ts_scan_iterator_close(&iterator);
@@ -85,26 +115,36 @@ ts_cagg_jobs_refresh_ranges_delete_by_mat_hypertable_id(int32 materialization_id
 TSDLLEXPORT void
 ts_cagg_jobs_refresh_ranges_delete_by_pid(int32 materialization_id, int32 pid)
 {
+	/*
+	 * Filter by PID before locking so concurrent non-overlapping refreshes of
+	 * the same continuous aggregate never lock each other's rows, while still
+	 * serializing against a concurrent DROP MATERIALIZED VIEW deleting the
+	 * same row.
+	 */
+	static const ScanTupLock tuplock = {
+		.lockmode = LockTupleExclusive,
+		.waitpolicy = LockWaitBlock,
+		.lockflags = TUPLE_LOCK_FLAG_FIND_LAST_VERSION,
+	};
 	ScanIterator iterator = ts_scan_iterator_create(CONTINUOUS_AGGS_JOBS_REFRESH_RANGES,
 													RowExclusiveLock,
 													CurrentMemoryContext);
 
 	init_scan_by_materialization_id(&iterator, materialization_id);
+	iterator.ctx.filter = filter_by_pid;
+	iterator.ctx.data = &pid;
+	iterator.ctx.tuplock = &tuplock;
 
 	ts_scanner_foreach(&iterator)
 	{
 		TupleInfo *ti = ts_scan_iterator_tuple_info(&iterator);
-		bool isnull;
-		Datum pid_datum = slot_getattr(ts_scan_iterator_slot(&iterator),
-									   Anum_continuous_aggs_jobs_refresh_ranges_pid,
-									   &isnull);
 
-		Assert(!isnull);
-
-		if (DatumGetInt32(pid_datum) == pid)
+		if (ti->lockresult == TM_Deleted || ti->lockresult == TM_SelfModified)
 		{
-			ts_catalog_delete_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti));
+			continue;
 		}
+
+		ts_catalog_delete_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti));
 	}
 	ts_scan_iterator_close(&iterator);
 }
@@ -168,11 +208,26 @@ ts_cagg_jobs_refresh_ranges_lock_and_register(int32 materialization_id, int64 st
 
 		/*
 		 * Remove entries whose backend is no longer alive, or entries of the same PID
-		 * (due to PID reuse).
+		 * (due to PID reuse). Lock the tuple first so a concurrent DROP MATERIALIZED
+		 * VIEW cannot cause "tuple concurrently deleted".
 		 */
 		if (BackendPidGetProc(row_pid) == NULL || row_pid == MyProcPid)
 		{
-			ts_catalog_delete_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti));
+			TM_FailureData tmfd;
+			TM_Result lockresult = table_tuple_lock(ti->scanrel,
+													&(slot->tts_tid),
+													iterator.ctx.snapshot,
+													slot,
+													GetCurrentCommandId(false),
+													LockTupleExclusive,
+													LockWaitBlock,
+													TUPLE_LOCK_FLAG_FIND_LAST_VERSION,
+													&tmfd);
+
+			if (lockresult != TM_Deleted && lockresult != TM_SelfModified)
+			{
+				ts_catalog_delete_tid(ti->scanrel, ts_scanner_get_tuple_tid(ti));
+			}
 			continue;
 		}
 
