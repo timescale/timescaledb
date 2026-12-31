@@ -737,9 +737,16 @@ continuous_agg_init(ContinuousAgg *cagg, const Form_continuous_agg fd)
 	}
 	cagg->partition_type = ts_dimension_get_partition_type(time_dim);
 	cagg->relid = get_relname_relid(NameStr(fd->user_view_name), nspid);
+	if (!OidIsValid(cagg->relid))
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_TABLE),
+				 errmsg("continuous aggregate \"%s.%s\" does not exist",
+						NameStr(fd->user_view_schema),
+						NameStr(fd->user_view_name))));
+	}
 	memcpy(&cagg->data, fd, sizeof(cagg->data));
 
-	Assert(OidIsValid(cagg->relid));
 	Assert(OidIsValid(cagg->partition_type));
 
 	cagg->bucket_function_cache = NULL;

@@ -4311,6 +4311,12 @@ ts_chunk_drop_chunks_by_boundary(Oid relid, Datum older_than, Oid older_than_typ
 	Cache *hcache = ts_hypertable_cache_pin();
 	Hypertable *ht = ts_resolve_hypertable_from_table_or_cagg(hcache, relid, false);
 	const Dimension *time_dim = hyperspace_get_open_dimension(ht->space, 0);
+	if (time_dim == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("hypertable with ID %d has no open dimension", ht->fd.id)));
+	}
 	Oid time_type = ts_dimension_get_partition_type(time_dim);
 	int64 older_than_internal;
 	bool older_newer;

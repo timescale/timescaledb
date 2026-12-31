@@ -543,6 +543,13 @@ policy_refresh_cagg_check_if_last_policy(PolicyContinuousAggData *policy_data)
 	}
 
 	Hypertable *mat_ht = ts_hypertable_get_by_id(cagg->data.mat_hypertable_id);
+	if (mat_ht == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_OBJECT),
+				 errmsg("continuous aggregate hypertable with ID %d does not exist",
+						cagg->data.mat_hypertable_id)));
+	}
 	const Dimension *dim = get_open_dimension_for_hypertable(mat_ht, true);
 
 	List *jobs = ts_bgw_job_find_by_proc_and_hypertable_id(POLICY_REFRESH_CAGG_PROC_NAME,
@@ -586,6 +593,13 @@ policy_refresh_cagg_check_for_overlaps(ContinuousAgg *cagg, Jsonb *policy_config
 	}
 
 	Hypertable *mat_ht = ts_hypertable_get_by_id(cagg->data.mat_hypertable_id);
+	if (mat_ht == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_OBJECT),
+				 errmsg("continuous aggregate hypertable with ID %d does not exist",
+						cagg->data.mat_hypertable_id)));
+	}
 	const Dimension *dim = get_open_dimension_for_hypertable(mat_ht, true);
 
 	bool start_offset_isnull, end_offset_isnull;

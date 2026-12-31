@@ -138,6 +138,13 @@ cagg_get_hypertable_or_fail(int32 hypertable_id)
 				 errdetail("A continuous aggregate references a hypertable that does not exist.")));
 	}
 
+	if (hyperspace_get_open_dimension(ht->space, 0) == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("hypertable with ID %d has no open dimension", ht->fd.id)));
+	}
+
 	return ht;
 }
 

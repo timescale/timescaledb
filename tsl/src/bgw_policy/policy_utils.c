@@ -22,6 +22,12 @@ get_open_dimension_for_hypertable(const Hypertable *ht, bool fail_if_not_found)
 	int32 mat_id = ht->fd.id;
 
 	const Dimension *open_dim = hyperspace_get_open_dimension(ht->space, 0);
+	if (open_dim == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("hypertable with ID %d has no open dimension", ht->fd.id)));
+	}
 	Oid partitioning_type = ts_dimension_get_partition_type(open_dim);
 	if (IS_INTEGER_TYPE(partitioning_type))
 	{

@@ -147,6 +147,12 @@ validate_drop_chunks_hypertable(Cache *hcache, Oid user_htoid)
 		}
 		mat_id = ca->data.mat_hypertable_id;
 		ht = ts_hypertable_get_by_id(mat_id);
+		if (ht == NULL)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_OBJECT),
+					 errmsg("continuous aggregate hypertable with ID %d does not exist", mat_id)));
+		}
 	}
 	Assert(ht != NULL);
 	return ht;
@@ -182,6 +188,12 @@ policy_retention_add_internal(Oid ht_oid, Oid window_type, Datum window_datum,
 	hypertable = validate_drop_chunks_hypertable(hcache, ht_oid);
 
 	dim = hyperspace_get_open_dimension(hypertable->space, 0);
+	if (dim == NULL)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("hypertable with ID %d has no open dimension", hypertable->fd.id)));
+	}
 	partitioning_type = ts_dimension_get_partition_type(dim);
 
 	List *jobs = ts_bgw_job_find_by_proc_and_hypertable_id(POLICY_RETENTION_PROC_NAME,
